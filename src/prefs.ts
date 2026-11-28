@@ -38,6 +38,7 @@ export type UiPrefs = {
   previewMode: "inline" | "browser";
   // Never ask before commands or edits. Questions and plan approvals still ask.
   allowAll?: boolean;
+  vibeMode?: boolean;
   // Show the small file preview beside the editor's scrollbar.
   minimap?: boolean;
 };

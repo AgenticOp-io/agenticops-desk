@@ -33,7 +33,9 @@ Nothing is written into a project folder by the app itself. Chats, transcripts a
 | **Engines** | |
 | `claude.ts` | Claude Code runs: streaming, approvals, tool hooks, resume after restart |
 | `capsules.ts` | Verified run records per chat (Intelligence Shorthand IS-T3), fed into the handoff brief; dropped when their files change. Also the running chat summaries the Summaries model writes after each run |
-| `localModel.ts` | Local notes model: downloads llama.cpp's `llama-server` and the GGUF chosen in Settings (`localModelId`: brief notes, more detail, code heavy, or none) from Ollama's registry into `userData/llama`. Ready only when `/v1/models` lists that model. The installer's box leaves `local-model-setup.json`, which the first normal start consumes |
+| `localModel.ts` | Local notes model: downloads llama.cpp's `llama-server` and the GGUF chosen in Settings (`localModelId`: brief notes, more detail, code heavy, or none) from Ollama's registry into `userData/llama`. Ready only when `/v1/models` lists that model. The installer's box leaves `local-model-setup.json`, which the first normal start consumes. Also a second server on port 11438 for background jobs (`withJobModel`: one job at a time, its own model under `llama/jobs`, stopped after five idle minutes or low memory) |
+| `recall.ts`, `recallCore.ts` | The `recall` tool: keyword and vector search over every chat's masked exchanges. Vectors from `nomic-embed-text` on the GPU machine, or the local job server |
+| `memoryBrain.ts`, `memoryBrainCore.ts` | Memory Writer: every half hour reads quiet chats (via `chatPieces` in `recall.ts`) and suggests memory edits, shown in Settings › Train your own model. Ollama or the GPU tunnel when they have a big enough model, else `qwen3:4b-instruct` on the job server |
 | `resourceGuard.ts` | Memory and CPU cap for that server: refuses to start without 3 GB spare, two threads, idle priority off the app's cores, and stops the server if free RAM drops under 1.5 GB. Python opened by the agent, the terminal, or a check is capped at two threads, kept off the app's cores, and stopped when memory is low, the window freezes, or the app quits |
 | `claudeBinary.ts` | Finds or downloads the agent SDK and the binary for this computer; installers carry neither |
 | `direct.ts` | Own agent loop and tools for API providers |
@@ -41,7 +43,7 @@ Nothing is written into a project folder by the app itself. Chats, transcripts a
 | `worktrees.ts` | A chat's own git worktree and branch: create, merge back, remove |
 | `providers.ts` | Provider presets and encrypted keys |
 | `autoRoute.ts` | The Auto model. Watches events through `setSendFilter` in `claude.ts` |
-| `team.ts` | Manager chats. Gives a manager's Claude Code runs the in-process `desk` tools (`setToolServers` in `claude.ts`), watches workers through `onChatEvent`, and asks the window to start or message workers (`team:start`, `team:send`), so a worker is an ordinary chat. Saved in `team.json` |
+| `team.ts` | Manager chats. Gives a manager's Claude Code runs the in-process `desk` tools (`setToolServers` in `claude.ts`), watches workers through `onChatEvent`, and asks the window to start or message workers (`team:start`, `team:send`), so a worker is an ordinary chat. A manager may also be given other repos (project ids) to start workers in. Vibe mode keeps re-prodding a manager with plan steps left until `managerStuck` (`pureFeatures.ts`) says it is stuck. Saved in `team.json` |
 | `opsTools.ts`, `opsTriage.ts`, `imageVision.ts`, `imageGen.ts` | The in-process `ops` tools every chat gets: local triage of a read-only git or gh command, image-to-text (local vision first), and OpenAI image generation (PNG to `userData/images`) |
 | `activityLog.ts` | Append-only log of runs, tool and git operations, approvals and errors: labels and outcomes only. Shown in Settings → Activity log |
 | `quickEdit.ts`, `review.ts`, `briefing.ts` | Quick edit and autocomplete, Second opinion, catch-up and morning briefings |
@@ -92,6 +94,8 @@ All under `%APPDATA%\AgenticOps Desk`, or `AGENTICOPS_DESK_DATA` when set.
 | `capsules.json` | Verified run records per chat (last 12) | No |
 | `chat-summaries.json` | Running summary per chat and how many turns it covers | No |
 | `local-model-setup.json` | Left by the setup's local-model box; the next normal start deletes it and runs `setupLocalModel` | No |
+| `recall\` | Recall's vectors (`vectors.bin`) | No |
+| `memory-brain.json`, `memory-brain-decisions.jsonl`, `memory-trash\` | Writer suggestions waiting for you, every keep/edit/skip, and notes deleted by a kept suggestion | No |
 | `claude-code\` | Downloaded agent SDK (`sdk.mjs`) and binary, per SDK version | No |
 | `orders\`, `watches.json`, `provenance.json` | Standing orders, log watches, file origins | No |
 | `cursor-archive\`, `cursor-converted.json`, `cursor-import.json` | Cursor import state | Partly, by Cursor mode |

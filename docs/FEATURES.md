@@ -349,12 +349,15 @@ Close any terminal or editor using the folder first, or Windows may refuse the m
 
 Right-click a chat and choose **Make manager**. A manager can start worker chats in the same project, send them follow-ups and wait for their results, so one agent can split a job across several. A manager needs the default engine; on a Direct model it has no worker tools.
 
+**Several repos.** When you make a manager, the app asks whether it is for **this repo only** or whether to **add more repos**. Pick any number of folders and the manager can start workers in each of them too, each in its own git worktree of that repo and listed under that repo's project. The folders are added to your projects if they weren't already. To change the list, choose **Stop being a manager**, then **Make manager** again.
+
 **Workers**
 
 - Each worker is an ordinary chat. It shows in Chats, and its questions and approvals come to you in **Waiting on you**; the manager can't answer them.
 - **Allow** on a worker trusts that worker's folder only. If the manager's folder is already trusted, the worker doesn't ask again, and Chat status lists it.
 - Workers run in their own git worktree unless the manager says otherwise, and a worker can't become a manager.
 - Each worker's run has the same spending cap as any run.
+- **Vibe mode:** **Settings → AI models → Manager chats**, off by default. A manager with plan steps left is sent back to work each time it stops, until it looks stuck (normally it gives up after 3 re-prods in a row with no step finished). Stuck means none of its workers did anything since its last run and it either only talked twice in a row or repeated the same tool calls as one of its last three runs, and is told to decide open questions itself rather than ask. Risks: it can run for hours, spend a lot (the spending cap still applies per run), make choices you would not, and with "Allow everything without asking" it edits and runs commands unattended. Stop it with the Stop button. Questions the agent still raises through the question tool still wait for you.
 - **How many run at once:** **Settings → AI models → Manager chats** (default 3, up to 20). More workers finish sooner but use more of your allowance at the same time. A change applies to the next worker a manager starts; a manager chat that is already open keeps telling the agent the old number until you start a new one.
 
 **Models.** The manager picks each worker's model to fit its task, from every AI that is ready in your model menu: the default engine's models and each Direct provider you've added a key for. Cheap, fast models get simple mechanical work, mid models ordinary coding, and the strongest hard design and debugging. With a follow-up it can move a finished worker to another model and keep its conversation: up a tier when the result is wrong or stuck, down for easy leftovers, or to another provider when one hits a usage limit. The worker's model menu shows the choice, and you can change it.
@@ -404,6 +407,10 @@ Plain markdown files that carry over between chats, in three scopes:
 - **Project:** this codebase, in Claude Code's own memory folder.
 
 The agent reads the indexes at the start of a run and writes to them as it learns. Memory syncs with your chats.
+
+**Memory suggestions.** Every half hour, an open model reads chats that have been quiet for 10 minutes and suggests notes to add, change or delete. If your Cloud GPU (through its tunnel on port 11435) or Ollama on this computer already has `qwen3-coder:30b` or `qwen3:8b`, it uses that. Otherwise it runs `qwen3:4b-instruct` on the app's own background model server on this computer (port 11438, a 2.5 GB download on first use, stopped after five idle minutes or when memory runs low). It reads the same masked text as recall, with your leave-out list applied, and only Claude Code chats from the last three days on first use. Suggestions wait under Settings › Train your own model › Memory suggestions, where you can edit, keep or skip each one. Nothing is written until you keep it, and a deleted note is moved to `memory-trash` in the app's data folder, not removed. Every keep, edit and skip is logged to `memory-brain-decisions.jsonl` in the app's data folder, as training data for teaching the model what's worth remembering.
+
+**Recall.** Every chat has a `recall` tool that searches all your past chats, in every project, by meaning and by keywords, so the agent can find earlier work when you say "that bug" or "fix all". Keyword search always works. For search by meaning, `nomic-embed-text` turns exchanges into vectors on your GPU machine when one is set up, and otherwise on this computer's background model server (a 270 MB download on first use, a batch every ten minutes). Exchanges without a vector yet are still found by keywords. Text is masked and your leave-out list applies; vectors stay in `recall` in the app's data folder.
 
 **Past chats.** Each run also refreshes two generated files in the project's memory folder, from the newest 300 chats of that project (older ones drop out):
 

@@ -642,9 +642,18 @@ body.resizing iframe, body.resizing .editor-body { pointer-events: none; }
   padding: 0 0 8px;
 }
 .earlier:hover { color: #bfdbfe; }
+.turn-prompt { position: relative; }
+/* Floats under the bubble so the hidden buttons don't add a blank line to every request. */
 .turn-prompt .msg-actions {
   opacity: 0;
-  margin-top: 4px;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 0;
+  z-index: 2;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--bg-chat);
 }
 .turn-prompt:hover .msg-actions,
 .turn-prompt:focus-within .msg-actions { opacity: 1; }

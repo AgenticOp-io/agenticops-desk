@@ -2,7 +2,19 @@ import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 type PrivacyStatus = ReturnType<typeof import("./privacy").privacyStatus>;
 type CanvasDoc = { chatId: string; title: string; kind: "html" | "svg" | "markdown"; content: string };
-type TeamOrder = { id: string; managerId?: string; title?: string; prompt?: string; model?: string; text?: string };
+type TeamOrder = {
+  id: string;
+  managerId?: string;
+  title?: string;
+  prompt?: string;
+  model?: string;
+  text?: string;
+  // Set when the worker runs in another of the manager's repos.
+  folder?: string;
+  projectId?: string;
+  projectName?: string;
+  slug?: string;
+};
 
 export type ClaudeEvent = {
   kind: "status" | "line" | "tool" | "error" | "done" | "approval" | "approval_done" | "todos" | "plan";
@@ -283,6 +295,9 @@ contextBridge.exposeInMainWorld("desk", {
   trainPreview: () => ipcRenderer.invoke("train:preview"),
   trainStart: () => ipcRenderer.invoke("train:start"),
   trainCheck: () => ipcRenderer.invoke("train:check"),
+  brainState: () => ipcRenderer.invoke("brain:state"),
+  brainRun: () => ipcRenderer.invoke("brain:run"),
+  brainDecide: (id: string, keep: boolean, body?: string) => ipcRenderer.invoke("brain:decide", id, keep, body),
   fleetState: () => ipcRenderer.invoke("fleet:state"),
   fleetSetup: (patch: { on?: boolean; port?: number; maxAgents?: number; channel?: string }) => ipcRenderer.invoke("fleet:setup", patch),
   fleetAddAgent: (name: string, apiKey: string) => ipcRenderer.invoke("fleet:add-agent", name, apiKey),
@@ -349,7 +364,7 @@ contextBridge.exposeInMainWorld("desk", {
   briefing: (sinceMs: number) => ipcRenderer.invoke("briefing:get", sinceMs),
   getTeam: () => ipcRenderer.invoke("team:get"),
   setPlan: (chatId: string, text: string) => ipcRenderer.invoke("team:plan", chatId, text),
-  setManager: (chatId: string, on: boolean) => ipcRenderer.invoke("team:manager", chatId, on),
+  setManager: (chatId: string, on: boolean, repos?: string[]) => ipcRenderer.invoke("team:manager", chatId, on, repos),
   onWorkerRetired: (cb: (id: string) => void) => {
     const h = (_: unknown, id: string) => cb(id);
     ipcRenderer.on("team:retired", h);

@@ -940,7 +940,7 @@ export function App() {
     });
   };
 
-  const [team, setTeam] = useState<Team>({ managers: [], workers: {}, plans: {} });
+  const [team, setTeam] = useState<Team>({ managers: [], workers: {}, plans: {}, repos: {} });
   const teamRef = useRef({ send, chats });
   teamRef.current = { send, chats };
   useEffect(() => {
@@ -960,6 +960,9 @@ export function App() {
         id: order.id,
         title: order.title || "Worker",
         model: order.model || boss.model,
+        ...(order.folder
+          ? { projectPath: order.folder, projectId: order.projectId, projectName: order.projectName ?? boss.projectName, slug: order.slug ?? boss.slug }
+          : {}),
         pinned: false,
         parentId: undefined,
         updatedAt: Date.now(),
@@ -1007,12 +1010,20 @@ export function App() {
     if (watchWorker === id) focusPopout(`worker-${id}`);
     else setWatchWorker(id);
   };
-  const toggleManager = async (chat: CursorChat) => {
-    const r = await window.desk.setManager(chat.id, !team.managers.includes(chat.id));
+  const [mgrPick, setMgrPick] = useState<{ chat: CursorChat; sel: string[] } | null>(null);
+  const toggleManager = async (chat: CursorChat, repos?: string[]) => {
+    const turningOn = !team.managers.includes(chat.id);
+    if (turningOn && !repos) return setMgrPick({ chat, sel: [] }); // ask which repos first
+    const r = await window.desk.setManager(chat.id, turningOn, repos);
     if (typeof r === "string") setStatus(r);
     else {
       setTeam(r);
-      setStatus(r.managers.includes(chat.id) ? `“${chat.title}” can now start and direct worker chats` : `“${chat.title}” is no longer a manager`);
+      const more = r.repos[chat.id]?.length ?? 0;
+      setStatus(
+        r.managers.includes(chat.id)
+          ? `“${chat.title}” can now start and direct worker chats${more ? ` in this repo and ${more} more` : ""}`
+          : `“${chat.title}” is no longer a manager`,
+      );
     }
   };
 
@@ -2620,6 +2631,45 @@ export function App() {
           </div>
         </div>
       )}
+      {mgrPick && (
+        <div className="modal" onClick={() => setMgrPick(null)}>
+          <div className="palette replay" onClick={(e) => e.stopPropagation()}>
+            <div className="settings-head">
+              <strong>Make “{mgrPick.chat.title}” a manager</strong>
+              <button className="ghost" onClick={() => setMgrPick(null)}>
+                Cancel
+              </button>
+            </div>
+            <p className="settings-hint">It works in this repo. Tick other repos it can also start worker chats in; each worker gets its own git worktree.</p>
+            <div className="palette-list">
+              {projects
+                .filter((p) => p.id && p.id !== mgrPick.chat.projectId && p.exists)
+                .map((p) => (
+                  <label key={p.id} className="list-item">
+                    <input
+                      type="checkbox"
+                      checked={mgrPick.sel.includes(p.id!)}
+                      onChange={(e) =>
+                        setMgrPick({ ...mgrPick, sel: e.target.checked ? [...mgrPick.sel, p.id!] : mgrPick.sel.filter((x) => x !== p.id) })
+                      }
+                    />
+                    <span className="list-title">{p.name}</span>
+                    <span className="list-sub">{p.path}</span>
+                  </label>
+                ))}
+            </div>
+            <button
+              onClick={() => {
+                const { chat, sel } = mgrPick;
+                setMgrPick(null);
+                void toggleManager(chat, sel);
+              }}
+            >
+              {mgrPick.sel.length ? `Make manager for this repo and ${mgrPick.sel.length} more` : "Make manager for this repo only"}
+            </button>
+          </div>
+        </div>
+      )}
       {movingChat && (
         <div className="modal" onClick={() => setMovingChat(null)}>
           <div className="palette replay" onClick={(e) => e.stopPropagation()}>
@@ -3040,6 +3090,25 @@ export function App() {
                           </option>
                         ))}
                       </select>
+                    </label>
+                    <p className="settings-hint">
+                      <strong>Vibe mode — read the risks.</strong> A manager keeps working through every step of its plan and makes
+                      the open decisions itself instead of stopping to ask you. It can run for hours and spend a lot: it only
+                      stops when the plan is done, you press Stop, you hit the spending cap above, or your allowance runs out. It
+                      may pick options you would not have, build the wrong thing, and use up your usage limit or API credit.
+                      Combined with "Allow everything without asking" it also edits files and runs commands unattended. Use it
+                      on a branch or a copy, set a spending cap, and check the work afterwards.
+                    </p>
+                    <label className="settings-check">
+                      <input
+                        type="checkbox"
+                        checked={prefs.vibeMode === true}
+                        onChange={(e) => {
+                          if (e.target.checked && !window.confirm("Vibe mode lets a manager keep working and decide for itself until its plan is finished or your tokens run out. It can spend a lot and make choices you would not. Turn it on?")) return;
+                          patchPrefs({ vibeMode: e.target.checked });
+                        }}
+                      />
+                      Vibe mode: keep the manager working through the whole plan
                     </label>
                     <AutoSettings models={models} chosen={prefs.autoModels} onChange={(autoModels) => patchPrefs({ autoModels })} />
                   </>

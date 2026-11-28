@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { z } from "zod";
@@ -9,7 +9,8 @@ import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPl
 import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { writeJsonAtomicSync } from "./jsonStore";
-import { rememberedChats } from "./library";
+import { listLibraryProjects, rememberedChats } from "./library";
+import { managerStuck } from "./pureFeatures";
 import { loadSettings } from "./settings";
 import { createWorktree, removeWorktree } from "./worktrees";
 
@@ -19,10 +20,15 @@ import { createWorktree, removeWorktree } from "./worktrees";
 
 export type PlanStep = { text: string; done: boolean };
 // plans: a manager's ordered steps. While any step is open, the manager is sent back to work each time a run ends.
-export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, PlanStep[]> };
-// Re-prods in a row with no step ticked off before the manager is left alone (stuck, or waiting on the user).
+// repos: project ids (older entries: folders) besides its own project that a manager may start workers in, picked by the user.
+export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, PlanStep[]>; repos: Record<string, string[]> };
+// Re-prods in a row with no step ticked off before the manager is left alone (waiting on the user). Vibe mode has no
+// count: it stops re-prodding only when the manager is stuck (managerStuck).
 const MAX_IDLE_NUDGES = 3;
 const nudges = new Map<string, number>();
+// Per manager with a plan: tool calls in the current run, whether any of its workers did something, the last few runs.
+const traces = new Map<string, { tools: string[]; moved: boolean; recent: string[] }>();
+const trace = (id: string) => traces.get(id) ?? traces.set(id, { tools: [], moved: false, recent: [] }).get(id)!;
 
 // Under the agent's tool-call limit; the manager calls wait_for again if workers are still going.
 const WAIT_MS = 20 * 60_000;
@@ -44,12 +50,16 @@ function load(): Team {
           ? Object.fromEntries(Object.entries(raw.workers).filter(([, v]) => typeof v === "string"))
           : {},
       plans: {},
+      repos: {},
     };
     for (const [id, steps] of Object.entries(raw.plans ?? {})) {
       if (Array.isArray(steps)) team.plans[id] = steps.filter((s) => s && typeof s.text === "string").map((s) => ({ text: s.text, done: Boolean(s.done) }));
     }
+    for (const [id, dirs] of Object.entries(raw.repos ?? {})) {
+      if (Array.isArray(dirs)) team.repos[id] = dirs.filter((d): d is string => typeof d === "string");
+    }
   } catch {
-    team = { managers: [], workers: {}, plans: {} };
+    team = { managers: [], workers: {}, plans: {}, repos: {} };
   }
   return team;
 }
@@ -61,6 +71,7 @@ export function setPlan(chatId: string, text: string): Team {
   if (steps.length) t.plans[chatId] = steps.map((s) => ({ text: s, done: false }));
   else delete t.plans[chatId];
   nudges.delete(chatId);
+  traces.delete(chatId);
   save();
   return t;
 }
@@ -84,10 +95,12 @@ async function retireWorker(managerId: string, id: string, t: Team): Promise<str
   return removed.ok ? "" : removed.note;
 }
 
-export function setManager(chatId: string, on: boolean): Team | string {
+export function setManager(chatId: string, on: boolean, repos: string[] = []): Team | string {
   const t = load();
   if (on && t.workers[chatId]) return "A worker chat can't be a manager.";
   t.managers = on ? [...new Set([...t.managers, chatId])] : t.managers.filter((id) => id !== chatId);
+  if (on && repos.length) t.repos[chatId] = repos;
+  else delete t.repos[chatId];
   save();
   return t;
 }
@@ -125,17 +138,31 @@ export function initTeam(window: () => BrowserWindow | null) {
   onChatEvent((event) => {
     // A manager's run ended normally ("Done.", not a user stop) with plan steps left: send it back to work.
     const steps = event.chatId ? load().plans[event.chatId] : undefined;
+    if (event.chatId && steps && event.kind === "tool" && event.text) trace(event.chatId).tools.push(event.text);
+    const boss = event.chatId ? load().workers[event.chatId] : undefined;
+    if (boss && load().plans[boss] && (event.kind === "line" || event.kind === "tool" || event.kind === "done")) trace(boss).moved = true;
     if (event.chatId && steps && event.kind === "done" && event.text === "Done." && steps.some((s) => !s.done)) {
-      const n = (nudges.get(event.chatId) ?? 0) + 1;
-      nudges.set(event.chatId, n);
-      if (n <= MAX_IDLE_NUDGES) {
-        const next = steps.findIndex((s) => !s.done);
-        const left = steps.filter((s) => !s.done).length;
+      const id = event.chatId;
+      const n = (nudges.get(id) ?? 0) + 1;
+      nudges.set(id, n);
+      const tr = trace(id);
+      const fingerprint = tr.tools.join("\n");
+      const stuck = managerStuck(tr.recent, fingerprint, tr.moved);
+      tr.recent = [...tr.recent, fingerprint].slice(-3);
+      tr.tools = [];
+      tr.moved = false;
+      void loadSettings().then((s) => {
+        if (stuck || (!s.vibeMode && n > MAX_IDLE_NUDGES)) return;
+        const next = steps.findIndex((x) => !x.done);
+        const left = steps.filter((x) => !x.done).length;
+        const vibe = s.vibeMode
+          ? " Vibe mode is on: do not ask the user anything and do not wait for approval. Where a decision is open, pick the most reasonable option yourself, note the choice in one line, and carry on."
+          : "";
         setTimeout(() => getWindow?.()?.webContents.send("team:send", {
-          id: event.chatId,
-          text: `Plan not finished: ${left} step(s) left. Continue with step ${next + 1}: ${steps[next].text}. Call plan_done when a step is truly complete and checked. Do not stop until every step is done.`,
+          id,
+          text: `Plan not finished: ${left} step(s) left. Continue with step ${next + 1}: ${steps[next].text}. Call plan_done when a step is truly complete and checked. Do not stop until every step is done.${vibe}`,
         }), 500);
-      }
+      });
     }
     const run = event.chatId ? runs.get(event.chatId) : undefined;
     if (!run) return;
@@ -173,6 +200,53 @@ export function initTeam(window: () => BrowserWindow | null) {
     const models = listModels().filter((m) => !("needsSetup" in m && m.needsSetup) && !m.value.startsWith("setup:"));
     const menu = models.map((m) => `${m.value} (${m.displayName}${m.group ? `, ${m.group}` : ""})`).join("; ");
 
+    // The repos this manager may delegate to: its own project first, then the ones the user added.
+    // The picker saves project ids; older entries are folders. Both become this computer's folder, unknown ids drop out.
+    const projects = await listLibraryProjects();
+    const extra = (t.repos[managerId] ?? [])
+      .map((r) => (path.isAbsolute(r) ? r : projects.find((p) => p.id === r)?.path))
+      .filter((d): d is string => !!d);
+    const repoHelp = extra.length
+      ? ` You manage several repos; set repo to run the worker in one of them (default: your own project). Repos: ${extra.join("; ")}`
+      : "";
+    const repoArg = z.string().optional().describe(`Folder of the repo to work in, exactly as listed.${repoHelp || " Leave out: you manage only this project."}`);
+    const same = (a: string, b: string) => (process.platform === "win32" ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
+
+    // Shared by start_chat and submit_work. A worker in another repo is filed under that repo's project.
+    const startLocal = async (title: string, prompt: string, model: string | undefined, repo: string | undefined, worktree: boolean) => {
+      await prune();
+      const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
+      const limit = await maxRunning();
+      if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit} (set in Settings). Call wait_for first.`);
+      const me = await manager();
+      if (!me?.projectPath) return fail("This chat's project folder is not on this computer.");
+      const folder = repo ? [me.projectPath, ...extra].find((d) => same(d, repo)) : me.projectPath;
+      if (!folder) return fail(`"${repo}" is not one of your repos. Choose one of: ${[me.projectPath, ...extra].join("; ")}`);
+      if (!existsSync(folder)) return fail(`${folder} is not on this computer.`);
+      const project = folder === me.projectPath ? undefined : projects.find((p) => p.path && same(p.path, folder));
+      const useModel = model ?? me.model ?? "";
+      const id = randomUUID();
+      let where = `the project folder ${folder}`;
+      if (worktree) {
+        const made = await createWorktree(id, folder);
+        where = typeof made === "string" ? `${where} (no worktree: ${made})` : `its own worktree of ${folder}`;
+      }
+      t.workers[id] = managerId;
+      save();
+      runs.set(id, newRun());
+      const order = {
+        id, managerId, title, prompt, model: useModel,
+        ...(folder === me.projectPath ? {} : { folder, projectId: project?.id, projectName: project?.name ?? path.basename(folder), slug: project?.slug }),
+      };
+      if (!post("team:start", order)) {
+        runs.delete(id);
+        delete t.workers[id];
+        save();
+        return fail("The app window is closed, so no chat could start.");
+      }
+      return ok(`Started worker ${id} ("${title}") on ${useModel || "the default model"} in ${where}. Call wait_for with its id to get the result.`);
+    };
+
     const tools = [
       tool(
         "plan_status",
@@ -192,6 +266,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           if (!s) return fail("No such step.");
           s.done = true;
           nudges.delete(managerId);
+          traces.delete(managerId);
           save();
           const left = t.plans[managerId].filter((x) => !x.done).length;
           return ok(left ? `Step ${args.step} done. ${left} left; keep going.` : "Every step is done. The plan is complete.");
@@ -205,7 +280,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           await prune();
           const me = await manager();
           const chats = (await rememberedChats())
-            .filter((c) => c.id !== managerId && (me?.projectId ? c.projectId === me.projectId : c.projectPath === me?.projectPath))
+            .filter((c) => c.id !== managerId && (mine(c.id) || (me?.projectId ? c.projectId === me.projectId : c.projectPath === me?.projectPath)))
             .sort((a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0))
             .slice(0, 40);
           if (!chats.length) return ok("No other chats in this project.");
@@ -236,32 +311,11 @@ export function initTeam(window: () => BrowserWindow | null) {
                 `"direct:" models run on the user's API key for that provider. Leave out to use your own model. Choose one of: ${menu}`,
             ),
           worktree: z.boolean().optional().describe("false to work in the project folder itself"),
+          repo: repoArg,
         },
         async (args) => {
-          await prune();
-          const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
-          const limit = await maxRunning();
-          if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit} (set in Settings). Call wait_for first.`);
           if (args.model && !models.some((m) => m.value === args.model)) return fail(`Unknown model "${args.model}". Choose one of: ${menu}`);
-          const me = await manager();
-          if (!me?.projectPath) return fail("This chat's project folder is not on this computer.");
-          const model = args.model ?? me.model ?? "";
-          const id = randomUUID();
-          let where = "the project folder";
-          if (args.worktree !== false) {
-            const made = await createWorktree(id, me.projectPath);
-            where = typeof made === "string" ? `the project folder (no worktree: ${made})` : "its own worktree";
-          }
-          t.workers[id] = managerId;
-          save();
-          runs.set(id, newRun());
-          if (!post("team:start", { id, managerId, title: args.title, prompt: args.prompt, model })) {
-            runs.delete(id);
-            delete t.workers[id];
-            save();
-            return fail("The app window is closed, so no chat could start.");
-          }
-          return ok(`Started worker ${id} ("${args.title}") on ${model || "the default model"} in ${where}. Call wait_for with its id to get the result.`);
+          return startLocal(args.title, args.prompt, args.model, args.repo, args.worktree !== false);
         },
       ),
       tool(
@@ -287,13 +341,14 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "submit_work",
-        "Submit work to either a local worker or a remote cloud agent. Local workers run here and appear in your sidebar; cloud agents run on remote machines and can handle bigger tasks. Asks you to pick, or use agent_type to skip the prompt.",
+        "Submit work to either a local worker or a remote cloud agent. Local workers run here and appear in your sidebar; cloud agents run on remote machines and can handle bigger tasks (list_cloud_agents shows them). Asks you to pick, or use agent_type to skip the prompt.",
         {
           title: z.string().min(1).max(80).describe("Short title for this work"),
           task: z.string().min(1).describe("The full task description. Cloud agents can't see your chat, so include everything needed."),
           agent_type: z.enum(["local", "cloud"]).optional().describe("Pick 'local' for a worker in your sidebar, 'cloud' for a remote agent. Leave out to ask the user."),
           cloud_agent_id: z.string().optional().describe("If agent_type is 'cloud', optionally specify which cloud agent to use by its id. Leave out to let any available agent take it."),
           model: z.string().optional().describe(`Which model to use. Leave out for the default. Choose one of: ${menu}`),
+          repo: repoArg.describe(`Local workers only: folder of the repo to work in.${repoHelp}`),
         },
         async (args) => {
           // Validate model if provided
@@ -350,32 +405,7 @@ export function initTeam(window: () => BrowserWindow | null) {
               `Check Settings > Cloud agents to monitor its progress.`
             );
           } else {
-            // Local worker path (similar to start_chat)
-            await prune();
-            const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
-            const limit = await maxRunning();
-            if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit}. Call wait_for first.`);
-            
-            const me = await manager();
-            if (!me?.projectPath) return fail("This chat's project folder is not on this computer.");
-            
-            const model = args.model ?? me.model ?? "";
-            const id = randomUUID();
-            const made = await createWorktree(id, me.projectPath);
-            const where = typeof made === "string" ? `the project folder (no worktree: ${made})` : "its own worktree";
-            
-            t.workers[id] = managerId;
-            save();
-            runs.set(id, newRun());
-            
-            if (!post("team:start", { id, managerId, title: args.title, prompt: args.task, model })) {
-              runs.delete(id);
-              delete t.workers[id];
-              save();
-              return fail("The app window is closed.");
-            }
-            
-            return ok(`Started local worker ${id} ("${args.title}") on ${model || "the default model"} in ${where}. Call wait_for to get the result.`);
+            return startLocal(args.title, args.task, args.model, args.repo, true);
           }
         },
       ),
@@ -449,6 +479,21 @@ export function initTeam(window: () => BrowserWindow | null) {
               .join("\n\n") +
               "\n\nIf a result is wrong, incomplete, or stuck, send_to_chat the same worker with a stronger model rather than starting over.",
           );
+        },
+      ),
+      tool(
+        "list_cloud_agents",
+        "List the remote cloud agents you may send work to with submit_work: id, name, OS, and whether each is online now.",
+        {},
+        async () => {
+          let f;
+          try {
+            f = await cloudPool();
+          } catch (e) {
+            return fail(`Could not reach the cloud agent pool: ${(e as Error).message}`);
+          }
+          if (!f.agents.length) return ok("No cloud agents. This desk has none in its pool, or has not joined one (Settings > Cloud agents).");
+          return ok(f.agents.map((a) => `${a.id} · ${a.name} · ${a.os || "OS not reported yet"} · ${a.online ? "online" : "offline"}`).join("\n"));
         },
       ),
       tool(

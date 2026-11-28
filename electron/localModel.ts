@@ -75,7 +75,7 @@ function llamaExe(): string | null {
 }
 
 // Plain HTTP against Ollama's registry: the manifest lists layers, and the model layer is the GGUF with its sha256.
-async function pullFromRegistry(model: string, say: (t: string) => void) {
+async function pullFromRegistry(model: string, say: (t: string) => void, dest = modelFile()) {
   const split = model.indexOf(":");
   const name = model.slice(0, split);
   const tag = model.slice(split + 1);
@@ -85,7 +85,6 @@ async function pullFromRegistry(model: string, say: (t: string) => void) {
   const layers = ((await res.json()) as { layers?: Array<{ mediaType: string; digest: string }> }).layers ?? [];
   const layer = layers.find((l) => l.mediaType === "application/vnd.ollama.image.model");
   if (!layer || !/^sha256:[0-9a-f]{64}$/.test(layer.digest)) throw new Error(`The model registry has no model file for ${model}.`);
-  const dest = modelFile();
   const got = await download(`${base}/blobs/${layer.digest}`, dest, model, say);
   if (`sha256:${got}` !== layer.digest) {
     await fs.rm(dest, { force: true });
@@ -102,6 +101,15 @@ async function installedModel(): Promise<string> {
 }
 
 async function installLlama(model: string, say: (t: string) => void) {
+  await installServer(say);
+  if ((await installedModel()) !== model || !existsSync(modelFile())) {
+    await fs.rm(modelFile(), { force: true });
+    await pullFromRegistry(model, say);
+    await fs.writeFile(modelIdFile(), model, "utf8");
+  }
+}
+
+async function installServer(say: (t: string) => void) {
   if ((process.arch !== "x64" && process.arch !== "arm64") || !["win32", "darwin", "linux"].includes(process.platform)) {
     throw new Error("The local model needs 64-bit Windows, macOS or Linux.");
   }
@@ -134,11 +142,84 @@ async function installLlama(model: string, say: (t: string) => void) {
     if (r.code !== 0 || !exe) throw new Error(`Unpacking the local model server failed. ${r.out}`);
     if (process.platform !== "win32") await fs.chmod(exe, 0o755);
   }
-  if ((await installedModel()) !== model || !existsSync(modelFile())) {
-    await fs.rm(modelFile(), { force: true });
-    await pullFromRegistry(model, say);
-    await fs.writeFile(modelIdFile(), model, "utf8");
+}
+
+// Background jobs (the memory Writer, recall's embeddings) get their own llama.cpp server on 11438 and their own
+// model file, so they work on every computer without Ollama or a GPU machine. Started on first use, stopped after
+// a few idle minutes or when memory runs low; one job at a time. The summaries helper on 11437 is left alone.
+const JOB_PORT = "11438";
+const JOB_IDLE_MS = 5 * 60_000;
+export type JobSpec = { model: string; context: number; embeddings?: boolean; extraBytes?: number };
+let jobChild: ChildProcess | null = null;
+let jobModel = "";
+let jobIdle: ReturnType<typeof setTimeout> | null = null;
+let jobWatch: (() => void) | null = null;
+let jobQueue: Promise<unknown> = Promise.resolve();
+
+function stopJob() {
+  if (jobIdle) clearTimeout(jobIdle);
+  jobIdle = null;
+  jobWatch?.();
+  jobWatch = null;
+  jobChild?.kill();
+  jobChild = null;
+  jobModel = "";
+}
+app.on("before-quit", () => stopJob());
+
+export const jobModelFile = (model: string) => path.join(llamaDir(), "jobs", `${model.replace(/[^a-z0-9.-]/gi, "_")}.gguf`);
+
+async function startJob(spec: JobSpec, say: (t: string) => void) {
+  stopJob();
+  if (memoryIsLow()) throw new Error(MEMORY_STOP);
+  await installServer(say);
+  const file = jobModelFile(spec.model);
+  if (!existsSync(file)) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await pullFromRegistry(spec.model, say, file);
   }
+  const budget = budgetFor(statSync(file).size + (spec.extraBytes ?? 0));
+  if (!budget.start) throw new Error(budget.reason);
+  const n = String(budget.threads);
+  const ctx = String(spec.context);
+  // Embeddings need the whole input in one batch; chat uses a small batch so one prompt cannot take the machine.
+  const batch = spec.embeddings ? ["--embeddings", "-b", ctx, "-ub", ctx] : ["-b", "256", "-ub", "128"];
+  const child = spawn(
+    llamaExe()!,
+    ["-m", file, "--alias", spec.model, "--host", "127.0.0.1", "--port", JOB_PORT, "-c", ctx, "-np", "1", ...batch, "-t", n, "-tb", n, "--prio", "-1", "--device", "none", "-ngl", "0", "--jinja", "--log-disable"],
+    { stdio: "ignore", windowsHide: true, env: { ...process.env, LD_LIBRARY_PATH: [path.dirname(llamaExe()!), process.env.LD_LIBRARY_PATH].filter(Boolean).join(":"), OMP_WAIT_POLICY: "PASSIVE", OMP_NUM_THREADS: n } },
+  );
+  jobChild = child;
+  jobModel = spec.model;
+  child.on("error", () => {});
+  child.on("exit", () => {
+    if (jobChild === child) (jobChild = null), (jobModel = "");
+  });
+  if (child.pid) setTimeout(() => relaxProcess(child.pid!, sampleResources().logicalCpus), 1500);
+  jobWatch = watchMemory(() => stopJob());
+  say(`Loading ${spec.model} on this computer…`);
+  for (let i = 0; i < 360 && jobChild === child; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    const ok = await fetch(`http://127.0.0.1:${JOB_PORT}/health`, { signal: AbortSignal.timeout(2_000) }).then((r) => r.ok, () => false);
+    if (ok) return;
+  }
+  stopJob();
+  throw new Error(`${spec.model} did not start on this computer.`);
+}
+
+// Runs `use` against the job server with `spec.model` loaded (downloaded on first use), one job at a time.
+export function withJobModel<T>(spec: JobSpec, use: (base: string) => Promise<T>, say: (t: string) => void = () => {}): Promise<T> {
+  const next = jobQueue.then(async () => {
+    if (jobIdle) clearTimeout(jobIdle);
+    try {
+      if (!jobChild || jobModel !== spec.model) await startJob(spec, say);
+      return await use(`http://127.0.0.1:${JOB_PORT}`);
+    } finally {
+      if (jobChild) jobIdle = setTimeout(stopJob, JOB_IDLE_MS);
+    }
+  });
+  jobQueue = next.catch(() => undefined);
+  return next;
 }
 
 // Not detached: it dies with the app, so the model never lingers after quit.

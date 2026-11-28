@@ -99,9 +99,21 @@ export type Orders = {
 };
 export type WatchInfo = { chatId: string; file: string; pattern: string };
 // Manager chats, and each worker chat's manager (electron/team.ts).
-export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, { text: string; done: boolean }[]> };
+export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, { text: string; done: boolean }[]>; repos: Record<string, string[]> };
 export type CanvasDoc = { chatId: string; title: string; kind: "html" | "svg" | "markdown"; content: string };
-export type TeamOrder = { id: string; managerId?: string; title?: string; prompt?: string; model?: string; text?: string };
+export type TeamOrder = {
+  id: string;
+  managerId?: string;
+  title?: string;
+  prompt?: string;
+  model?: string;
+  text?: string;
+  // Set when the worker runs in another of the manager's repos.
+  folder?: string;
+  projectId?: string;
+  projectName?: string;
+  slug?: string;
+};
 
 export type BriefingItem = {
   chatId: string;
@@ -368,6 +380,9 @@ declare global {
       trainPreview: () => Promise<import("../electron/trainModel").TrainState>;
       trainStart: () => Promise<import("../electron/trainModel").TrainState>;
       trainCheck: () => Promise<import("../electron/trainModel").TrainState>;
+      brainState: () => Promise<import("../electron/memoryBrain").BrainState>;
+      brainRun: () => Promise<import("../electron/memoryBrain").BrainState>;
+      brainDecide: (id: string, keep: boolean, body?: string) => Promise<import("../electron/memoryBrain").BrainState>;
       fleetState: () => ReturnType<typeof import("../electron/fleet").fleetState>;
       fleetSetup: (patch: { on?: boolean; port?: number; maxAgents?: number; channel?: string }) => ReturnType<typeof import("../electron/fleet").fleetState>;
       fleetAddAgent: (name: string, apiKey: string) => ReturnType<typeof import("../electron/fleet").fleetAddAgent>;
@@ -427,7 +442,7 @@ declare global {
       briefing: (sinceMs: number) => Promise<BriefingItem[]>;
       getTeam: () => Promise<Team>;
       setPlan: (chatId: string, text: string) => Promise<Team>;
-      setManager: (chatId: string, on: boolean) => Promise<Team | string>;
+      setManager: (chatId: string, on: boolean, repos?: string[]) => Promise<Team | string>;
       onWorkerRetired: (cb: (id: string) => void) => () => void;
       onCanvas: (cb: (doc: CanvasDoc | null) => void) => () => void;
       canvasOpen: (chatId: string) => Promise<void>;

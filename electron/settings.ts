@@ -49,6 +49,8 @@ export type UiPrefs = {
   previewMode?: "inline" | "browser";
   /** Never ask before commands or edits. Questions and plan approvals still ask. Per computer. */
   allowAll?: boolean;
+  /** A manager keeps working through its whole plan and decides open questions itself. Per computer. */
+  vibeMode?: boolean;
   /** Show the small file preview beside the editor's scrollbar. */
   minimap?: boolean;
   /** Never start the Claude Code engine; every run goes to the Claude API with the saved key. Per computer. */
@@ -157,6 +159,7 @@ function normalize(raw: Partial<UiPrefs> | null | undefined): UiPrefs {
       : base.popOut,
     previewMode: r.previewMode === "browser" ? "browser" : "inline",
     allowAll: r.allowAll === true,
+    vibeMode: r.vibeMode === true,
     minimap: r.minimap === true,
     claudeCodeOff: r.claudeCodeOff === true,
   };

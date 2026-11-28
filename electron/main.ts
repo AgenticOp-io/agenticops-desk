@@ -94,6 +94,7 @@ import {
 } from "./library";
 import { ensureClaudeBinary } from "./claudeBinary";
 import { trainCheck, trainPreview, trainSetup, trainStart, trainState } from "./trainModel";
+import { brainState, decideSuggestion, writeMemories } from "./memoryBrain";
 import { localModelStatus, pendingSetupFile, relievePressure, setupLocalModel, type LocalModelStatus } from "./localModel";
 import { stopPythons, watchPythons } from "./resourceGuard";
 import { carryProjectMemory, memoryDirs } from "./memory";
@@ -1274,7 +1275,10 @@ initTeam(() => win);
 initOpsTools();
 ipcMain.handle("team:get", () => teamView());
 ipcMain.handle("team:plan", (_e, chatId: string, text: string) => setPlan(String(chatId ?? ""), String(text ?? "")));
-ipcMain.handle("team:manager", (_e, chatId: string, on: boolean) => setManager(String(chatId ?? ""), Boolean(on)));
+// The window asks which repos (project ids) the manager may delegate to; none means this repo only.
+ipcMain.handle("team:manager", (_e, chatId: string, on: boolean, repos?: string[]) =>
+  setManager(String(chatId ?? ""), Boolean(on), Array.isArray(repos) ? [...new Set(repos.map(String))] : []),
+);
 
 ipcMain.handle("claude:models", () => listModels());
 ipcMain.handle("edit:quick", (_e, req: QuickEditRequest) => quickEdit(req));
@@ -1498,6 +1502,9 @@ ipcMain.handle("train:setup", (_e, patch) => trainSetup(patch ?? {}));
 ipcMain.handle("train:preview", () => trainPreview());
 ipcMain.handle("train:start", () => trainStart());
 ipcMain.handle("train:check", () => trainCheck());
+ipcMain.handle("brain:state", () => brainState());
+ipcMain.handle("brain:run", () => writeMemories());
+ipcMain.handle("brain:decide", (_e, id: string, keep: boolean, body?: string) => decideSuggestion(String(id), keep === true, typeof body === "string" ? body : undefined));
 ipcMain.handle("fleet:state", () => fleetState());
 ipcMain.handle("fleet:setup", (_e, patch) => fleetSetup(patch ?? {}));
 ipcMain.handle("fleet:add-agent", (_e, name: string, apiKey: string) => fleetAddAgent(String(name ?? ""), String(apiKey ?? "")));

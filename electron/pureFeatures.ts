@@ -1821,6 +1821,12 @@ export const PROVIDER_CATALOGS: Record<string, Array<{ id: string; name: string 
   qwen: [{ id: "qwen4-max", name: "Qwen4 Max" }],
 };
 
+// A manager run, reduced to the tool calls it made ("" = it only talked). It is stuck when no worker of its moved
+// since the last run and it repeats one of its recent runs: two talk-only runs in a row, or the same calls again.
+export function managerStuck(recent: string[], fingerprint: string, workersMoved: boolean): boolean {
+  return !workersMoved && recent.includes(fingerprint);
+}
+
 export function isCustomProviderId(id: string): boolean {
   return /^u[a-z0-9]{4,12}$/.test(id);
 }

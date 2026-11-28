@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatModelIds, globToRegExp, isCustomProviderId, lineDiff, ownerFromRemote, PROVIDER_CATALOGS, streamToolIndex } from "./pureFeatures.ts";
 
+test("a manager is stuck only when it repeats itself and its workers are idle", async () => {
+  const { managerStuck } = await import("./pureFeatures.ts");
+  assert.equal(managerStuck([], "", false), false); // first talk-only run gets another chance
+  assert.equal(managerStuck([""], "", false), true); // second in a row
+  assert.equal(managerStuck(["Reading a.ts"], "Reading a.ts", false), true); // same calls again
+  assert.equal(managerStuck(["Reading a.ts"], "Reading a.ts", true), false); // waiting on workers that are moving
+  assert.equal(managerStuck(["Reading a.ts"], "Editing b.ts", false), false); // doing something new
+});
+
 test("a cli prompt fails instead of waiting outside the window", async () => {
   const { cliPromptEnv } = await import("./pureFeatures.ts");
   const env = cliPromptEnv();

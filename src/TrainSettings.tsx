@@ -97,6 +97,80 @@ export function TrainSettings() {
           )}
         </p>
       )}
+
+      <MemorySuggestions />
     </div>
+  );
+}
+
+type BrainState = Awaited<ReturnType<Window["desk"]["brainState"]>>;
+const OP_WORD = { add: "New note", update: "Change note", delete: "Delete note" };
+
+// The memory brain's Writer suggests notes from finished chats; nothing is written until the user keeps one.
+function MemorySuggestions() {
+  const [b, setB] = useState<BrainState | null>(null);
+  const [bodies, setBodies] = useState<Record<string, string>>({});
+  useEffect(() => void window.desk.brainState().then(setB), []);
+  useEffect(() => {
+    if (!b?.busy) return;
+    const t = setInterval(() => void window.desk.brainState().then(setB), 2000);
+    return () => clearInterval(t);
+  }, [b?.busy]);
+  const run = async () => {
+    setB((p) => p && { ...p, busy: true, note: "Reading chats" });
+    setB(await window.desk.brainRun());
+  };
+
+  return (
+    <>
+      <div className="settings-label">Memory suggestions</div>
+      <p className="settings-hint">
+        Every half hour, an open model on your GPU machine (or Ollama on this computer) reads chats that have gone quiet
+        and suggests notes for the agent's memory. Nothing is saved until you keep it. What you keep, edit or skip is
+        recorded so the model can learn what's worth remembering.
+      </p>
+      <div className="provider-line">
+        <button className="btn" disabled={b?.busy} onClick={() => void run()}>
+          Read chats now
+        </button>
+      </div>
+      {b?.note && <p className="settings-hint">{b.busy ? `${b.note}…` : b.note}</p>}
+      {b?.suggestions.map((s) => (
+        <div key={s.id} className="settings-hint">
+          <strong>
+            {OP_WORD[s.op]} · {s.scope} · {s.title}
+          </strong>
+          <br />
+          {s.description}
+          <br />
+          <em>Why: {s.why}</em>
+          {s.op !== "delete" ? (
+            <textarea
+              aria-label={`Text of ${s.title}`}
+              rows={5}
+              style={{ width: "100%", fontFamily: "inherit" }}
+              value={bodies[s.id] ?? s.body}
+              onChange={(e) => setBodies((p) => ({ ...p, [s.id]: e.target.value }))}
+            />
+          ) : (
+            <pre style={{ whiteSpace: "pre-wrap" }}>{s.old}</pre>
+          )}
+          {s.op === "update" && (
+            <details>
+              <summary>Current text</summary>
+              <pre style={{ whiteSpace: "pre-wrap" }}>{s.old}</pre>
+            </details>
+          )}
+          <div className="provider-line">
+            <button className="btn primary" onClick={() => void window.desk.brainDecide(s.id, true, bodies[s.id]).then(setB)}>
+              {s.op === "delete" ? "Delete" : "Keep"}
+            </button>
+            <button className="btn" onClick={() => void window.desk.brainDecide(s.id, false).then(setB)}>
+              Skip
+            </button>
+          </div>
+        </div>
+      ))}
+    </>
   );
 }

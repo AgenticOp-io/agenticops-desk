@@ -46,7 +46,7 @@ There is no hosted cloud and no web UI. People work in their desk window or the 
 | `electron/fleetCore.ts` | Desk, and plain Node in tests | State logic with no Electron: adding agents, users, devices, tokens, join keys, job queue, channel files (`signed`, `opened`, `jobOrders`, `applyReport`), report, CSV, the desk CA and certificates, `trustedCerts`, and `serveAgent`, which builds the agent file |
 | `agent/agentd.mjs` | Agent machine | Channel loop (`tick`), job runner, model calls, tools. Only Node built-ins, so it runs from one file |
 | `electron/pool.ts` | Desktop worker | Joining a pool with a join key, the pinned HTTPS client, `cloudPool` and `cloudSubmit`, `phoneCloudLogin` |
-| `electron/team.ts` | Any desk | The manager tools `submit_work` and `check_cloud_jobs` |
+| `electron/team.ts` | Any desk | The manager tools `submit_work`, `list_cloud_agents` and `check_cloud_jobs` |
 | `src/FleetSettings.tsx` | Desk window | Settings → Cloud agents |
 | `agent/pkg/` | Linux agent | `.deb`/`.rpm` contents: launcher, systemd unit, env file, install scripts, `nfpm.yaml` |
 | `scripts/build-agent-packages.sh` | WSL or Linux | Builds the two packages with nfpm |
@@ -247,6 +247,7 @@ Separately from cloud jobs, the phone app checks each paired repository's `desk-
 `electron/team.ts` gives a manager chat two pool tools:
 
 - **`submit_work`**: with no `agent_type`, lists the online agents and asks the manager to choose `local` (a worker chat in the sidebar) or `cloud`. With `cloud`, it checks there is an online agent (and that `cloud_agent_id`, if given, is one), then calls `cloudSubmit`. On the superadmin that is `fleetSubmit`, which queues the job and runs a channel tick at once, so the instruction is in git within seconds.
+- **`list_cloud_agents`**: lists every agent in the pool this desk may use, online or offline.
 - **`check_cloud_jobs`**: lists the pool's queued, running and recent jobs.
 
 `cloudPool` and `cloudSubmit` use the desk's own fleet when it is the superadmin, and otherwise the pool it joined.
