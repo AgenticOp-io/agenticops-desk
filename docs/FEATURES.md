@@ -351,6 +351,8 @@ Right-click a chat and choose **Make manager**. A manager can start worker chats
 
 **Several repos.** When you make a manager, the app asks whether it is for **this repo only** or whether to **add more repos**. Pick any number of folders and the manager can start workers in each of them too, each in its own git worktree of that repo and listed under that repo's project. The folders are added to your projects if they weren't already. To change the list, choose **Stop being a manager**, then **Make manager** again.
 
+**Plan.** Only a manager with a plan is sent back to work when it stops. Write one in the chat's plan box, or the manager copies the open items from the repo's plan files (`docs/*PLAN*.md`, `ROADMAP.md`) with `set_plan`. If those are all done, it tells you the plan is complete so you can revise it. It can't replace a plan that still has open steps. The manager is told not to do the steps itself: it starts a worker for each step that doesn't wait on another, up to the worker limit in Settings, plus one for any extra work you ask for.
+
 **Workers**
 
 - Each worker is an ordinary chat. It shows in Chats, and its questions and approvals come to you in **Waiting on you**; the manager can't answer them.

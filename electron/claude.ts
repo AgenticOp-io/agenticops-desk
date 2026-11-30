@@ -392,7 +392,8 @@ export function onChatEvent(fn: (event: ClaudeEvent) => void) {
 
 // Extra in-process tool servers for a chat's runs: the desk tools shared by every chat (ops), and a
 // manager chat's desk tools (team.ts). All registered providers run and their tools merge into the run.
-type ToolServers = { servers: Record<string, McpServerConfig>; allowed: string[] };
+// prompt: added to the system prompt, since the agent sees deferred tools' names but not their descriptions.
+type ToolServers = { servers: Record<string, McpServerConfig>; allowed: string[]; prompt?: string };
 type ToolServerProvider = (chatId: string, signal: AbortSignal, cwd: string) => Promise<ToolServers | null>;
 const toolServerProviders: ToolServerProvider[] = [];
 export function setToolServers(fn: ToolServerProvider) {
@@ -403,12 +404,14 @@ async function mergedToolServers(chatId: string, signal: AbortSignal, cwd: strin
   const results = await Promise.all(toolServerProviders.map((fn) => fn(chatId, signal, cwd).catch(() => null)));
   const servers: Record<string, McpServerConfig> = {};
   const allowed: string[] = [];
+  const prompts: string[] = [];
   for (const r of results) {
     if (!r) continue;
     Object.assign(servers, r.servers);
     allowed.push(...r.allowed);
+    if (r.prompt) prompts.push(r.prompt);
   }
-  return Object.keys(servers).length ? { servers, allowed } : null;
+  return Object.keys(servers).length ? { servers, allowed, prompt: prompts.join("\n\n") } : null;
 }
 
 export const lastAnswer = (chatId: string) => sessions.get(chatId)?.finalText ?? "";
@@ -1774,8 +1777,8 @@ export function runClaude(opts: RunOptions) {
         return null;
       });
       if (!seen || session.stopping) return;
-      const follow = () => {
-        session.steering = true;
+      const follow = (interrupt: boolean) => {
+        if (interrupt) session.steering = true;
         send(opts.win, {
           kind: "status",
           running: true,
@@ -1785,17 +1788,18 @@ export function runClaude(opts: RunOptions) {
           chatId,
         });
         // Stop the command in progress so the new instruction is read now, not after that command exits.
-        void session.query?.interrupt().catch(() => {});
+        if (interrupt) void session.query?.interrupt().catch(() => {});
       };
       if (inbox && session.inbox === inbox && inbox.push(userTurn(guidePrompt(seen.prompt), seen.images, "now"))) {
-        follow();
+        follow(true);
         return;
       }
       // The run still owns this chat. Hold the instruction. Starting a second run here would cut this one off.
       if (owner && session.abort === owner) {
         // Raw text: begin() and the end-of-run follow-up add the guide wording themselves.
         (session.early ??= []).push({ prompt: seen.prompt, images: seen.images });
-        follow();
+        // No interrupt: with the input closed it ends the run as a failure, and a failed run drops this message.
+        follow(false);
         return;
       }
       runClaude({ ...opts, prompt: seen.prompt, images: seen.images, history: undefined });
@@ -1980,7 +1984,7 @@ export function runClaude(opts: RunOptions) {
       // Commits and PRs are the user's (login-desktop), so no agent co-author line.
       settings: { attribution: { commit: "", pr: "" } },
       includePartialMessages: true,
-      systemPrompt: { type: "preset", preset: "claude_code", append: privateAppend([memory.append, standing].filter(Boolean).join("\n\n")), snapshot: false },
+      systemPrompt: { type: "preset", preset: "claude_code", append: privateAppend([memory.append, standing, extra?.prompt].filter(Boolean).join("\n\n")), snapshot: false },
       ...(memory.directories.length ? { additionalDirectories: memory.directories } : {}),
       tools: { type: "preset", preset: "claude_code" },
       ...(skipStorePwsh ? { disallowedTools: ["PowerShell"] } : {}),
@@ -2186,6 +2190,8 @@ export function runClaude(opts: RunOptions) {
           if (session.query !== q) return;
           // The message is already an object. Copying it to text and back on every chunk pinned the
           // window once a tool argument got large. Yield often enough that the window can still paint.
+          // The result that answers a guide's interrupt is not the end of the run: the guide turn follows it.
+          const steered = session.steering && (msg as { type?: string }).type === "result";
           parseStreamLine(msg, opts.win, chatId, session);
           if ((++streamed & 7) === 0) await new Promise((resolve) => setImmediate(resolve));
           if ((session.reread ?? 0) >= COMPACT_REREAD && compact === 0 && !session.stopping) {
@@ -2200,7 +2206,7 @@ export function runClaude(opts: RunOptions) {
             break;
           }
           // Keep the inbox open while background agents run, so a message then guides this run instead of stopping them.
-          if (turnIsOver(msg, session.backgroundTasks ?? 0)) session.inbox?.close();
+          if (!steered && turnIsOver(msg, session.backgroundTasks ?? 0)) session.inbox?.close();
         }
       } catch (err) {
         if (!grew) throw err;
