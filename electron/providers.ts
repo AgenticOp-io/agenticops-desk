@@ -371,9 +371,22 @@ export const apiModelFor = (model: string) => `direct:anthropic:${API_FOR[model]
 // Only providers with a key that has not been rejected (or that need none) and a model list are listed;
 // the rest are set up in Settings → Providers.
 export function directModelOptions(): DirectModelOption[] {
-  return providerStatus()
+  const status = providerStatus();
+  const options: DirectModelOption[] = status
     .filter((p) => p.ready)
     .flatMap((p) => p.models.map((m) => ({ value: `direct:${p.id}:${m}`, displayName: modelName(p.id, m), group: `Direct · ${p.label}` })));
+  // Local Ollama needs no key, so keep it in the menu even before its models are listed: picking it loads them.
+  const ollama = status.find((p) => p.id === "ollama");
+  if (ollama && !ollama.ready) {
+    options.push({
+      value: "setup:ollama",
+      displayName: "Load local Ollama models",
+      group: `Direct · ${ollama.label}`,
+      description: "Lists the models you have pulled in Ollama on this computer. Start Ollama first.",
+      needsSetup: "models",
+    });
+  }
+  return options;
 }
 
 // The built-in helper server (llama-server) answers on Ollama's port but runs a 2-4K context; the system prompt and tools alone fill that.
