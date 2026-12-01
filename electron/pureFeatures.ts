@@ -1033,6 +1033,11 @@ export function installChoices(
   };
 }
 
+// After the imports and local-model request ran once, only the GitHub step can still be retried.
+export function afterFirstPass(c: { storage: ChatStorage; importCursor: boolean }) {
+  return { storage: c.storage, importCursor: c.importCursor, importTools: false, localModel: false, memoryWriter: true, memoryLearner: true };
+}
+
 export function cursorMode(value: unknown): CursorMode {
   return value === "partial" || value === "full" ? value : "off";
 }

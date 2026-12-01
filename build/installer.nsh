@@ -190,7 +190,7 @@ FunctionEnd
 
 !macro customInstall
   ${If} $DeskStorage == ""
-    ; A silent install skips the pages. The app asks on first start instead.
+    ; A silent install skips the pages. The app asks on first start instead. GitHub sign-in and the local model also happen there, never in this installer.
   ${Else}
     CreateDirectory "$APPDATA\AgenticOps Desk"
     StrCpy $0 "false"
@@ -212,22 +212,5 @@ FunctionEnd
     FileOpen $1 "$APPDATA\AgenticOps Desk\install-choices.json" w
     FileWrite $1 "{$\"storage$\":$\"$DeskStorage$\",$\"importCursor$\":$0,$\"importTools$\":$DeskImportTools,$\"localModel$\":$DeskLocalModel,$\"memoryWriter$\":$DeskMemoryWriter,$\"memoryLearner$\":$DeskMemoryLearner}"
     FileClose $1
-    ${If} $DeskStorage != "local"
-      DetailPrint "Signing in to GitHub, then creating the chat repository..."
-    ${Else}
-      DetailPrint "Saving where chats live..."
-    ${EndIf}
-    Delete "$APPDATA\AgenticOps Desk\install-result.txt"
-    ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --apply-install' $0
-    ${If} ${FileExists} "$APPDATA\AgenticOps Desk\install-result.txt"
-      FileOpen $1 "$APPDATA\AgenticOps Desk\install-result.txt" r
-      FileRead $1 $2
-      FileClose $1
-      DetailPrint $2
-      Delete "$APPDATA\AgenticOps Desk\install-result.txt"
-    ${EndIf}
-    ${If} $0 <> 0
-      Abort "The storage choice was not saved. Close AgenticOps Desk and run the installer again."
-    ${EndIf}
   ${EndIf}
 !macroend

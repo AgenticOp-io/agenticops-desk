@@ -226,6 +226,8 @@ export function App() {
   // The result of something the user just did, shown briefly in the title bar. A chat's progress stays in the chat.
   const [status, setStatus] = useState("");
   const [setupNote, setSetupNote] = useState("");
+  const [firstRun, setFirstRun] = useState({ text: "", failed: false });
+  useEffect(() => window.desk.onFirstRun(setFirstRun), []);
   const [treeKey, setTreeKey] = useState(0);
   const [projects, setProjects] = useState<CursorProject[]>([]);
   const [chats, setChats] = useState<CursorChat[]>([]);
@@ -1660,7 +1662,13 @@ export function App() {
 
   return (
     <div className="app" data-theme={look.theme} style={look.style}>
-      {(setupNote || status) && (
+      {firstRun.text && (
+        <div className="toast" role="status">
+          {firstRun.text}
+          {firstRun.failed && <button onClick={() => void window.desk.retryFirstRun()}>Retry</button>}
+        </div>
+      )}
+      {!firstRun.text && (setupNote || status) && (
         <div className="toast" role="status">
           {setupNote || status}
         </div>

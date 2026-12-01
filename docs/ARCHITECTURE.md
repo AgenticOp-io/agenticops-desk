@@ -72,7 +72,7 @@ The renderer's main files: `App.tsx` (sidebar, chat pane, settings), `Composer.t
 
 `boot/boot.mjs` is the packaged entry point. It chooses between the installed code and a patch, and falls back if a patch fails to open a window.
 
-`build/installer.nsh` adds the Windows setup's three pages (where chats live, importing Cursor and other tools, and the local Summaries model) and runs the app with `--apply-install`.
+`build/installer.nsh` adds the Windows setup's three pages (where chats live, importing Cursor and other tools, and the local Summaries model) and only writes `install-choices.json`; sign-in and the local model happen in the app on first start.
 
 ## App data
 
@@ -100,7 +100,7 @@ All under `%APPDATA%\AgenticOps Desk`, or `AGENTICOPS_DESK_DATA` when set.
 | `orders\`, `watches.json`, `provenance.json` | Standing orders, log watches, file origins | No |
 | `cursor-archive\`, `cursor-converted.json`, `cursor-import.json` | Cursor import state | Partly, by Cursor mode |
 | `backups\` | `library.json` and settings copies taken before cleanups | No |
-| `install-choices.json`, `install-result.txt` | The setup's answers until the app applies them, and the line the setup prints | No |
+| `install-choices.json` | The setup's answers until the app has applied them (flags already done are cleared) | No |
 | `worktrees\`, `worktrees.json` | Chats' own worktrees, and which chat has which | No |
 | `mcp-approvals.json` | Project MCP servers the user allowed, by folder and exact entry | No |
 | `tools-import.json` | When Claude Code and VS Code chats were last imported | No |
@@ -146,10 +146,9 @@ A message sent while a Direct run is going sets `session.guide`. For DeepSeek it
 
 ### Install
 
-1. The setup writes `install-choices.json` (`{"storage":"github"|"hybrid"|"local","importCursor":bool,"importTools":bool,"localModel":bool}`) and waits on `--apply-install`.
-2. `applyInstallChoices` in `main.ts` reads and deletes the file, imports Cursor or writes the skip marker, imports other tools' chats if asked (`importOtherTools`), writes `local-model-setup.json` if a local model was asked for, runs `ensureGitHubLogin` for Git and Hybrid, then `chooseChatStorage`.
-3. The result line goes to `install-result.txt` for the setup to print. A non-zero exit stops the setup.
-4. When the app is already open, `--apply-install` can't take the single-instance lock. It leaves the file in place, and the next normal start applies it.
+1. The setup writes `install-choices.json` (`{"storage":"github"|"hybrid"|"local","importCursor":bool,"importTools":bool,"localModel":bool}`) and finishes. It never signs in, downloads or waits on the app.
+2. After the first window loads, `firstRunSetup` in `main.ts` (background, not blocking) imports Cursor or writes the skip marker, imports other tools' chats, writes `local-model-setup.json` if a local model was asked for (the start-up code then runs `setupLocalModel` with progress in Settings), then rewrites the file with `afterFirstPass` so those steps don't repeat. For Git and Hybrid it runs `ensureGitHubLogin` (the sign-in console window; off Windows it asks for `gh auth login` in a terminal) and `chooseChatStorage`.
+3. Progress and failures go to the `firstrun:status` channel and show as a toast with a **Retry** button (`firstrun:retry`). The file is removed only when storage is applied, so an unfinished setup is also retried on the next start.
 
 ### Handoff brief, capsules and summaries
 

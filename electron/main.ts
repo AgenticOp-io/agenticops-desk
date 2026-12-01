@@ -14,7 +14,7 @@ import { writeTextAtomicSync } from "./jsonStore";
 import { AUTO, autoStatus, cancelAuto, CLAUDE_DEFAULT, forgetAuto, initAuto, runAuto, wakeAuto, type AutoPayload } from "./autoRoute";
 import { deleteDirectHistory, runDirect } from "./direct";
 import { completeAt, quickEdit, type QuickEditRequest } from "./quickEdit";
-import { chatStorage, deleteFolderRefusal, deleteWarnings, devServerCommand, insideAny, installChoices, parseSymbolHits, renameClashes, SYMBOL_KINDS } from "./pureFeatures";
+import { afterFirstPass, chatStorage, deleteFolderRefusal, deleteWarnings, devServerCommand, insideAny, installChoices, parseSymbolHits, renameClashes, SYMBOL_KINDS } from "./pureFeatures";
 import {
   addMarketplace,
   installPlugin,
@@ -92,6 +92,7 @@ import {
   touchChat,
   upsertChat,
 } from "./library";
+import { writeJsonAtomic } from "./jsonStore";
 import { ensureClaudeBinary } from "./claudeBinary";
 import { trainCheck, trainPreview, trainSetup, trainStart, trainState } from "./trainModel";
 import { brainState, decideSuggestion, writeMemories } from "./memoryBrain";
@@ -484,18 +485,15 @@ function convertNote(report: ConvertReport | null) {
   return `${stored} of ${report.chats} chats are stored here.${partial}${failed}`;
 }
 
-async function noteInstall(text: string) {
-  await fs.writeFile(path.join(app.getPath("userData"), "install-result.txt"), text.replace(/\s+/g, " ").trim(), "utf8").catch(() => undefined);
-}
-
 // Git and Hybrid need a signed-in GitHub CLI. The window is GitHub's own approval page.
 async function ensureGitHubLogin(): Promise<{ ok: boolean; note: string }> {
   const home = app.getPath("home");
   const status = await run("gh", ["auth", "status"], home, 20_000);
   if (status.ok) return { ok: true, note: "GitHub is already signed in." };
   if (/ENOENT|not recognized|not found/i.test(status.output)) {
-    return { ok: false, note: "Install the GitHub CLI (gh), then run the installer again." };
+    return { ok: false, note: "Install the GitHub CLI (gh), then press Retry." };
   }
+  if (process.platform !== "win32") return { ok: false, note: "Run `gh auth login` in a terminal, then press Retry." };
   await new Promise<void>((resolve) => {
     const cmd = process.env.ComSpec || "cmd.exe";
     const child = spawn(
@@ -510,56 +508,63 @@ async function ensureGitHubLogin(): Promise<{ ok: boolean; note: string }> {
   return again.ok ? { ok: true, note: "GitHub sign-in finished." } : { ok: false, note: again.output || "GitHub sign-in was not finished." };
 }
 
-// The installer writes install-choices.json, then waits for this. Local skips the sign-in.
-async function applyInstallChoices(): Promise<number> {
+// The installer only writes install-choices.json. The first normal start applies it in the background; the file stays until storage is applied, so a failure is retried.
+let firstRunBusy = false;
+async function firstRunSetup(): Promise<void> {
+  if (firstRunBusy) return;
   const file = path.join(app.getPath("userData"), "install-choices.json");
-  let choices: ReturnType<typeof installChoices> = null;
+  if (!existsSync(file)) return;
+  firstRunBusy = true;
+  const say = (text: string, failed = false) => win?.webContents.send("firstrun:status", { text, failed });
   try {
-    choices = installChoices(JSON.parse(await fs.readFile(file, "utf8")));
-  } catch {
-    choices = null;
-  }
-  await fs.rm(file, { force: true }).catch(() => undefined);
-  if (!choices) {
-    await noteInstall("The storage choice could not be read.");
-    return 1;
-  }
-  if (choices.importCursor) {
-    await importCursorOnInstall();
-    await flushLibrary();
-  } else {
-    await fs.writeFile(
-      path.join(app.getPath("userData"), "cursor-import.json"),
-      JSON.stringify({ skipped: true, projects: 0, chats: 0, workspace: null, at: new Date().toISOString() }, null, 2),
-      "utf8",
-    );
-  }
-  if (choices.importTools) {
-    await importOtherTools().catch((err) => console.error("AgenticOps Desk could not import other tools' chats", err));
-    await flushLibrary();
-  }
-  // Several GB to download, so the first normal start does it in the background instead of holding the installer.
-  if (choices.localModel) await fs.writeFile(pendingSetupFile(), "{}", "utf8").catch(() => undefined);
-  
-  // Apply memory settings from installer choices
-  if (!choices.memoryWriter || !choices.memoryLearner) {
-    const settings = await loadSettings();
-    if (!choices.memoryWriter) settings.memoryWriter = false;
-    if (!choices.memoryLearner) settings.memoryLearner = false;
-    await patchSettings(settings);
-  }
-  
-  if (choices.storage !== "local") {
-    const login = await ensureGitHubLogin();
-    if (!login.ok) {
-      await noteInstall(login.note);
-      return 1;
+    let choices: ReturnType<typeof installChoices> = null;
+    try {
+      choices = installChoices(JSON.parse(await fs.readFile(file, "utf8")));
+    } catch {
+      choices = null;
     }
+    if (!choices) {
+      await fs.rm(file, { force: true }).catch(() => undefined);
+      return;
+    }
+    // afterFirstPass keeps both true, so a retry never turns memory off again.
+    if (!choices.memoryWriter || !choices.memoryLearner) {
+      const settings = await loadSettings();
+      if (!choices.memoryWriter) settings.memoryWriter = false;
+      if (!choices.memoryLearner) settings.memoryLearner = false;
+      await patchSettings(settings);
+    }
+    if (choices.importCursor || choices.importTools || choices.localModel || !choices.memoryWriter || !choices.memoryLearner) {
+      if (choices.importCursor) {
+        await importCursorOnInstall();
+      } else {
+        await writeJsonAtomic(path.join(app.getPath("userData"), "cursor-import.json"), { skipped: true, projects: 0, chats: 0, workspace: null, at: new Date().toISOString() });
+      }
+      if (choices.importTools) await importOtherTools().catch((err) => console.error("AgenticOps Desk could not import other tools' chats", err));
+      await flushLibrary();
+      // Several GB to download: the start-up code below does it in the background.
+      if (choices.localModel) await fs.writeFile(pendingSetupFile(), "{}", "utf8").catch(() => undefined);
+      // Done once: a retry of the sign-in must not repeat these.
+      await writeJsonAtomic(file, afterFirstPass(choices));
+    }
+    if (choices.storage !== "local") {
+      say("Signing in to GitHub: finish it in the window that opened.");
+      const login = await ensureGitHubLogin();
+      if (!login.ok) return say(login.note, true);
+      say("Creating the chat repository...");
+    }
+    const result = await chooseChatStorage(choices.storage, choices.importCursor);
+    if (!result.ok) return say(result.note, true);
+    await fs.rm(file, { force: true }).catch(() => undefined);
+    say(result.note);
+    setTimeout(() => say(""), 8000);
+  } catch (err) {
+    say(err instanceof Error ? err.message : "The first-run setup failed.", true);
+  } finally {
+    firstRunBusy = false;
   }
-  const result = await chooseChatStorage(choices.storage, choices.importCursor);
-  await noteInstall(result.note);
-  return result.ok ? 0 : 1;
 }
+ipcMain.handle("firstrun:retry", () => void firstRunSetup());
 
 // Windows names notifications after this ID: the installer's shortcut carries the appId; a dev run has no shortcut, so Windows shows the ID itself.
 if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "io.agenticop.desk" : "AgenticOps Desk");
@@ -595,27 +600,7 @@ app.whenReady().then(async () => {
     win.webContents.send(o.channel, o.order);
     return true;
   });
-  // The installer runs this and waits, so the choice is on disk before the first window.
-  if (process.argv.includes("--apply-install")) {
-    // shortcut: a sign-in window left open holds the installer for 10 minutes, then setup stops. Opening the app applies a choice that was never started.
-    const giveUp = setTimeout(() => app.exit(1), 10 * 60_000);
-    let code = 1;
-    if (app.requestSingleInstanceLock()) {
-      try {
-        code = await applyInstallChoices();
-      } catch (err) {
-        console.error("AgenticOps Desk could not apply the install choice", err);
-        await noteInstall(err instanceof Error ? err.message : "The install choice could not be applied.");
-        code = 1;
-      }
-    } else {
-      await noteInstall("AgenticOps Desk is already open. Close it, then run the installer again.");
-    }
-    clearTimeout(giveUp);
-    app.exit(code);
-    return;
-  }
-  // Kept so an older installer can still list Cursor. New installs use --apply-install.
+  // Kept so an older installer can still list Cursor. 
   if (process.argv.includes("--import-cursor")) {
     // The installer waits for this, so never let a slow Cursor scan hang the install.
     const giveUp = setTimeout(() => app.exit(0), 60_000);
@@ -640,14 +625,6 @@ app.whenReady().then(async () => {
     return;
   }
   watchPythons();
-  // The installer could not apply this because the app was already open. The choice file is still here.
-  if (existsSync(path.join(app.getPath("userData"), "install-choices.json"))) {
-    try {
-      await applyInstallChoices();
-    } catch (err) {
-      console.error("AgenticOps Desk could not apply the install choice", err);
-    }
-  }
   // Import from Cursor once. People without Cursor would otherwise rescan on every launch.
   const imported = existsSync(path.join(app.getPath("userData"), "cursor-import.json"));
   if (!imported && !(await rememberedChats()).length) {
@@ -678,6 +655,7 @@ app.whenReady().then(async () => {
   });
   onNotificationClick(() => showWindow());
   createWindow();
+  win?.webContents.once("did-finish-load", () => void firstRunSetup());
   if (existsSync(pendingSetupFile())) {
     // Removed first, so a setup that fails is retried from Settings, not on every start.
     await fs.rm(pendingSetupFile(), { force: true }).catch(() => undefined);

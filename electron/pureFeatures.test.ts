@@ -994,6 +994,8 @@ test("the installer choice is Git, Local, or Hybrid, and import is only an expli
   assert.deepEqual(installChoices({ storage: "local", memoryWriter: true, memoryLearner: true }), { storage: "local", importCursor: false, importTools: false, localModel: false, memoryWriter: true, memoryLearner: true });
   assert.equal(installChoices({ storage: "cloud", importCursor: true }), null);
   assert.equal(installChoices(null), null);
+  const { afterFirstPass } = await import("./pureFeatures.ts");
+  assert.deepEqual(afterFirstPass({ storage: "hybrid", importCursor: true }), { storage: "hybrid", importCursor: true, importTools: false, localModel: false, memoryWriter: true, memoryLearner: true });
 });
 
 test("ops triage only runs commands that change nothing and stay in the repository", async () => {
