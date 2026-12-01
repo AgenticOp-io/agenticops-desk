@@ -136,7 +136,7 @@ async function embedOnGpu(host: string, missing: Piece[], have: Map<string, Floa
   }
 }
 
-async function embedQuery(q: string): Promise<Float32Array | null> {
+async function embedQuery(q: string, quick = false): Promise<Float32Array | null> {
   // 11435 is the cloud GPU tunnel, which Local only mode must not use; 11434 is Ollama on this computer.
   const bases = privacyMode() === "local" ? ["http://localhost:11434"] : ["http://localhost:11435", "http://localhost:11434"];
   for (const base of bases) {
@@ -154,6 +154,7 @@ async function embedQuery(q: string): Promise<Float32Array | null> {
       /* closed port or no model: try the next one */
     }
   }
+  if (quick) return null; // the Reader never starts a model or waits on one
   // A first download or a Writer job ahead in the queue must not hold up the chat: keywords answer meanwhile.
   const slow = new Promise<null>((r) => setTimeout(() => r(null), 20_000));
   return Promise.race([embedLocally([`search_query: ${q}`]).then((v) => v[0], () => null), slow]);
@@ -181,6 +182,14 @@ export async function recall(query: string, limit = 6): Promise<string> {
   return `Searched ${how}. Best matches, newest transcript date first among equals:\n\n${hits
     .map(({ p }) => `--- ${day(p.at)} · ${p.src} · ${p.file}\n${p.text.length > 1_400 ? `${p.text.slice(0, 1_400)}…` : p.text}`)
     .join("\n\n")}`;
+}
+
+// The Reader (memoryReader.ts): the closest exchanges by meaning, or none. Never builds the index, starts a model or waits long.
+export async function recallQuick(query: string, limit: number): Promise<Piece[]> {
+  if (!builtAt) return void refresh(), [];
+  const vecs = loadVectors();
+  const qvec = vecs.size ? await embedQuery(query, true) : null;
+  return qvec ? rank(pieces, lower, query, { qvec, vectors: vecs, limit }).map((h) => h.p) : [];
 }
 
 // Index soon after start so the first recall is quick, then embed a batch every ten minutes.

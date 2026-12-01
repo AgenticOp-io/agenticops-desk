@@ -40,3 +40,13 @@ test("no match returns nothing", () => {
   const ps = [piece("hello", "there")];
   assert.equal(rank(ps, ps.map((p) => p.text.toLowerCase()), "zzzunrelated", {}).length, 0);
 });
+
+test("the Reader block caps its size, labels entries, and is empty with nothing found", async () => {
+  const { readerBlock } = await import("./recallCore.ts");
+  assert.equal(readerBlock([], []), "");
+  const ps = Array.from({ length: 20 }, (_, i) => piece(`question ${i}`, "x".repeat(600), i + 1));
+  const b = readerBlock(["a note"], ps, 2_000);
+  assert.ok(b.length < 2_400);
+  assert.match(b, /Memory note:\na note/);
+  assert.match(b, /Past exchange \(1970-01-01\)/);
+});

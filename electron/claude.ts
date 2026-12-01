@@ -13,6 +13,7 @@ import { quietThreads } from "./resourceGuard";
 import { prepareMemory } from "./memory";
 import { capsulesBrief, ensureSummary, forgetCapsules, recordCapsule, refreshSummary } from "./capsules";
 import { paidPacket } from "./gather";
+import { readerContext } from "./memoryReader";
 import { imagesToText } from "./imageVision";
 import { generateLocally } from "./localModel";
 import { noteLearned } from "./modelLearn";
@@ -1933,7 +1934,7 @@ export function runClaude(opts: RunOptions) {
       });
       const [seen, packet, summary] = await Promise.all([
         imagesToText(opts.prompt, opts.images),
-        paidPacket(cwd, opts.prompt),
+        Promise.all([paidPacket(cwd, opts.prompt), readerContext(cwd, opts.prompt)]).then(([a, b]) => [a, b].filter(Boolean).join("\n\n")),
         handOff ? ensureSummary(chatId, opts.history, abort.signal).catch(() => "") : Promise.resolve(""),
       ]);
       if (session.abort !== abort) {

@@ -42,6 +42,23 @@ export function writeVector(id: string, v: ArrayLike<number>): Buffer {
   return b;
 }
 
+// The text the Reader adds before a prompt: the closest notes and past exchanges, each cut short, within one budget.
+export function readerBlock(notes: string[], exchanges: Piece[], budget = 6_000): string {
+  const parts = [...notes.map((n) => `Memory note:
+${n.slice(0, 700)}`), ...exchanges.map((p) => `Past exchange (${p.at ? new Date(p.at).toISOString().slice(0, 10) : "undated"}):
+${p.text.slice(0, 700)}`)];
+  const out: string[] = [];
+  let used = 0;
+  for (const x of parts) {
+    if (used + x.length > budget) break;
+    out.push(x);
+    used += x.length;
+  }
+  return out.length ? `Looked up automatically on this computer, may or may not apply:
+
+${out.join("\n\n")}` : "";
+}
+
 export const normalize = (v: ArrayLike<number>) => {
   let n = 0;
   for (let i = 0; i < v.length; i++) n += v[i] * v[i];

@@ -38,6 +38,7 @@ import { callMcpTool, mcpToolsFor, type McpTool } from "./directMcp";
 import { prepareMemory } from "./memory";
 import { ordersPrompt, protectedBy, runChecks, runOrders } from "./orders";
 import { paidPacket } from "./gather";
+import { readerContext } from "./memoryReader";
 import { imagesToText } from "./imageVision";
 import { generateLocally, retryWhileLoading } from "./localModel";
 import { noteLearned } from "./modelLearn";
@@ -990,7 +991,7 @@ export function runDirect(opts: {
       send(win, { kind: "status", running: true, phase: "starting", text: "Reading the project locally…", chatId });
       const [seen, packet, summary] = await Promise.all([
         imagesToText(opts.prompt, opts.images),
-        paidPacket(cwd, opts.prompt),
+        Promise.all([paidPacket(cwd, opts.prompt), readerContext(cwd, opts.prompt)]).then(([a, b]) => [a, b].filter(Boolean).join("\n\n")),
         followUp ? ensureSummary(chatId, opts.history, AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)])).catch(() => "") : Promise.resolve(""),
       ]);
       if (abort.signal.aborted) return;
