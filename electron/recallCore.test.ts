@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DIM, normalize, rank, readVectors, RECORD, toPiece, writeVector } from "./recallCore.ts";
+import { DIM, normalize, pickNotes, rank, readVectors, RECORD, toPiece, writeVector } from "./recallCore.ts";
 
 const piece = (user: string, assistant: string, at = 1) => toPiece({ src: "claude", file: `/t/${user}.jsonl`, at, user, assistant });
 
@@ -49,4 +49,14 @@ test("the Reader block caps its size, labels entries, and is empty with nothing 
   assert.ok(b.length < 2_400);
   assert.match(b, /Memory note:\na note/);
   assert.match(b, /Past exchange \(1970-01-01\)/);
+});
+
+test("pickNotes skips a note whose name or text is on the leave-out list", () => {
+  const notes = [
+    { file: "/m/acme-db.md", text: "deploy the database with the script" },
+    { file: "/m/other.md", text: "deploy the database for Acme customers" },
+    { file: "/m/ok.md", text: "deploy the database safely" },
+  ];
+  assert.deepEqual(pickNotes(notes, "deploy database", ["acme"]), ["deploy the database safely"]);
+  assert.equal(pickNotes(notes, "deploy database", []).length, 3);
 });

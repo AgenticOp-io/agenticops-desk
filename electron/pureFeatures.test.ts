@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
 import { chatModelIds, globToRegExp, isCustomProviderId, lineDiff, ownerFromRemote, PROVIDER_CATALOGS, streamToolIndex } from "./pureFeatures.ts";
 
@@ -40,7 +41,11 @@ test("a local app opens in its own window and a cli stays a cli", async () => {
   assert.equal(parseSimpleLaunch("Start-Process notepad"), null);
   assert.match(detachGuiCommand("PowerShell", "C:\\Windows\\notepad.exe", ["a b.txt"]), /Start-Process/);
   assert.match(detachGuiCommand("PowerShell", "C:\\Windows\\notepad.exe", ["a b.txt"]), /a b\.txt/);
+  // Pin PATH: a shell with Git usr/bin first finds its script "notepad", which is not a GUI image.
+  const savedPath = process.env.PATH;
+  if (process.platform === "win32") process.env.PATH = path.join(process.env.SystemRoot ?? "C:/Windows", "System32");
   const opened = commandDetachedForGui("PowerShell", "notepad readme.txt");
+  process.env.PATH = savedPath;
   if (process.platform === "win32") {
     assert.ok(opened?.startsWith("Start-Process"));
     assert.match(opened ?? "", /readme\.txt/);
@@ -1096,4 +1101,36 @@ test("only a message sealed with this desk's phone key runs here", async () => {
   assert.equal(openPhoneEnvelope("m-3", noAt, key, now).status, "bad");
   const junk = JSON.parse(sealPhoneMessage("m-4", { chat: "../x", text: "x", at: now }, key));
   assert.equal(openPhoneEnvelope("m-4", junk, key, now).status, "bad");
+});
+
+test("insideAny: workspace, worktree and a chat's tree; a link pointing outside is refused", async () => {
+  const { insideAny } = await import("./pureFeatures.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "desk-ws-"));
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), "desk-tree-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "desk-out-"));
+  try {
+    fs.symlinkSync(outside, path.join(ws, "link"), process.platform === "win32" ? "junction" : "dir");
+    fs.symlinkSync(outside, path.join(tree, "link"), process.platform === "win32" ? "junction" : "dir");
+    assert.equal(insideAny([ws, tree], path.join(ws, "a.txt")), true);
+    assert.equal(insideAny([ws, tree], path.join(tree, "a.txt")), true);
+    assert.equal(insideAny([ws], path.join(tree, "a.txt")), false); // another chat's worktree
+    assert.equal(insideAny([ws, tree], path.join(ws, "link", "x.txt")), false);
+    assert.equal(insideAny([ws, tree], path.join(tree, "link", "x.txt")), false);
+    assert.equal(insideAny([ws], ws), false);
+    assert.equal(insideAny([ws], ws, true), true);
+    assert.equal(insideAny(["", undefined, null], path.join(ws, "a.txt")), false); // no workspace open
+  } finally {
+    for (const d of [ws, tree, outside]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("renaming onto an existing name: case-only change passes on Windows only", async () => {
+  const { renameClashes } = await import("./pureFeatures.ts");
+  assert.equal(renameClashes("a/Foo", "a/foo", true, "win32"), false);
+  assert.equal(renameClashes("a/Foo", "a/foo", true, "linux"), true);
+  assert.equal(renameClashes("a/x", "a/y", true, "win32"), true);
+  assert.equal(renameClashes("a/x", "a/y", false, "linux"), false);
 });

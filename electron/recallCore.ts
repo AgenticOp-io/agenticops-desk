@@ -1,6 +1,7 @@
 // Pure parts of recall (recall.ts): one searchable piece per exchange, the vector file format, and ranking.
 // No Electron imports, so the tests run under plain node.
 import { createHash } from "node:crypto";
+import { leftOut } from "./trainData.ts";
 
 export type Piece = { id: string; src: string; file: string; at: number; text: string };
 
@@ -99,4 +100,12 @@ export function rank(pieces: Piece[], lower: string[], query: string, opts: { qv
     if (out.length >= (opts.limit ?? 6)) break;
   }
   return out;
+}
+
+// The closest memory notes to the query, skipping any whose file name or text matches the leave-out list.
+export function pickNotes(notes: { file: string; text: string }[], query: string, leaveOut: string[], limit = 3): string[] {
+  const ps = notes
+    .filter((n) => !leftOut(n.file, [{ role: "user", content: n.text }], leaveOut))
+    .map((n) => toPiece({ src: "memory", file: n.file, at: 0, user: "", assistant: n.text }));
+  return rank(ps, ps.map((p) => p.text.toLowerCase()), query, { limit }).map((h) => h.p.text.replace(/^User: \nAssistant: /, ""));
 }
