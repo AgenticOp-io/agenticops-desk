@@ -412,6 +412,8 @@ The agent reads the indexes at the start of a run and writes to them as it learn
 
 **Recall.** Every chat has a `recall` tool that searches all your past chats, in every project, by meaning and by keywords, so the agent can find earlier work when you say "that bug" or "fix all". Keyword search always works. For search by meaning, `nomic-embed-text` turns exchanges into vectors on your GPU machine when one is set up, and otherwise on this computer's background model server (a 270 MB download on first use, a batch every ten minutes). Exchanges without a vector yet are still found by keywords. Text is masked and your leave-out list applies; vectors stay in `recall` in the app's data folder.
 
+**Memory Reader.** Before each message, the app looks up the 3 closest memory notes (keywords) and the 5 closest past exchanges (by meaning, from recall's index) and puts them at the top of the prompt, so the agent doesn't have to call `recall` first. It is local and cheap: one query embedding through `nomic-embed-text` on this computer (or your GPU tunnel), with an 8-second limit. It never builds the index or starts a model, and adds nothing when the index has no vectors yet, the model isn't running, or the message is very short. Exchanges are the masked ones recall uses with your leave-out list applied (that is how excluded work stays out), and the whole prompt goes through the usual secret scrub. Turn it off under **Settings → AI models → Memory reader**.
+
 **Past chats.** Each run also refreshes two generated files in the project's memory folder, from the newest 300 chats of that project (older ones drop out):
 
 - `chats-index.md`: one line per chat (date, first request, transcript path), so the agent can find earlier work by searching it.

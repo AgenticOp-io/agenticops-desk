@@ -32,6 +32,8 @@ export type UiPrefs = {
   localModelId: string;
   // Stop a run once its cost passes this many dollars; 0 is off. Only engines that report cost can be capped.
   runBudgetUsd: number;
+  // Add the closest memory notes and past exchanges to each prompt. Per computer.
+  memoryReader: boolean;
   /** How many of one manager's workers may run at once (1-20). Per computer. */
   maxWorkers: number;
   privacy: "standard" | "protect" | "local";
@@ -81,6 +83,7 @@ const defaults = (): UiPrefs => ({
   summarizer: "",
   localModelId: "",
   runBudgetUsd: 0,
+  memoryReader: true,
   maxWorkers: 3,
   privacy: "protect",
   cursorIntegration: "off",
@@ -137,6 +140,7 @@ function normalize(raw: Partial<UiPrefs> | null | undefined): UiPrefs {
     autocomplete: directChoice(r.autocomplete),
     summarizer: directChoice(r.summarizer),
     localModelId: normalizeLocalModel(r.localModelId),
+    memoryReader: r.memoryReader !== false,
     runBudgetUsd: typeof r.runBudgetUsd === "number" && r.runBudgetUsd > 0 && r.runBudgetUsd <= 1000 ? r.runBudgetUsd : 0,
     maxWorkers: clamp(Math.round(Number(r.maxWorkers)) || base.maxWorkers, 1, 20),
     autoModels: Array.isArray(r.autoModels)

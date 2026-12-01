@@ -23,6 +23,8 @@ export type UiPrefs = {
   localModelId: string;
   // Dollars a run may spend before it is stopped; 0 is off.
   runBudgetUsd: number;
+  // Add the closest memory and past exchanges to each prompt.
+  memoryReader: boolean;
   // How many of one manager's workers may run at once.
   maxWorkers: number;
   privacy: "standard" | "protect" | "local";
@@ -74,6 +76,7 @@ export const defaultPrefs = (): UiPrefs => ({
   summarizer: "",
   localModelId: "qwen2.5:1.5b",
   runBudgetUsd: 0,
+  memoryReader: true,
   maxWorkers: 3,
   privacy: "protect",
   cursorIntegration: "off",
