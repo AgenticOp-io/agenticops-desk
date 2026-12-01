@@ -2,6 +2,7 @@
 // approved suggestion becomes a memory file. Facts stay in markdown files; the model only proposes edits.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { sameTopic } from "./pureFeatures.ts";
 
 export type Scope = "global" | "org" | "project";
 export const SCOPES: Scope[] = ["global", "org", "project"];
@@ -47,7 +48,7 @@ Not worth remembering: what the code, README or git history already say; one-off
 
 Scopes: global = about the user or how they work, everywhere. org = shared by all repos of one GitHub owner. project = this codebase only.
 Ops: add = a new note (name must not exist yet). update = an existing note (same scope and name) is incomplete or wrong; body is the full new text. delete = an existing note is now false.
-Prefer update over add when an existing note covers the topic. name is a short kebab-case slug. title is 2-6 words. description is one line. why quotes or cites the excerpt.`;
+Use update ONLY when the new text is clearly about the same topic as that existing note and the body keeps what it said; if the topic differs, even slightly, use add with a new name. Never reuse an unrelated note's name. name is a short kebab-case slug. title is 2-6 words. description is one line. why quotes or cites the excerpt.`;
 
 export function writerPrompt(indexes: { scope: Scope; text: string }[], excerpt: string): string {
   const idx = indexes.map((i) => `## ${i.scope} memory index\n${i.text.trim() || "(empty)"}`).join("\n\n");
@@ -91,8 +92,20 @@ export function validOps(raw: unknown, dirs: Partial<Record<Scope, string>>): Op
     const body = String(o.body ?? "").replace(/\\n/g, "\n").trim(); // small models double-escape newlines inside JSON
     const v: Op = { op, scope, name, type: o.type as Op["type"], title: line(o.title).slice(0, 80) || name, description: line(o.description).slice(0, 200), body: body.slice(0, 4_000), why: line(o.why).slice(0, 400) };
     if (op !== "delete" && (!v.body || !v.description)) continue;
+    if (op === "update") {
+      // The model reused a note that is about something else: keep that note and write a new one instead.
+      const old = readFileSync(path.join(dir, name + ".md"), "utf8").replace(/^(name|type):.*$/gm, "").replace(/^description:/m, "");
+      if (!sameTopic(old, v.title + " " + v.description + " " + v.body)) {
+        v.op = "add";
+        const base = (v.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 55) || "note");
+        const taken = noteNames(dir);
+        let n = base, i = 2;
+        while (taken.has(n) || out.some((x) => x.scope === scope && x.name === n)) n = base + "-" + i++;
+        v.name = n;
+      }
+    }
     if (SECRETISH.test(`${v.title} ${v.description} ${v.body}`)) continue;
-    if (out.some((x) => x.scope === scope && x.name === name)) continue;
+    if (out.some((x) => x.scope === scope && x.name === v.name)) continue;
     out.push(v);
   }
   return out;

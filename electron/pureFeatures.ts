@@ -1889,3 +1889,15 @@ export function sealPairing(login: string, id: string, token: string, code: stri
 export function newPairCode(): string {
   return String(randomInt(0, 100_000_000)).padStart(8, "0");
 }
+
+// Memory Writer guard: an "update" replaces a whole note, so it only counts if the new text still talks about what
+// the old note did. Compares distinct words (4+ letters); at least 30% of the old note's words must survive.
+export function sameTopic(oldText: string, newText: string): boolean {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []);
+  const old = words(oldText);
+  const now = words(newText);
+  if (!old.size) return false;
+  let shared = 0;
+  for (const w of old) if (now.has(w)) shared++;
+  return shared >= 1 && shared / old.size >= 0.3;
+}
