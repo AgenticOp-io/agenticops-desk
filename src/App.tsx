@@ -3085,6 +3085,16 @@ export function App() {
                       <span>Before each message, look up the closest memory notes and past exchanges on this computer and add them to the prompt, so the agent need not search. Skips quietly when the search index or local model isn't ready.</span>
                       <input type="checkbox" checked={prefs.memoryReader} onChange={(e) => patchPrefs({ memoryReader: e.target.checked })} />
                     </label>
+                    <div className="settings-label">Memory writer</div>
+                    <label className="settings-row">
+                      <span>After each chat, suggest memory notes to add, update or delete. The local model reads what you said and proposes changes. Everything goes into the approval list in Settings until you decide to keep, edit or skip it.</span>
+                      <input type="checkbox" checked={prefs.memoryWriter} onChange={(e) => patchPrefs({ memoryWriter: e.target.checked })} />
+                    </label>
+                    <div className="settings-label">Memory learner</div>
+                    <label className="settings-row">
+                      <span>Daily retraining of the memory reader and writer models on your decisions and new chats. The model improves automatically as you use the desk. Needs a GPU and internet to reach a training server.</span>
+                      <input type="checkbox" checked={prefs.memoryLearner} onChange={(e) => patchPrefs({ memoryLearner: e.target.checked })} />
+                    </label>
                     <div className="settings-label">Manager chats</div>
                     <label className="settings-row">
                       <span>How many of a manager's worker chats may run at once. More finish sooner but use more of your allowance at the same time. Applies to the next worker a manager starts; a manager chat that is already open still tells the agent the old number until you start a new one.</span>

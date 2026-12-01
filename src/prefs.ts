@@ -25,6 +25,10 @@ export type UiPrefs = {
   runBudgetUsd: number;
   // Add the closest memory and past exchanges to each prompt.
   memoryReader: boolean;
+  // After each chat, suggest memory notes to add, update or delete.
+  memoryWriter: boolean;
+  // Daily retraining of the memory reader and writer models on new decisions and chats.
+  memoryLearner: boolean;
   // How many of one manager's workers may run at once.
   maxWorkers: number;
   privacy: "standard" | "protect" | "local";
@@ -77,6 +81,8 @@ export const defaultPrefs = (): UiPrefs => ({
   localModelId: "qwen2.5:1.5b",
   runBudgetUsd: 0,
   memoryReader: true,
+  memoryWriter: true,
+  memoryLearner: true,
   maxWorkers: 3,
   privacy: "protect",
   cursorIntegration: "off",

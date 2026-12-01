@@ -17,10 +17,15 @@
   Var ImportBox
   Var DeskLocalModel
   Var LocalModelBox
+  Var DeskMemoryWriter
+  Var MemoryWriterBox
+  Var DeskMemoryLearner
+  Var MemoryLearnerBox
 
   Page custom DeskStorageCreate DeskStorageLeave
   Page custom DeskImportCreate DeskImportLeave
   Page custom DeskLocalModelCreate DeskLocalModelLeave
+  Page custom DeskMemoryCreate DeskMemoryLeave
 
 Function DeskLocalModelCreate
   !insertmacro MUI_HEADER_TEXT "Set up a free local model?" "It writes short chat summaries on this computer, so long chats cost less to continue."
@@ -41,6 +46,37 @@ Function DeskLocalModelLeave
   ${NSD_GetState} $LocalModelBox $0
   ${If} $0 = ${BST_CHECKED}
     StrCpy $DeskLocalModel "true"
+  ${EndIf}
+FunctionEnd
+
+Function DeskMemoryCreate
+  !insertmacro MUI_HEADER_TEXT "Set up memory features?" "AI learns from your chats and suggests notes to save."
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateCheckbox} 0 0 100% 18u "Memory writer: suggest notes to save after each chat"
+  Pop $MemoryWriterBox
+  ${NSD_CreateLabel} 0 20u 100% 24u "Uses a local model to read chats and propose memory notes. Can be turned on later in Settings."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 46u 100% 18u "Memory learner: retrain models daily on your decisions"
+  Pop $MemoryLearnerBox
+  ${NSD_CreateLabel} 0 66u 100% 36u "Improves the memory reader and writer over time as you use the desk. Needs a GPU and internet to reach a training server. Can be turned on later in Settings."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function DeskMemoryLeave
+  StrCpy $DeskMemoryWriter "false"
+  ${NSD_GetState} $MemoryWriterBox $0
+  ${If} $0 = ${BST_CHECKED}
+    StrCpy $DeskMemoryWriter "true"
+  ${EndIf}
+  StrCpy $DeskMemoryLearner "false"
+  ${NSD_GetState} $MemoryLearnerBox $0
+  ${If} $0 = ${BST_CHECKED}
+    StrCpy $DeskMemoryLearner "true"
   ${EndIf}
 FunctionEnd
 
@@ -167,8 +203,14 @@ FunctionEnd
     ${If} $DeskLocalModel != "true"
       StrCpy $DeskLocalModel "false"
     ${EndIf}
+    ${If} $DeskMemoryWriter != "true"
+      StrCpy $DeskMemoryWriter "false"
+    ${EndIf}
+    ${If} $DeskMemoryLearner != "true"
+      StrCpy $DeskMemoryLearner "false"
+    ${EndIf}
     FileOpen $1 "$APPDATA\AgenticOps Desk\install-choices.json" w
-    FileWrite $1 "{$\"storage$\":$\"$DeskStorage$\",$\"importCursor$\":$0,$\"importTools$\":$DeskImportTools,$\"localModel$\":$DeskLocalModel}"
+    FileWrite $1 "{$\"storage$\":$\"$DeskStorage$\",$\"importCursor$\":$0,$\"importTools$\":$DeskImportTools,$\"localModel$\":$DeskLocalModel,$\"memoryWriter$\":$DeskMemoryWriter,$\"memoryLearner$\":$DeskMemoryLearner}"
     FileClose $1
     ${If} $DeskStorage != "local"
       DetailPrint "Signing in to GitHub, then creating the chat repository..."

@@ -987,10 +987,11 @@ test("a shortcut inside the folder cannot point a file outside it", async () => 
 
 test("the installer choice is Git, Local, or Hybrid, and import is only an explicit yes", async () => {
   const { installChoices } = await import("./pureFeatures.ts");
-  assert.deepEqual(installChoices({ storage: "github", importCursor: true }), { storage: "github", importCursor: true, importTools: false, localModel: false });
-  assert.deepEqual(installChoices({ storage: "hybrid", importCursor: false, importTools: true }), { storage: "hybrid", importCursor: false, importTools: true, localModel: false });
-  assert.deepEqual(installChoices({ storage: "local", localModel: true }), { storage: "local", importCursor: false, importTools: false, localModel: true });
-  assert.deepEqual(installChoices({ storage: "local", localModel: "yes" }), { storage: "local", importCursor: false, importTools: false, localModel: false });
+  assert.deepEqual(installChoices({ storage: "github", importCursor: true }), { storage: "github", importCursor: true, importTools: false, localModel: false, memoryWriter: false, memoryLearner: false });
+  assert.deepEqual(installChoices({ storage: "hybrid", importCursor: false, importTools: true }), { storage: "hybrid", importCursor: false, importTools: true, localModel: false, memoryWriter: false, memoryLearner: false });
+  assert.deepEqual(installChoices({ storage: "local", localModel: true }), { storage: "local", importCursor: false, importTools: false, localModel: true, memoryWriter: false, memoryLearner: false });
+  assert.deepEqual(installChoices({ storage: "local", localModel: "yes" }), { storage: "local", importCursor: false, importTools: false, localModel: false, memoryWriter: false, memoryLearner: false });
+  assert.deepEqual(installChoices({ storage: "local", memoryWriter: true, memoryLearner: true }), { storage: "local", importCursor: false, importTools: false, localModel: false, memoryWriter: true, memoryLearner: true });
   assert.equal(installChoices({ storage: "cloud", importCursor: true }), null);
   assert.equal(installChoices(null), null);
 });

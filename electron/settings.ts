@@ -34,6 +34,10 @@ export type UiPrefs = {
   runBudgetUsd: number;
   // Add the closest memory notes and past exchanges to each prompt. Per computer.
   memoryReader: boolean;
+  // After each chat, suggest memory notes to add, update or delete. Per computer.
+  memoryWriter: boolean;
+  // Daily retraining of the memory reader and writer models on new decisions and chats. Per computer.
+  memoryLearner: boolean;
   /** How many of one manager's workers may run at once (1-20). Per computer. */
   maxWorkers: number;
   privacy: "standard" | "protect" | "local";
@@ -84,6 +88,8 @@ const defaults = (): UiPrefs => ({
   localModelId: "",
   runBudgetUsd: 0,
   memoryReader: true,
+  memoryWriter: true,
+  memoryLearner: true,
   maxWorkers: 3,
   privacy: "protect",
   cursorIntegration: "off",
@@ -141,6 +147,8 @@ function normalize(raw: Partial<UiPrefs> | null | undefined): UiPrefs {
     summarizer: directChoice(r.summarizer),
     localModelId: normalizeLocalModel(r.localModelId),
     memoryReader: r.memoryReader !== false,
+    memoryWriter: r.memoryWriter !== false,
+    memoryLearner: r.memoryLearner !== false,
     runBudgetUsd: typeof r.runBudgetUsd === "number" && r.runBudgetUsd > 0 && r.runBudgetUsd <= 1000 ? r.runBudgetUsd : 0,
     maxWorkers: clamp(Math.round(Number(r.maxWorkers)) || base.maxWorkers, 1, 20),
     autoModels: Array.isArray(r.autoModels)

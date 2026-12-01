@@ -1018,12 +1018,19 @@ export function chatStorage(value: unknown): ChatStorage | "" {
 // What the Windows installer wrote. Anything else is ignored, so a bad file cannot pick a mode.
 export function installChoices(
   raw: unknown,
-): { storage: ChatStorage; importCursor: boolean; importTools: boolean; localModel: boolean } | null {
+): { storage: ChatStorage; importCursor: boolean; importTools: boolean; localModel: boolean; memoryWriter: boolean; memoryLearner: boolean } | null {
   if (!raw || typeof raw !== "object") return null;
   const storage = chatStorage((raw as { storage?: unknown }).storage);
   if (!storage) return null;
-  const flags = raw as { importCursor?: unknown; importTools?: unknown; localModel?: unknown };
-  return { storage, importCursor: flags.importCursor === true, importTools: flags.importTools === true, localModel: flags.localModel === true };
+  const flags = raw as { importCursor?: unknown; importTools?: unknown; localModel?: unknown; memoryWriter?: unknown; memoryLearner?: unknown };
+  return { 
+    storage, 
+    importCursor: flags.importCursor === true, 
+    importTools: flags.importTools === true, 
+    localModel: flags.localModel === true,
+    memoryWriter: flags.memoryWriter === true,
+    memoryLearner: flags.memoryLearner === true,
+  };
 }
 
 export function cursorMode(value: unknown): CursorMode {

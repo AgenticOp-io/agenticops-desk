@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { app } from "electron";
 import { writeJsonAtomicSync } from "./jsonStore";
+import { loadSettings } from "./settings";
 import { withJobModel } from "./localModel";
 import { memoryDirs } from "./memory";
 import { applyOp, SCHEMA, SYSTEM, validOps, writerPrompt, type Op, type Scope } from "./memoryBrainCore";
@@ -140,6 +141,8 @@ const readText = (f: string) => {
 
 // One pass over quiet chats with exchanges the Writer has not read yet.
 export async function writeMemories(): Promise<BrainState> {
+  const prefs = await loadSettings();
+  if (!prefs.memoryWriter) return (note = "Memory writer is disabled in Settings"), brainState();
   if (busy) return brainState();
   busy = true;
   note = "Reading chats";

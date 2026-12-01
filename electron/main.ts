@@ -540,6 +540,15 @@ async function applyInstallChoices(): Promise<number> {
   }
   // Several GB to download, so the first normal start does it in the background instead of holding the installer.
   if (choices.localModel) await fs.writeFile(pendingSetupFile(), "{}", "utf8").catch(() => undefined);
+  
+  // Apply memory settings from installer choices
+  if (!choices.memoryWriter || !choices.memoryLearner) {
+    const settings = await loadSettings();
+    if (!choices.memoryWriter) settings.memoryWriter = false;
+    if (!choices.memoryLearner) settings.memoryLearner = false;
+    await patchSettings(settings);
+  }
+  
   if (choices.storage !== "local") {
     const login = await ensureGitHubLogin();
     if (!login.ok) {
