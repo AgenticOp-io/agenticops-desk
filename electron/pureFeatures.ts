@@ -1923,6 +1923,8 @@ export function sameTopic(oldText: string, newText: string): boolean {
   let shared = 0;
   for (const w of old) if (now.has(w)) shared++;
   return shared >= 1 && shared / old.size >= 0.3;
+}
+
 // Accounts listed by `gh auth status`, newest and older output formats.
 export function parseGhAccounts(text: string): Array<{ host: string; user: string; active: boolean }> {
   const out: Array<{ host: string; user: string; active: boolean }> = [];
