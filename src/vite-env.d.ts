@@ -415,6 +415,7 @@ declare global {
       projectCleanupPlan: () => Promise<CleanupProposal[]>;
       applyProjectCleanup: (merges: Array<{ from: string; to: string }>) => Promise<{ moved: number; backup: string }>;
       restartForUpdate: () => Promise<void>;
+      revealCrashLog: () => Promise<string | null>;
       cloneSyncedProject: (remote: string, projectId: string) => Promise<{ ok: boolean; output: string; path?: string }>;
       readProjectDoc: (cwd: string, name: string) => Promise<string>;
       writeProjectDoc: (cwd: string, name: string, contents: string) => Promise<boolean>;

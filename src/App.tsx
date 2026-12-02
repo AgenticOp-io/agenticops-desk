@@ -3240,6 +3240,18 @@ export function App() {
                       )}
                     </div>
                     {updateNote && <p className="settings-hint">{updateNote}</p>}
+                    <div className="settings-label">Crash log</div>
+                    <p className="settings-hint">If the app closes or a window goes blank, the reason is written to crash.log. Send that file with a bug report.</p>
+                    <div className="signin-row">
+                      <button
+                        className="btn"
+                        onClick={() =>
+                          void window.desk.revealCrashLog().then((file) => setUpdateNote(file ? `Crash log: ${file}` : "Nothing has been recorded yet."))
+                        }
+                      >
+                        Show crash log
+                      </button>
+                    </div>
                   </>
                 )}
               </div>

@@ -6,6 +6,7 @@ import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { copyFile, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { writeJsonAtomic } from "./jsonStore.ts";
 
 type Msg = { role: string; content: string };
 
@@ -102,6 +103,58 @@ const mtime = (f: string) => {
   }
 };
 
+// Cursor's own database holds chats older than the transcript files and is often several GB. It is read again
+// only when its size or time changed; otherwise the chats the last read saved (text only) are used.
+async function cursorDbChats(db: string, cacheFile: string): Promise<{ id: string; msgs: Msg[] }[]> {
+  let stamp = "";
+  try {
+    const s = statSync(db);
+    stamp = `${s.size}:${s.mtimeMs}`;
+    const cached = JSON.parse(await readFile(cacheFile, "utf8")) as { stamp?: string; chats?: { id: string; msgs: Msg[] }[] };
+    if (cached.stamp === stamp && cached.chats) return cached.chats;
+  } catch {
+    /* no saved read yet */
+  }
+  const chats: { id: string; msgs: Msg[] }[] = [];
+  // A copy, because Cursor may have the database open.
+  const tmp = path.join(os.tmpdir(), `cursor-state-${process.pid}.vscdb`);
+  let d: import("node:sqlite").DatabaseSync | null = null;
+  try {
+    await copyFile(db, tmp);
+    const { DatabaseSync } = await import("node:sqlite");
+    d = new DatabaseSync(tmp, { readOnly: true });
+    const kv = d;
+    // Row by row with a yield every 500, so a large Cursor history does not block the window for a second.
+    let n = 0;
+    const rows = async function* (sql: string) {
+      for (const r of kv.prepare(sql).iterate() as Iterable<any>) {
+        if (++n % 500 === 0) await new Promise((res) => setImmediate(res));
+        yield r;
+      }
+    };
+    // Each bubble is looked up by key. Loading every bubble first put the whole database in memory, and running
+    // out of memory kills the app outright.
+    const bubble = kv.prepare("select value from cursorDiskKV where key = ?");
+    for await (const r of rows("select key, value from cursorDiskKV where key like 'composerData:%'")) {
+      const id = String(r.key).slice(13);
+      const turns: Msg[] = [];
+      for (const h of JSON.parse(r.value).fullConversationHeadersOnly ?? []) {
+        const b = (bubble.get(`bubbleId:${id}:${h.bubbleId}`) as { value?: unknown } | undefined)?.value;
+        if (b) turns.push({ role: h.type === 1 ? "user" : "assistant", content: JSON.parse(String(b)).text ?? "" });
+      }
+      chats.push({ id, msgs: fold(turns) });
+    }
+    if (stamp) await writeJsonAtomic(cacheFile, { stamp, chats }, false);
+  } catch {
+    /* no node:sqlite in this runtime, or a database layout we don't know: the transcripts still count */
+  } finally {
+    // Closed before the delete: Windows cannot remove an open file, and every rebuild left a full copy in temp.
+    d?.close();
+    rmSync(tmp, { force: true });
+  }
+  return chats;
+}
+
 export async function collectChats(opts: { deskDir: string; appData?: string; home?: string; maxChars?: number; leaveOut?: string[] }): Promise<TrainingSet> {
   const home = opts.home ?? os.homedir();
   const appData = opts.appData ?? process.env.APPDATA ?? "";
@@ -129,40 +182,12 @@ export async function collectChats(opts: { deskDir: string; appData?: string; ho
     const turns = (await lines(f)).filter((o) => o.role === "user" || o.role === "assistant").map((o) => ({ role: o.role, content: text(o.message?.content) }));
     convs.push({ src: "cursor", file: f, msgs: fold(turns) });
   }
-  // Cursor's own database holds chats older than the transcript files. Read a copy: Cursor may have it open.
   const db = path.join(appData, "Cursor", "User", "globalStorage", "state.vscdb");
   if (appData && existsSync(db)) {
-    const tmp = path.join(os.tmpdir(), `cursor-state-${process.pid}.vscdb`);
-    try {
-      await copyFile(db, tmp);
-      const { DatabaseSync } = await import("node:sqlite");
-      const d = new DatabaseSync(tmp, { readOnly: true });
-      // Row by row with a yield every 500, so a large Cursor history does not block the window for a second.
-      let n = 0;
-      const rows = async function* (sql: string) {
-        for (const r of d.prepare(sql).iterate() as Iterable<any>) {
-          if (++n % 500 === 0) await new Promise((res) => setImmediate(res));
-          yield r;
-        }
-      };
-      const bubbles = new Map<string, unknown>();
-      for await (const r of rows("select key, value from cursorDiskKV where key like 'bubbleId:%'")) bubbles.set(r.key, r.value);
-      for await (const r of rows("select key, value from cursorDiskKV where key like 'composerData:%'")) {
-        const id = String(r.key).slice(13);
-        if (seenCursor.has(id)) continue; // already have it as a transcript
-        seenCursor.add(id);
-        const turns: Msg[] = [];
-        for (const h of JSON.parse(r.value).fullConversationHeadersOnly ?? []) {
-          const b = bubbles.get(`bubbleId:${id}:${h.bubbleId}`);
-          if (b) turns.push({ role: h.type === 1 ? "user" : "assistant", content: JSON.parse(String(b)).text ?? "" });
-        }
-        convs.push({ src: "cursor", file: `cursor-db:${id}`, msgs: fold(turns) });
-      }
-      d.close();
-    } catch {
-      /* no node:sqlite in this runtime, or a database layout we don't know: the transcripts still count */
-    } finally {
-      rmSync(tmp, { force: true });
+    for (const c of await cursorDbChats(db, path.join(opts.deskDir, "recall", "cursor-db.json"))) {
+      if (seenCursor.has(c.id)) continue; // already have it as a transcript
+      seenCursor.add(c.id);
+      convs.push({ src: "cursor", file: `cursor-db:${c.id}`, msgs: c.msgs });
     }
   }
   const set: TrainingSet = { rows: [], chats: convs.length, leftOut: 0, claude: 0, cursor: 0, exchanges: [] };

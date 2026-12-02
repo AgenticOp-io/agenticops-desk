@@ -357,6 +357,7 @@ contextBridge.exposeInMainWorld("desk", {
       canInstall: boolean;
     }>,
   restartForUpdate: () => ipcRenderer.invoke("updates:restart") as Promise<void>,
+  revealCrashLog: () => ipcRenderer.invoke("crashlog:reveal") as Promise<string | null>,
   onUpdateStep: (cb: (step: string) => void) => {
     const listener = (_: unknown, step: string) => cb(step);
     ipcRenderer.on("updates:step", listener);

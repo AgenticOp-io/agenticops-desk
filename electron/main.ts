@@ -93,6 +93,7 @@ import {
   upsertChat,
 } from "./library";
 import { writeJsonAtomic } from "./jsonStore";
+import { crashLogFile, logCrash, markRunning, watchCrashes } from "./crashLog";
 import { ensureClaudeBinary } from "./claudeBinary";
 import { trainCheck, trainPreview, trainSetup, trainStart, trainState } from "./trainModel";
 import { brainState, decideSuggestion, writeMemories } from "./memoryBrain";
@@ -170,6 +171,8 @@ import { addWatch, closeWatches, initWatches, listWatches, removeChatWatches, re
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.setPath("userData", dataFolder());
+// A stray error in one chat or tool must not take the whole app down; each one, and every crash, goes to crash.log.
+watchCrashes();
 
 function dataFolder() {
   // Tests run the app against a throwaway folder, never the user's real chats and settings.
@@ -333,10 +336,10 @@ function guardNavigation(w: BrowserWindow) {
   w.webContents.on("will-attach-webview", (e) => e.preventDefault());
 }
 
-// A stray error in one chat or tool must not take the whole app down.
+// watchCrashes (above) writes these to crash.log; the console copy is for dev runs.
 process.on("uncaughtException", (err) => {
   console.error("uncaughtException", err);
-  if (win && !win.isDestroyed()) win.setTitle("AgenticOps Desk (an error was logged; see the activity log)");
+  if (win && !win.isDestroyed()) win.setTitle("AgenticOps Desk (an error was logged; see Settings → Updates → Crash log)");
 });
 process.on("unhandledRejection", (err) => console.error("unhandledRejection", err));
 
@@ -544,8 +547,9 @@ async function firstRunSetup(): Promise<void> {
       }
       if (choices.importTools) await importOtherTools().catch((err) => console.error("AgenticOps Desk could not import other tools' chats", err));
       await flushLibrary();
-      // Several GB to download: the start-up code below does it in the background.
-      if (choices.localModel) await fs.writeFile(pendingSetupFile(), "{}", "utf8").catch(() => undefined);
+      // Several GB to download, so in the background. Started here: this runs after the start-up check for
+      // pendingSetupFile, so a file written now waited for the second start.
+      if (choices.localModel) void setupLocalModel(sendLocalModel);
       // Done once: a retry of the sign-in must not repeat these.
       await writeJsonAtomic(file, afterFirstPass(choices));
     }
@@ -626,6 +630,7 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  markRunning();
   watchPythons();
   // Import from Cursor once. People without Cursor would otherwise rescan on every launch.
   const imported = existsSync(path.join(app.getPath("userData"), "cursor-import.json"));
@@ -702,6 +707,11 @@ app.whenReady().then(async () => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+}).catch((err) => {
+  // A throw before createWindow left a running app with no window, holding the single-instance lock,
+  // so every later launch quit at once. Open the window anyway; the cause is in crash.log.
+  logCrash("start-up failed", err);
+  if (app.hasSingleInstanceLock() && (!win || win.isDestroyed())) createWindow();
 });
 
 // The renderer saves chats on a short debounce. On quit we ask it to write every opened chat now
@@ -1655,6 +1665,13 @@ ipcMain.handle("updates:install", async () => {
 ipcMain.handle("updates:restart", () => {
   app.relaunch();
   app.quit();
+});
+// Shows crash.log in Explorer; the path is returned so Settings can print it. Null when nothing was recorded.
+ipcMain.handle("crashlog:reveal", () => {
+  const file = crashLogFile();
+  if (!existsSync(file)) return null;
+  shell.showItemInFolder(file);
+  return file;
 });
 
 // Standing orders, the "why" trail, the briefing, and watched logs.

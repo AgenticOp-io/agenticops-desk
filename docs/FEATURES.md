@@ -439,6 +439,10 @@ On Windows setup installs, the app checks git tags every six hours and when you 
 - Portable copies, macOS and Linux need the installer from the release page.
 - The private repository is read with the GitHub CLI sign-in on this computer (`gh auth login`). The app does not carry a token. Without that sign-in, Settings → Updates says so and nothing is downloaded.
 
+### Crash log
+
+When the app or one of its windows stops unexpectedly, the reason goes to `crash.log` in the app's data folder (`%APPDATA%\AgenticOps Desk\crash.log` on Windows): errors the app caught and kept running through, a window's page crashing (it reloads by itself), a helper process dying, and, on the next start, a note that the previous run never closed normally. Crash dumps for hard crashes stay in the `Crashpad` folder next to it; nothing is uploaded. Past 256 KB the file becomes `crash.log.old`. **Settings → Updates → Show crash log** opens the folder with the file selected.
+
 ## Keyboard
 
 | Keys | Action |
