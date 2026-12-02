@@ -97,7 +97,16 @@ async function askLlama(base: string, prompt: string): Promise<unknown> {
     for (const l of lines)
       if (l.startsWith("data: ") && l !== "data: [DONE]") text += (JSON.parse(l.slice(6)) as { choices?: { delta?: { content?: string } }[] }).choices?.[0]?.delta?.content ?? "";
   }
-  return JSON.parse(text || "{}");
+  return parseReply(text);
+}
+
+// A reply cut off at the token cap is not valid JSON; treat it as "nothing" so one chat can't stall every pass.
+function parseReply(text: string): unknown {
+  try {
+    return JSON.parse(text || "{}");
+  } catch {
+    return {};
+  }
 }
 
 async function askOllama(base: string, model: string, prompt: string): Promise<unknown> {
@@ -114,7 +123,7 @@ async function askOllama(base: string, model: string, prompt: string): Promise<u
     signal: AbortSignal.timeout(5 * 60_000),
   });
   if (!r.ok) throw new Error(`model host answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  return JSON.parse(((await r.json()) as { message?: { content?: string } }).message?.content ?? "{}");
+  return parseReply(((await r.json()) as { message?: { content?: string } }).message?.content ?? "");
 }
 
 // The folder a Claude Code transcript ran in: its lines carry "cwd".
@@ -147,8 +156,8 @@ export async function writeMemories(): Promise<BrainState> {
   busy = true;
   note = "Reading chats";
   const s = load();
+  const seen = new Set(s.seen);
   try {
-    const seen = new Set(s.seen);
     const now = Date.now();
     const byChat = new Map<string, { id: string; text: string }[]>();
     for (const p of await chatPieces())
@@ -181,11 +190,11 @@ export async function writeMemories(): Promise<BrainState> {
       if (!d) for (const b of list) seen.add(b.id); // no folder to tie it to: nothing to write
       if (calls > CALLS_PER_PASS) break;
     }
-    s.seen = [...seen].slice(-50_000);
     note = found ? `${found} new suggestion${found === 1 ? "" : "s"}` : "Read the new chats; nothing worth remembering";
   } catch (e) {
     note = `Stopped: ${e instanceof Error ? e.message : String(e)}`;
   } finally {
+    s.seen = [...seen].slice(-50_000); // also after a failure, so chats already read are not suggested again
     save();
     busy = false;
   }
