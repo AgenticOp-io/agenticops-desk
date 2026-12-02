@@ -334,14 +334,19 @@ declare global {
         cursor: "off" | "partial" | "full";
         projects: Array<{ id: string; remote: string; name: string; local: string | null }>;
       }>;
-      setSyncUrl: (url: string) => Promise<{
+      setSyncUrl: (url: string, account?: { host: string; user: string } | null) => Promise<{
         url: string;
         ok: boolean;
         note: string;
         cursor: "off" | "partial" | "full";
         projects: Array<{ id: string; remote: string; name: string; local: string | null }>;
       }>;
-      createSyncRepo: () => Promise<{
+      gitLogins: () => Promise<{ logins: Array<{ id: string; kind: "github" | "gitlab"; host: string; user: string; source: "gh" | "glab" | "token" }>; pins: Record<string, string> }>;
+      loginRepos: (id: string) => Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string }> }>;
+      addLogin: (kind: string, host: string, token: string) => Promise<{ ok: boolean; note: string }>;
+      removeLogin: (id: string) => Promise<{ ok: boolean; note: string }>;
+      pinLogin: (remote: string, id: string) => Promise<void>;
+      createSyncRepo: (account?: { host: string; user: string } | null) => Promise<{
         url: string;
         ok: boolean;
         note: string;

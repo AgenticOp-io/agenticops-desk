@@ -28,6 +28,8 @@ import { ProvidersSettings } from "./ProvidersSettings";
 import { UsageSettings } from "./UsageSettings";
 import { ActivityLog } from "./ActivityLog";
 import { LOCAL_MODEL_CHOICES } from "../electron/localChoices";
+import { bucketOfLogin, groupByLogin, loginForRemote } from "../electron/loginSelect";
+import type { Login } from "./GitLogins";
 import { defaultPrefs, moveKey, PANELS, type PanelKey, type UiPrefs } from "./prefs";
 import type { ApprovalRequest, BriefingItem, Team, ClaudeEvent, CursorChat, CursorProject, ImageAttachment, ModelOption, PluginCommand, RunPhase, UsageInfo, WatchInfo } from "./vite-env";
 
@@ -54,11 +56,12 @@ function setDragData(e: DragEvent, payload: DragPayload) {
 
 type Entry = { name: string; path: string; isDir: boolean };
 type Msg = TranscriptMsg;
-type SideGroup = { key: string; name: string; path: string; slug: string; exists: boolean; projectId?: string; chats: CursorChat[] };
+type SideGroup = { key: string; remote?: string; name: string; path: string; slug: string; exists: boolean; projectId?: string; chats: CursorChat[] };
 type SideRow =
   | { kind: "project"; id: string; group: SideGroup }
   | { kind: "chat"; id: string; group: SideGroup; chat: CursorChat }
   | { kind: "note"; id: string; text: string }
+  | { kind: "login"; id: string; label: string }
   | { kind: "other"; id: string; count: number; open: boolean };
 
 // Rows grow with the list's font size, so a larger font is not clipped.
@@ -1354,6 +1357,10 @@ export function App() {
     }, 200);
     return () => clearTimeout(t);
   }, [q]);
+  const [gitLogins, setGitLogins] = useState<{ logins: Login[]; pins: Record<string, string> }>({ logins: [], pins: {} });
+  useEffect(() => {
+    void window.desk.gitLogins().then(setGitLogins);
+  }, [projects.length]);
   const groups = useMemo(() => {
     type Group = {
       key: string;
@@ -1365,6 +1372,7 @@ export function App() {
       lastChatAt: number;
       lastUsedAt: number;
       github: boolean;
+      remote?: string;
       chats: CursorChat[];
     };
     const map = new Map<string, Group>();
@@ -1394,6 +1402,7 @@ export function App() {
         slug: p.slug,
         exists: p.exists,
         github: /github\.com/i.test(p.remote ?? ""),
+        remote: p.remote,
         lastChatAt: p.lastChatAt ?? 0,
         lastUsedAt: p.lastUsedAt ?? p.lastChatAt ?? 0,
       });
@@ -1551,7 +1560,12 @@ export function App() {
           (g) => !archivedKeys.has(g.key) && (g.github || g.chats.some((c) => !hiddenChatSet.has(c.id)) || inUse(g)),
         );
     const rest = q ? [] : visibleGroups.filter((g) => !primary.includes(g) && !archived.includes(g));
-    for (const g of primary) pushGroup(g);
+    // Several logins: projects are grouped under their login, Local last. One login or none: the list looks as before.
+    const buckets = groupByLogin(primary, (g) => bucketOfLogin(g.remote ? loginForRemote(g.remote, gitLogins.logins, gitLogins.pins) : null));
+    for (const b of buckets) {
+      if (buckets.length > 1) rows.push({ kind: "login", id: `login:${b.key}`, label: b.label });
+      for (const g of b.items) pushGroup(g);
+    }
     if (rest.length) {
       rows.push({ kind: "other", id: "other-folders", count: rest.length, open: otherOpen });
       if (otherOpen) for (const g of rest) pushGroup(g);
@@ -1576,7 +1590,7 @@ export function App() {
       }
     }
     return rows;
-  }, [visibleGroups, groups, chats, q, prefs.expanded, prefs.projectArchive, prefs.chatArchiveDays, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat?.id, otherOpen, archiveOpen, olderOpen, hiddenOpen, team.managers]);
+  }, [visibleGroups, groups, gitLogins, chats, q, prefs.expanded, prefs.projectArchive, prefs.chatArchiveDays, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat?.id, otherOpen, archiveOpen, olderOpen, hiddenOpen, team.managers]);
 
   // A newly opened chat shows in the list, once: collapsing its project afterwards stays collapsed.
   const shownChat = useRef<string | null>(null);
@@ -1721,6 +1735,7 @@ export function App() {
           >
             {(row) => {
               if (row.kind === "note") return <div className="tree-note">{row.text}</div>;
+              if (row.kind === "login") return <div className="tree-note login-head">{row.label}</div>;
               if (row.kind === "other" && (row.id.startsWith("older:") || row.id.startsWith("harch:"))) {
                 const archive = row.id.startsWith("harch:");
                 const key = archive ? row.id : row.id.slice("older:".length);

@@ -10,7 +10,7 @@ import type { TLSSocket } from "node:tls";
 import os from "node:os";
 import path from "node:path";
 import { priceFor } from "./direct";
-import { runGit } from "./features";
+import { remoteGit } from "./features";
 import {
   ADMIN_USER, CHANNEL_BRANCH, addAgent, addDevice, addUser, applyReport, gitAddress, jobOrders, joinKey, certNames, emptyState, makeDeskCert, makeServerCert, newClientCert, opened, pubkeyPin, online, redeem, report, reportCsv, serveAgent, signed, stranded, submit, take, trimJobs, trustedCerts, usableAgents, userFor, newCode, pruneUnscanned, ownJob,
   type FleetJob, type FleetState, type FleetUser,
@@ -106,7 +106,7 @@ async function channelTick() {
   if (!s.on || !s.channel) return;
   const dir = chanDir();
   const git = async (args: string[], must = true) => {
-    const r = await runGit(dir, args, 120_000);
+    const r = await remoteGit(dir, args, 120_000, s.channel);
     if (must && !r.ok) throw new Error(`Job channel: git ${args[0]} failed: ${r.output.slice(-300)}`);
     return r;
   };

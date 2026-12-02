@@ -1137,3 +1137,96 @@ test("renaming onto an existing name: case-only change passes on Windows only", 
   assert.equal(renameClashes("a/x", "a/y", true, "win32"), true);
   assert.equal(renameClashes("a/x", "a/y", false, "linux"), false);
 });
+test("parseGhAccounts lists every signed-in account and which is active", async () => {
+  const { parseGhAccounts } = await import("./pureFeatures.ts");
+  const text = `github.com
+  ✓ Logged in to github.com account alpha (keyring)
+  - Active account: true
+  - Token: ***
+
+  ✓ Logged in to github.com account beta (keyring)
+  - Active account: false
+`;
+  assert.deepEqual(parseGhAccounts(text), [
+    { host: "github.com", user: "alpha", active: true },
+    { host: "github.com", user: "beta", active: false },
+  ]);
+  assert.deepEqual(parseGhAccounts("github.com\n  ✓ Logged in to github.com as solo (oauth_token)"), [{ host: "github.com", user: "solo", active: true }]);
+  assert.deepEqual(parseGhAccounts("You are not logged into any GitHub hosts."), []);
+});
+
+test("loginForRemote: one login per host is used, two need a pick, none means local", async () => {
+  const { loginForRemote, hostOfRemote, remoteKey } = await import("./loginSelect.ts");
+  const L = (host: string, user: string, kind: "github" | "gitlab" = "github") => ({ id: `${host}|${user}`, kind, host, user, source: "token" as const });
+  const gh = L("github.com", "me"), gl = L("gitlab.example.com", "work", "gitlab");
+  assert.equal(hostOfRemote("git@gitlab.example.com:team/app.git"), "gitlab.example.com");
+  assert.equal(hostOfRemote("https://user@GitHub.com/o/r"), "github.com");
+  assert.equal(remoteKey("git@github.com:O/R.git"), remoteKey("https://github.com/o/r/"));
+  assert.equal(loginForRemote("https://gitlab.example.com/team/app.git", [gh, gl])?.user, "work");
+  assert.equal(loginForRemote("https://bitbucket.org/a/b", [gh, gl]), null);
+  const gh2 = L("github.com", "other");
+  assert.equal(loginForRemote("https://github.com/o/r", [gh, gh2]), null, "ambiguous host is never guessed");
+  assert.equal(loginForRemote("https://github.com/o/r", [gh, gh2], { "github.com/o/r": gh2.id })?.user, "other");
+  assert.equal(loginForRemote("https://github.com/o/r", [gh], { "github.com/o/r": "gone|x" })?.user, "me", "a pin to a removed login falls back");
+});
+
+test("loginEnv carries the token only in the environment and switches other credential helpers off", async () => {
+  const { loginEnv } = await import("./loginSelect.ts");
+  const env = loginEnv({ id: "h|u", kind: "gitlab", host: "h", user: "u", source: "token" }, "TOK", "/bin/askpass");
+  assert.equal(env.DESK_ASKPASS_SECRET, "TOK");
+  assert.equal(env.DESK_ASKPASS_USER, "oauth2");
+  assert.equal(env.GIT_ASKPASS, "/bin/askpass");
+  assert.equal(env.GIT_CONFIG_KEY_0, "credential.helper");
+  assert.equal(env.GIT_CONFIG_VALUE_0, "");
+  assert.equal(loginEnv({ id: "h|u", kind: "github", host: "h", user: "u", source: "gh" }, "T", "a").DESK_ASKPASS_USER, "x-access-token");
+});
+
+test("groupByLogin: one bucket per login, Local last, order inside kept", async () => {
+  const { groupByLogin, bucketOfLogin } = await import("./loginSelect.ts");
+  const w = { id: "gitlab.example.com|work", kind: "gitlab" as const, host: "gitlab.example.com", user: "work", source: "glab" as const };
+  const p: typeof w | { id: string; kind: "github"; host: string; user: string; source: "gh" } = { id: "github.com|me", kind: "github" as const, host: "github.com", user: "me", source: "gh" as const };
+  const items: Array<{ n: string; l: typeof w | typeof p | null }> = [{ n: "a", l: null }, { n: "b", l: w }, { n: "c", l: p }, { n: "d", l: w }];
+  const out = groupByLogin(items, (i) => bucketOfLogin(i.l));
+  assert.deepEqual(out.map((b) => b.label), ["me · github.com", "work · gitlab.example.com", "Local"]);
+  assert.deepEqual(out[1].items.map((i) => i.n), ["b", "d"]);
+});
+
+test("parseGhAccounts reads glab's status lines too", async () => {
+  const { parseGhAccounts } = await import("./pureFeatures.ts");
+  assert.deepEqual(parseGhAccounts("gitlab.example.com\n  ✓ Logged in to gitlab.example.com as work (/home/x/config.yml)").map((a) => `${a.host}|${a.user}`), ["gitlab.example.com|work"]);
+});
+
+test("chat sync never copies a secret file: no secret names in deskSync, and the only tree copy walks memory", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sync = readFileSync(new URL("./deskSync.ts", import.meta.url), "utf8");
+  assert.match(readFileSync(new URL("./gitLogins.ts", import.meta.url), "utf8"), /"git-logins\.json"/);
+  for (const secret of ["git-logins.json", "credentials.json", "providers.json", "privacy-vault.json"]) assert.ok(!sync.includes(secret), `${secret} appears in deskSync.ts`);
+  const walks = [...sync.matchAll(/await mergeTrees\((.+?), path\.join\(synced/g)].map((m) => m[1].trim());
+  assert.ok(walks.length > 0);
+  for (const from of walks) assert.match(from, /^(path\.join\(root, "(global|orgs)"\)|memoryDirs\(project\.path\)\.project)$/, `mergeTrees copies ${from}`);
+});
+
+test("tokenOwner checks a GitLab token with the host and reads the username", async () => {
+  const { tokenOwner } = await import("./loginSelect.ts");
+  const real = globalThis.fetch;
+  const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+  const reply = (status: number, body: unknown) => async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url: String(url), headers: init?.headers as Record<string, string> });
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    globalThis.fetch = reply(200, { id: 7, username: "work" }) as typeof fetch;
+    assert.deepEqual(await tokenOwner("gitlab", "gitlab.example.com", "glpat-x"), { user: "work", status: 200 });
+    assert.equal(seen[0].url, "https://gitlab.example.com/api/v4/user");
+    assert.equal(seen[0].headers["PRIVATE-TOKEN"], "glpat-x");
+    assert.equal(seen[0].headers.Authorization, undefined, "GitLab gets PRIVATE-TOKEN, not a bearer header");
+    globalThis.fetch = reply(401, { message: "401 Unauthorized" }) as typeof fetch;
+    assert.deepEqual(await tokenOwner("gitlab", "gitlab.example.com", "bad"), { user: "", status: 401 });
+    globalThis.fetch = reply(200, { login: "me" }) as typeof fetch;
+    assert.deepEqual(await tokenOwner("gitlab", "gitlab.example.com", "t"), { user: "", status: 200 }, "a GitHub-shaped answer is not a GitLab user");
+    globalThis.fetch = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    assert.deepEqual(await tokenOwner("gitlab", "gitlab.example.com", "t"), { user: "", status: 0 });
+  } finally {
+    globalThis.fetch = real;
+  }
+});

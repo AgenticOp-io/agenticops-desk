@@ -1,0 +1,153 @@
+import { app, safeStorage } from "electron";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { askpassPath } from "./credentials";
+import { run } from "./features";
+import { writeJsonAtomicSync } from "./jsonStore";
+import { api, hostOfRemote, loginEnv, loginForRemote, loginId, remoteKey, tokenOwner, type GitLogin } from "./loginSelect";
+import { parseGhAccounts } from "./pureFeatures";
+
+// Any number of git logins, kept apart. GitHub (and Enterprise) comes from the GitHub CLI, GitLab from glab, and either
+// can also be a personal access token pasted in Settings. A pasted token is encrypted here (safeStorage, like providers.json)
+// and never leaves this process: the renderer only ever sees id, kind, host and user. git-logins.json is never synced.
+// Nothing here changes the computer's active gh or glab account: a token goes into the environment of one process.
+
+type Stored = { tokens: Array<{ kind: GitLogin["kind"]; host: string; user: string; enc: string }>; pins: Record<string, string> };
+let cache: Stored | null = null;
+const file = () => path.join(app.getPath("userData"), "git-logins.json");
+function load(): Stored {
+  if (cache) return cache;
+  try {
+    const raw = JSON.parse(readFileSync(file(), "utf8"));
+    cache = { tokens: Array.isArray(raw.tokens) ? raw.tokens : [], pins: raw.pins && typeof raw.pins === "object" ? raw.pins : {} };
+  } catch {
+    cache = { tokens: [], pins: {} };
+  }
+  return cache;
+}
+const save = () => writeJsonAtomicSync(file(), load());
+
+let seen: { at: number; list: GitLogin[] } | null = null;
+// Asking gh and glab starts two programs, so the answer is kept for half a minute and dropped when logins change.
+export async function listLogins(): Promise<GitLogin[]> {
+  if (seen && Date.now() - seen.at < 30_000) return seen.list;
+  const home = app.getPath("home");
+  const [gh, glab] = await Promise.all([run("gh", ["auth", "status"], home), run("glab", ["auth", "status"], home)]);
+  const out = new Map<string, GitLogin>();
+  const add = (kind: GitLogin["kind"], source: GitLogin["source"], host: string, user: string) => {
+    const id = loginId(host, user);
+    if (!out.has(id)) out.set(id, { id, kind, host: host.toLowerCase(), user, source });
+  };
+  for (const a of parseGhAccounts(gh.output)) add("github", "gh", a.host, a.user);
+  for (const a of parseGhAccounts(glab.output)) add("gitlab", "glab", a.host, a.user);
+  for (const t of load().tokens) add(t.kind, "token", t.host, t.user);
+  seen = { at: Date.now(), list: [...out.values()] };
+  return seen.list;
+}
+
+export async function publicLogins() {
+  return { logins: await listLogins(), pins: load().pins };
+}
+
+export async function findLogin(id: string): Promise<GitLogin | undefined> {
+  return (await listLogins()).find((l) => l.id === id);
+}
+
+async function tokenOf(l: GitLogin): Promise<string> {
+  const home = app.getPath("home");
+  if (l.source === "token") {
+    const enc = load().tokens.find((t) => loginId(t.host, t.user) === l.id)?.enc;
+    return enc ? safeStorage.decryptString(Buffer.from(enc, "base64")).trim() : "";
+  }
+  const res = l.source === "gh" ? await run("gh", ["auth", "token", "--hostname", l.host, "--user", l.user], home) : await run("glab", ["config", "get", "token", "--host", l.host], home);
+  return res.ok ? res.output.trim() : "";
+}
+
+const HOST = /^[a-z0-9.-]+(:\d+)?$/i;
+// Checks the token with the host and learns whose it is, so the user cannot file it under a wrong name.
+export async function addTokenLogin(kind: string, hostRaw: string, token: string): Promise<{ ok: boolean; note: string }> {
+  const host = hostRaw.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase() || (kind === "gitlab" ? "gitlab.com" : "github.com");
+  const t = token.trim();
+  if ((kind !== "github" && kind !== "gitlab") || !HOST.test(host) || !t) return { ok: false, note: "Choose GitHub or GitLab, give the host name (like gitlab.example.com), and paste the token." };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, note: "This computer could not encrypt the token, so it was not saved." };
+  const { user, status } = await tokenOwner(kind, host, t);
+  if (!user) return { ok: false, note: `${host} did not accept that token${status ? ` (HTTP ${status})` : ", or could not be reached"}.` };
+  const s = load();
+  s.tokens = s.tokens.filter((x) => loginId(x.host, x.user) !== loginId(host, user));
+  s.tokens.push({ kind, host, user, enc: safeStorage.encryptString(t).toString("base64") });
+  save();
+  seen = null;
+  envMemo.clear();
+  return { ok: true, note: `Signed in to ${host} as ${user}.` };
+}
+
+// Only a pasted token is ours to delete. A gh or glab sign-in belongs to that program and stays until the user signs out of it.
+export async function removeLogin(id: string): Promise<{ ok: boolean; note: string }> {
+  const s = load();
+  const had = s.tokens.length;
+  s.tokens = s.tokens.filter((x) => loginId(x.host, x.user) !== id);
+  if (s.tokens.length === had) return { ok: false, note: "That sign-in comes from the GitHub or GitLab command-line tool. Sign out there (gh auth logout or glab auth logout) and it disappears from this list." };
+  for (const k of Object.keys(s.pins)) if (s.pins[k] === id) delete s.pins[k];
+  save();
+  seen = null;
+  envMemo.clear();
+  return { ok: true, note: "Removed." };
+}
+
+export async function pinRemote(remote: string, id: string): Promise<void> {
+  const s = load();
+  const key = remoteKey(remote);
+  if (!key) return;
+  if (id && (await findLogin(id))) s.pins[key] = id;
+  else delete s.pins[key];
+  save();
+}
+
+// The private repositories a login can see (first 100, most recently active first), for choosing a chat repository.
+export async function listRepos(id: string): Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string }> }> {
+  const l = await findLogin(id);
+  const token = l && (await tokenOf(l));
+  if (!l || !token) return { ok: false, note: "No token available for that login. For a GitLab sign-in through glab, paste a token instead.", repos: [] };
+  const res = await api(l, token, l.kind === "gitlab" ? "/projects?membership=true&visibility=private&per_page=100&order_by=last_activity_at" : "/user/repos?visibility=private&per_page=100&sort=pushed");
+  if (!res.ok || !Array.isArray(res.json)) return { ok: false, note: `${l.host} did not list repositories${res.status ? ` (HTTP ${res.status})` : ""}.`, repos: [] };
+  const repos = res.json.map((r: any) => ({ name: String(r.path_with_namespace ?? r.full_name ?? r.name), url: String(r.http_url_to_repo ?? r.clone_url ?? r.html_url) }));
+  return { ok: true, note: "", repos };
+}
+
+// True only when the host says the repository is private. Unknown, unreachable, or no login: false.
+export async function repoIsPrivateAs(remote: string, l: GitLogin | null): Promise<boolean> {
+  const token = l && (await tokenOf(l));
+  const m = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?[^/:]+[:/](.+?)(?:\.git)?\/?$/i.exec(remote.trim());
+  if (!l || !token || !m) return false;
+  const res = await api(l, token, l.kind === "gitlab" ? `/projects/${encodeURIComponent(m[1])}` : `/repos/${m[1]}`);
+  return res.ok && (l.kind === "gitlab" ? res.json?.visibility === "private" : res.json?.private === true);
+}
+
+// A new private repository on that login, or the one that is already there.
+export async function createPrivateRepo(l: GitLogin, name: string, description: string): Promise<{ ok: boolean; url: string; note: string }> {
+  const token = await tokenOf(l);
+  if (!token) return { ok: false, url: "", note: `No token available for ${l.user} on ${l.host}.` };
+  const res = await api(l, token, l.kind === "gitlab" ? "/projects" : "/user/repos", l.kind === "gitlab" ? { name, description, visibility: "private" } : { name, description, private: true });
+  const url = res.json?.http_url_to_repo ?? res.json?.clone_url;
+  return res.ok && typeof url === "string" ? { ok: true, url, note: "" } : { ok: false, url: "", note: `${l.host} refused to create ${name}${res.status ? ` (HTTP ${res.status})` : ""}. ${res.json?.message ?? ""}`.trim() };
+}
+
+const envMemo = new Map<string, { at: number; env: Record<string, string> }>();
+// The environment that makes one git process act as one login, for an https address; undefined means git uses the
+// computer's own setup (an ssh address, a host with no login, or a login whose token could not be read).
+export async function gitEnvFor(remote: string, forced?: GitLogin | null): Promise<Record<string, string> | undefined> {
+  if (!/^https?:\/\//i.test(remote)) return undefined;
+  const l = forced ?? loginForRemote(remote, await listLogins(), load().pins);
+  if (!l || hostOfRemote(remote) !== l.host) return undefined;
+  const hit = envMemo.get(l.id);
+  if (hit && Date.now() - hit.at < 60_000) return hit.env;
+  const token = await tokenOf(l);
+  if (!token) return undefined;
+  const env = loginEnv(l, token, askpassPath().split("\\").join("/")); // git runs the helper through sh, which eats backslashes
+  envMemo.set(l.id, { at: Date.now(), env });
+  return env;
+}
+
+export async function loginOfRemote(remote: string): Promise<GitLogin | null> {
+  return loginForRemote(remote, await listLogins(), load().pins);
+}

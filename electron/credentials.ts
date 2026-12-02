@@ -160,6 +160,12 @@ function helpers() {
   return dir;
 }
 
+// The program git runs to ask for a user name and password (the answer arrives through the environment).
+export function askpassPath() {
+  helpers();
+  return path.join(binDir(), `desk-askpass${process.platform === "win32" ? ".cmd" : ""}`);
+}
+
 function planFor(command: string, shell: "Bash" | "PowerShell", keyFile: (name: string) => string) {
   const dir = binDir();
   const ext = shell === "PowerShell" ? ".cmd" : "";

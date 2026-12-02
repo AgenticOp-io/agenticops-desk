@@ -1923,4 +1923,15 @@ export function sameTopic(oldText: string, newText: string): boolean {
   let shared = 0;
   for (const w of old) if (now.has(w)) shared++;
   return shared >= 1 && shared / old.size >= 0.3;
+// Accounts listed by `gh auth status`, newest and older output formats.
+export function parseGhAccounts(text: string): Array<{ host: string; user: string; active: boolean }> {
+  const out: Array<{ host: string; user: string; active: boolean }> = [];
+  for (const line of text.split(/\r?\n/)) {
+    const login = /Logged in to (\S+) (?:account|as) (\S+)/.exec(line);
+    if (login) out.push({ host: login[1], user: login[2], active: false });
+    else if (/Active account:\s*true/i.test(line) && out.length) out[out.length - 1].active = true;
+  }
+  // Older gh prints one account per host and no "Active" line.
+  if (out.length === 1) out[0].active = true;
+  return out;
 }

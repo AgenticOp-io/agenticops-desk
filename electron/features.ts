@@ -6,6 +6,7 @@ import path from "node:path";
 import { app } from "electron";
 import { recordActivity } from "./activityLog";
 import { realStorePwsh } from "./claude";
+import { gitEnvFor } from "./gitLogins";
 import { quietThreads } from "./resourceGuard";
 import { cliPromptEnv, commandDetachedForGui, isNewerVersion, isReleaseTag, newestTag, newPairCode, parsePorcelain, remoteWeb, sealPairing } from "./pureFeatures";
 
@@ -34,6 +35,13 @@ export function run(
 // Git never waits for a password prompt; a missing login comes back as an error instead of a hung window.
 export function runGit(cwd: string, args: string[], timeout = 60_000) {
   return run("git", args, cwd, timeout);
+}
+
+// Git that talks to a remote acts as the login that remote belongs to (gitLogins.ts), never the computer's default.
+// shortcut: the login is picked from origin (or the given remote), so a push to some other remote uses origin's login.
+export async function remoteGit(cwd: string, args: string[], timeout = 120_000, remote?: string) {
+  const url = remote ?? (await run("git", ["remote", "get-url", "origin"], cwd)).output.trim();
+  return run("git", args, cwd, timeout, await gitEnvFor(url));
 }
 
 function branchName(branch: string) {
@@ -69,15 +77,15 @@ function gitActivity(action: string, result: { ok: boolean; output: string }) {
 }
 
 export function gitFetch(cwd: string) {
-  return runGit(cwd, ["fetch", "--prune"], 120_000).then((r) => gitActivity("fetch", r));
+  return remoteGit(cwd, ["fetch", "--prune"]).then((r) => gitActivity("fetch", r));
 }
 
 export function gitPull(cwd: string) {
-  return runGit(cwd, ["pull", "--ff-only"], 120_000).then((r) => gitActivity("pull", r));
+  return remoteGit(cwd, ["pull", "--ff-only"]).then((r) => gitActivity("pull", r));
 }
 
 export function gitPush(cwd: string) {
-  return runGit(cwd, ["push"], 120_000).then((r) => gitActivity("push", r));
+  return remoteGit(cwd, ["push"]).then((r) => gitActivity("push", r));
 }
 
 export async function gitHistory(cwd: string) {
@@ -192,7 +200,7 @@ export async function gitCommitWith(cwd: string, message: string, opts: { all?: 
 
 // A branch with no upstream yet is published to origin.
 export function gitPublish(cwd: string) {
-  return runGit(cwd, ["push", "-u", "origin", "HEAD"], 120_000).then((r) => gitActivity("push", r));
+  return remoteGit(cwd, ["push", "-u", "origin", "HEAD"]).then((r) => gitActivity("push", r));
 }
 
 export function gitNewBranch(cwd: string, branch: string) {

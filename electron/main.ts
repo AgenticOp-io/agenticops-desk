@@ -118,6 +118,7 @@ import {
   setCursorIntegration,
   setSyncUrl,
   createSyncRepo,
+  needsAccountChoice,
   syncApplying,
   syncNow,
   watchPhoneInbox,
@@ -125,6 +126,7 @@ import {
   phoneRepoList,
   setPhoneRepo,
 } from "./deskSync";
+import { addTokenLogin, listRepos, pinRemote, publicLogins, removeLogin } from "./gitLogins";
 import {
   checkForUpdate,
   phonePairQr,
@@ -879,6 +881,10 @@ async function chooseChatStorage(raw: string, copyCursor: boolean) {
   const previous = (await loadSettings()).chatStorage;
   await patchSettings({ chatStorage: mode });
   const report = copyCursor ? await convertIfChosen() : null;
+  // Several GitHub accounts: never pick one for the user. Sync stays off until they choose in Settings → Sync.
+  if (!before && (await needsAccountChoice())) {
+    return { ok: true, note: "More than one GitHub account is signed in, so sync is not set up yet. Choose the account in Settings → Sync." };
+  }
   const view = await (before ? syncNow() : createSyncRepo());
   if (!view.ok) {
     // A choice that cannot reach its repository is not made: the user is asked again.
@@ -1484,8 +1490,17 @@ ipcMain.handle("git:clone", async (e, remote: string) => {
   return cloned;
 });
 ipcMain.handle("sync:status", () => syncStatus());
-ipcMain.handle("sync:set", (_e, url: string) => setSyncUrl(String(url ?? "")));
-ipcMain.handle("sync:create", () => createSyncRepo());
+const asAccount = (a: unknown) => {
+  const x = a as { host?: unknown; user?: unknown } | null;
+  return x && typeof x.host === "string" && typeof x.user === "string" ? { host: x.host, user: x.user } : null;
+};
+ipcMain.handle("sync:set", (_e, url: string, account?: unknown) => setSyncUrl(String(url ?? ""), asAccount(account)));
+ipcMain.handle("sync:create", (_e, account?: unknown) => createSyncRepo(asAccount(account)));
+ipcMain.handle("logins:list", () => publicLogins());
+ipcMain.handle("logins:repos", (_e, id: string) => listRepos(String(id ?? "")));
+ipcMain.handle("logins:add", (_e, kind: string, host: string, token: string) => addTokenLogin(String(kind ?? ""), String(host ?? ""), String(token ?? "")));
+ipcMain.handle("logins:remove", (_e, id: string) => removeLogin(String(id ?? "")));
+ipcMain.handle("logins:pin", (_e, remote: string, id: string) => pinRemote(String(remote ?? ""), String(id ?? "")));
 ipcMain.handle("sync:cursor", (_e, mode: string) => setCursorIntegration(String(mode ?? "")));
 ipcMain.handle("sync:now", () => syncNow());
 ipcMain.handle("sync:phone-qr", () => phonePairQr());

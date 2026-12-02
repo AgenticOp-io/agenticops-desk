@@ -17,6 +17,7 @@ There is no server of ours, and no telemetry in the app's own code. The Claude C
 | Secret | File in `%APPDATA%\AgenticOps Desk` | Protection | Syncs? |
 |---|---|---|---|
 | Saved logins | `credentials.json` | Encrypted with Electron `safeStorage` | No |
+| Git logins (pasted GitHub or GitLab tokens) | `git-logins.json` | Encrypted with `safeStorage`; the file also holds the project→login choices, which are not secret | No |
 | Direct provider keys | `providers.json` | Encrypted with `safeStorage` | No |
 | Placeholder values | `privacy-vault.json` | Encrypted with `safeStorage` | No |
 | Chats | `threads\` | **Not encrypted.** Real values can appear in them | Hidden copy only |
@@ -93,6 +94,10 @@ Details in [CLOUD-AGENTS.md](./CLOUD-AGENTS.md).
 - **Keys are made on the desk and travel once.** The desk makes each private key and hands it over out of band: in the agent file, the join key or the phone pairing QR. Anyone who copies one of those can act as that agent or device until you remove it. Treat them like SSH keys. The desk keeps no agent private keys. Join-key keys are stored encrypted with the OS credential store until the key is used.
 - **Each agent has its own Claude API key**, in its agent file and nowhere on the desk. Give each a spend limit in the Claude Console, and revoke it there when you remove the agent.
 - **An agent has no sandbox.** `run_command` is a real shell with that machine user's rights. Run agents under a dedicated account (the Linux package does) or in a VM.
+
+## Git logins
+
+Several GitHub and GitLab logins can be active at once. Tokens from `gh` and `glab` are read on demand from those tools and not stored by the app; a pasted token is encrypted with `safeStorage`. The renderer only receives id, service, host and user name, never a token, and there is no call that reads one back. A token reaches the host only in a request from the main process, or in the environment of one git process through the saved-logins password helper (`GIT_ASKPASS`), never in arguments, URLs or files. For that process other credential helpers are switched off, so a repository can only authenticate as its own login, and the computer's active `gh`/`glab` account is never switched. A token is sent only to the host of the repository it is used for. This covers chat sync, the project Git panel's fetch, pull and push, and the job channel. Git commands an agent runs itself in a chat use the computer's own git setup. `git-logins.json` is not synced. A personal access token is as strong as the scopes you gave it: use the narrowest (repository read/write) one.
 
 ## Phone app
 

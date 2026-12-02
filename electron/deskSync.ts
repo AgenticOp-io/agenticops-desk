@@ -5,8 +5,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { CursorChat } from "./cursor";
-import { run, runGit } from "./features";
+import { run, runGit as plainGit } from "./features";
 import { loadGitIdentity } from "./gitIdentity";
+import { createPrivateRepo, findLogin, gitEnvFor, listLogins, listRepos, loginOfRemote, repoIsPrivateAs } from "./gitLogins";
+import { loginId, type GitLogin } from "./loginSelect";
 import { writeJsonAtomic } from "./jsonStore";
 import {
   exportLibrarySlice,
@@ -68,9 +70,12 @@ let timerAt = 0;
 let scannedForRepos = false;
 let linkNote = "";
 let urlCache = "";
+let accountCache: SyncAccount | null = null;
 let loaded = false;
 let lastOk = true;
 let lastNote = "";
+
+type SyncAccount = { host: string; user: string };
 
 function configFile() {
   return path.join(app.getPath("userData"), "sync-config.json");
@@ -88,8 +93,9 @@ async function config(): Promise<string> {
   if (!loaded) {
     loaded = true;
     try {
-      const raw = JSON.parse(await fs.readFile(configFile(), "utf8")) as { url?: string };
+      const raw = JSON.parse(await fs.readFile(configFile(), "utf8")) as { url?: string; account?: SyncAccount };
       urlCache = typeof raw.url === "string" ? raw.url.trim() : "";
+      accountCache = raw.account && typeof raw.account.user === "string" && typeof raw.account.host === "string" ? raw.account : null;
     } catch {
       urlCache = "";
     }
@@ -457,18 +463,14 @@ async function doSync(): Promise<SyncView> {
   }
 }
 
-// Only a GitHub repository the signed-in account can see as private holds its project's chats; anything else (public, other host,
-// no gh, offline) keeps them in desk-sync. Cached for the run: it asks GitHub once per remote.
+// Only a repository its login can see as private holds its project's chats; anything else (public, a host with no login,
+// offline) keeps them in desk-sync. Cached for the run: it asks the host once per remote.
 const privacyOf = new Map<string, boolean>();
-async function repoIsPrivate(remote: string): Promise<boolean> {
-  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(remote);
-  if (!m) return false;
-  const hit = privacyOf.get(remote);
+async function repoIsPrivate(remote: string, login?: GitLogin | null): Promise<boolean> {
+  const hit = login ? undefined : privacyOf.get(remote);
   if (hit !== undefined) return hit;
-  const res = await run("gh", ["api", `repos/${m[1]}/${m[2]}`, "--jq", ".private"], app.getPath("home"));
-  if (!res.ok) return false;
-  const priv = res.output.trim() === "true";
-  privacyOf.set(remote, priv);
+  const priv = await repoIsPrivateAs(remote, login ?? (await loginOfRemote(remote)));
+  if (priv) privacyOf.set(remote, true);
   return priv;
 }
 
@@ -909,31 +911,65 @@ export async function setCursorIntegration(mode: string): Promise<SyncView> {
   return { ...status, ok: true, cursor: next, note };
 }
 
-export async function setSyncUrl(next: string): Promise<SyncView> {
+export async function setSyncUrl(next: string, account?: SyncAccount | null): Promise<SyncView> {
   const trimmed = next.trim();
   const mode = await modeNow();
   if (trimmed && !allowedGitRemote(trimmed)) {
     return emptyView(urlCache, "Use an https or git@ address, or leave it empty to have a private repository created.", false, mode);
   }
+  const chosen = trimmed && account ? (await findLogin(loginId(account.host, account.user))) ?? null : null;
+  const login = chosen ?? (trimmed ? await loginOfRemote(trimmed) : null);
+  // Chats only go to private repositories. A login that can see the repository must say it is private; a host with no
+  // login at all is allowed (git uses this computer's own setup) except GitHub, where privacy is always checked.
+  if (trimmed && (login || /github\.com/i.test(trimmed)) && !(await repoIsPrivate(trimmed, login))) {
+    return emptyView(urlCache, "That repository is not private, or no signed-in login can see it. Chats are only synced to private repositories.", false, mode);
+  }
   urlCache = trimmed;
+  accountCache = login ? { host: login.host, user: login.user } : null;
   loaded = true;
-  await writeJsonAtomic(configFile(), { url: trimmed });
+  await writeJsonAtomic(configFile(), { url: trimmed, ...(accountCache ? { account: accountCache } : {}) });
   if (!trimmed) {
     const link = await applyCursorLink({ mode, remote: "", syncDir: syncDir(), restore: false, announce: false });
     return emptyView("", link || "Sync is off.", true, mode);
   }
   await letGitReach(trimmed);
-  return syncNow();
+  const view = await syncNow();
+  if (!login) view.note = `${view.note} No signed-in login matches this host, so privacy can't be checked: make sure the repository is private. Git uses this computer's own login for it.`.trim();
+  return view;
+}
+
+// True when several logins are signed in and none was chosen for sync yet.
+export async function needsAccountChoice(): Promise<boolean> {
+  await config();
+  return !accountCache && (await listLogins()).length > 1;
+}
+
+// Every git call in sync acts as the login its repository belongs to: the chosen login for the sync repository, the
+// repository's own login (by host, or the pick in Settings) for a project. No login for it: this computer's own setup.
+const remoteMemo = new Map<string, { at: number; remote: string }>();
+async function runGit(cwd: string, args: string[], timeout = 60_000, remote?: string) {
+  let at = remote ?? "";
+  if (!at) {
+    const memo = remoteMemo.get(cwd);
+    if (memo && Date.now() - memo.at < 60_000) at = memo.remote;
+    else {
+      at = cwd === syncDir() && urlCache ? urlCache : (await plainGit(cwd, ["remote", "get-url", "origin"])).output.trim();
+      remoteMemo.set(cwd, { at: Date.now(), remote: at });
+    }
+  }
+  const forced = at === urlCache && accountCache ? await findLogin(loginId(accountCache.host, accountCache.user)) : undefined;
+  const env = await gitEnvFor(at, forced);
+  return env ? run("git", args, cwd, timeout, env) : plainGit(cwd, args, timeout);
 }
 
 // Signed in to gh does not always mean signed in to git, as on a computer set up moments ago.
 async function letGitReach(url: string) {
   const home = app.getPath("home");
-  if (/github\.com/i.test(url) && !(await runGit(home, ["ls-remote", url])).ok) await run("gh", ["auth", "setup-git"], home);
+  if (/github\.com/i.test(url) && !(await runGit(home, ["ls-remote", url], 60_000, url)).ok) await run("gh", ["auth", "setup-git"], home);
 }
 
-// The address of a private repository this account can sync to, created if there is none yet.
-async function findOrCreateRepo(): Promise<{ ok: boolean; output: string }> {
+// The address of a private repository this login can sync to, created if there is none yet.
+async function findOrCreateRepo(login: GitLogin): Promise<{ ok: boolean; output: string }> {
   const dir = syncDir();
   // One used before comes back, so turning sync off and on does not start a second repository.
   const earlier = await remoteOfPath(dir);
@@ -941,18 +977,14 @@ async function findOrCreateRepo(): Promise<{ ok: boolean; output: string }> {
     const listed = await runGit(dir, ["ls-remote", "origin"]);
     if (listed.ok && (!listed.output || (await isDeskRepo(dir)).ok)) return { ok: true, output: earlier };
   }
-  const home = app.getPath("home");
-  // Searches the account and its organizations, so a second computer joins the repository the first one made instead
+  // Searches the login's private repositories, so a second computer joins the repository the first one made instead
   // of splitting the chats across two. Private only: chats must never land in a public repository with the same name.
-  const search = await run("gh", ["api", "user/repos", "--paginate", "--jq", `.[] | select(.private and (.name == "${SYNC_REPO}" or .name == "desksync")) | .html_url`], home, 120_000);
-  let url = search.ok ? search.output.split("\n")[0]?.trim() ?? "" : "";
+  const found = await listRepos(login.id);
+  let url = found.repos.find((r) => /(^|\/)(desk-sync|desksync)$/i.test(r.name))?.url ?? "";
   if (!url) {
-    const made = await run("gh", ["repo", "create", SYNC_REPO, "--private", "--description", "AgenticOps Desk sync: chats, memory and settings"], home);
-    if (!made.ok) {
-      return { ok: false, output: `Could not create a private repository. Install the GitHub CLI and run gh auth login, or paste an address in Settings. ${made.output}` };
-    }
-    url = made.output.split("\n").map((line) => line.trim()).find((line) => /^https:\/\//.test(line)) ?? "";
-    if (!url) return { ok: false, output: `The repository was created, but GitHub did not say where. Paste its address in Settings. ${made.output}` };
+    const made = await createPrivateRepo(login, SYNC_REPO, "AgenticOps Desk sync: chats, memory and settings");
+    if (!made.ok) return { ok: false, output: `Could not create a private repository. ${made.note} Or paste an address in Settings.` };
+    url = made.url;
   }
   await letGitReach(url);
   return { ok: true, output: url };
@@ -1035,10 +1067,17 @@ export async function cloneMissingRepos(parent: string): Promise<{ ok: boolean; 
   return { ok: !failed.length, output: notes.join(" ") || "Nothing to clone. Every project with a remote already has a folder here." };
 }
 
-export async function createSyncRepo(): Promise<SyncView> {
-  const repo = await findOrCreateRepo();
+export async function createSyncRepo(account?: SyncAccount | null): Promise<SyncView> {
+  const logins = await listLogins();
+  const chosen = account ? await findLogin(loginId(account.host, account.user)) : logins.length === 1 ? logins[0] : undefined;
+  // Never pick silently when there is a choice: the login decides whose account the chats land on.
+  if (!chosen) {
+    const note = logins.length ? "More than one login is signed in on this computer. Pick which one in Settings → Sync, then try again." : "No GitHub or GitLab login is signed in. Add one in Settings → Sync, or paste a repository address.";
+    return emptyView(urlCache, note, false, await modeNow());
+  }
+  const repo = await findOrCreateRepo(chosen);
   if (!repo.ok) return emptyView(urlCache, repo.output, false, await modeNow());
-  return setSyncUrl(repo.output);
+  return setSyncUrl(repo.output, chosen);
 }
 
 export async function cloneSyncedProject(remote: string, parent: string): Promise<{ ok: boolean; output: string; path?: string }> {
@@ -1048,7 +1087,7 @@ export async function cloneSyncedProject(remote: string, parent: string): Promis
   if (!parent || !existsSync(parent)) return { ok: false, output: "Pick a folder to clone into." };
   const dest = path.join(parent, name);
   if (existsSync(dest)) return { ok: false, output: `${dest} already exists.` };
-  const cloned = await runGit(parent, ["clone", remote, name], 300_000);
+  const cloned = await runGit(parent, ["clone", remote, name], 300_000, remote);
   if (!cloned.ok) return cloned;
   return { ok: true, output: cloned.output || `Cloned into ${dest}`, path: dest };
 }
