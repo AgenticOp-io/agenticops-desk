@@ -4,6 +4,7 @@ import path from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { autoLive } from "./autoRoute";
+import { boardFor, fiveLineSummary, filesTouched, recordEntry } from "./board";
 import { capsulesBrief } from "./capsules";
 import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
@@ -12,7 +13,7 @@ import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { managerStuck } from "./pureFeatures";
 import { loadSettings } from "./settings";
-import { createWorktree, removeWorktree } from "./worktrees";
+import { createWorktree, removeWorktree, worktreeCwd, worktreeFor } from "./worktrees";
 
 // A manager chat gets "desk" tools to start, message and wait on worker chats. The window creates each worker
 // as an ordinary chat, so it shows in the sidebar, Waiting on you and Chat status like any other, and its
@@ -108,7 +109,7 @@ export function setManager(chatId: string, on: boolean, repos: string[] = []): T
 // Each worker's run since the manager last started or messaged it. `collected` is set once the manager
 // has read the result through wait_for, which makes the worker eligible for cleanup (its worktree and
 // roster entry are released — the chat itself is left for review).
-const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string }>();
+const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string; folder?: string; title?: string }>();
 const newRun = () => ({ done: false, at: Date.now(), text: "" });
 // Over when the run said "done", or it ran and stopped without one (stopped or failed). Not over while the
 // window has yet to start it: chatState is idle in that gap, which must not read as finished.
@@ -235,7 +236,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       }
       t.workers[id] = managerId;
       save();
-      runs.set(id, newRun());
+      runs.set(id, { ...newRun(), folder, title });
       const order = {
         id, managerId, title, prompt, model: useModel,
         ...(folder === me.projectPath ? {} : { folder, projectId: project?.id, projectName: project?.name ?? path.basename(folder), slug: project?.slug }),
@@ -471,9 +472,22 @@ export function initTeam(window: () => BrowserWindow | null) {
           });
           const known = new Map((await rememberedChats()).map((c) => [c.id, c]));
           // Once the manager has read a finished worker's result, it is collected and can be cleaned up.
+          // While we have it, file a board entry: what it touched and a short summary, so later workers
+          // and managers can read that instead of this worker's full answer.
           for (const id of ids) {
             const run = runs.get(id);
-            if (run && finished(id)) run.collected = true;
+            if (run && finished(id)) {
+              run.collected = true;
+              if (run.folder) {
+                const title = known.get(id)?.title ?? run.title ?? id;
+                const answer = (lastAnswer(id) || run.text || "").trim();
+                void (async () => {
+                  const tree = await worktreeFor(id, run.folder);
+                  const files = await filesTouched(tree ? worktreeCwd(tree) : run.folder!);
+                  recordEntry(run.folder!, { id, title, managerId, files, summary: fiveLineSummary(answer), at: Date.now() });
+                })().catch(() => {});
+              }
+            }
           }
           return ok(
             ids
@@ -495,6 +509,20 @@ export function initTeam(window: () => BrowserWindow | null) {
               .join("\n\n") +
               "\n\nIf a result is wrong, incomplete, or stuck, send_to_chat the same worker with a stronger model rather than starting over.",
           );
+        },
+      ),
+      tool(
+        "board",
+        "Read the board for a repo: every worker task finished there recently, which files it touched and a short summary. " +
+          "Check this before starting workers, so you don't start two on the same files, and instead of asking a worker to " +
+          "repeat what an earlier one already found. Leave repo out for your own project.",
+        { repo: repoArg },
+        async (args) => {
+          const me = await manager();
+          if (!me?.projectPath) return fail("This chat's project folder is not on this computer.");
+          const folder = args.repo ? [me.projectPath, ...extra].find((d) => same(d, args.repo!)) : me.projectPath;
+          if (!folder) return fail(`"${args.repo}" is not one of your repos. Choose one of: ${[me.projectPath, ...extra].join("; ")}`);
+          return ok(boardFor(folder));
         },
       ),
       tool(

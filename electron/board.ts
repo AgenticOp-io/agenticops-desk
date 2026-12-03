@@ -1,0 +1,110 @@
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { app } from "electron";
+import { writeJsonAtomic } from "./jsonStore";
+
+const run = promisify(execFile);
+
+// One board entry per worker task, filed under the repo folder it ran in. The manager (and, later, new
+// workers) read this instead of being handed the worker's full transcript: the task, who did it, which
+// files it touched, and a short summary of what happened. This is most of what "context squeezing" needs:
+// a worker starting a new task can be given just the entries whose files overlap with its own, instead of
+// the whole project history.
+export type BoardEntry = {
+  id: string; // worker chat id
+  title: string;
+  managerId: string;
+  files: string[];
+  summary: string; // up to 5 lines
+  at: number;
+};
+
+type BoardFile = Record<string, BoardEntry[]>; // keyed by repo folder (resolved, lowercased on Windows)
+
+let board: BoardFile | null = null;
+const file = () => path.join(app.getPath("userData"), "board.json");
+const key = (folder: string) => (process.platform === "win32" ? path.resolve(folder).toLowerCase() : path.resolve(folder));
+// Entries older than this or past this count (per folder) are dropped, so the board stays a quick read.
+const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+const MAX_PER_FOLDER = 50;
+
+function load(): BoardFile {
+  if (board) return board;
+  try {
+    const raw = JSON.parse(readFileSync(file(), "utf8")) as Partial<BoardFile>;
+    board = Object.fromEntries(
+      Object.entries(raw ?? {}).map(([k, v]) => [
+        k,
+        Array.isArray(v)
+          ? v
+              .filter((e): e is BoardEntry => !!e && typeof e.id === "string" && typeof e.summary === "string")
+              .map((e) => ({ id: e.id, title: String(e.title ?? ""), managerId: String(e.managerId ?? ""), files: Array.isArray(e.files) ? e.files.map(String) : [], summary: String(e.summary ?? ""), at: Number(e.at) || Date.now() }))
+          : [],
+      ]),
+    );
+  } catch {
+    board = {};
+  }
+  return board;
+}
+
+function save() {
+  if (board) void writeJsonAtomic(file(), board).catch(() => {});
+}
+
+function trim(entries: BoardEntry[]): BoardEntry[] {
+  const cutoff = Date.now() - MAX_AGE_MS;
+  return entries.filter((e) => e.at >= cutoff).slice(-MAX_PER_FOLDER);
+}
+
+// Best-effort: the files a worker's worktree or folder has touched since it branched off. Empty on any
+// failure (not a git repo, git missing, nothing committed yet) rather than throwing.
+export async function filesTouched(folder: string): Promise<string[]> {
+  if (!existsSync(folder)) return [];
+  try {
+    const { stdout } = await run("git", ["diff", "--name-only", "HEAD"], { cwd: folder });
+    const tracked = stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+    const { stdout: untracked } = await run("git", ["ls-files", "--others", "--exclude-standard"], { cwd: folder });
+    const added = untracked.split("\n").map((s) => s.trim()).filter(Boolean);
+    return [...new Set([...tracked, ...added])];
+  } catch {
+    return [];
+  }
+}
+
+// Up to 5 non-empty lines, so entries stay a quick read rather than the worker's full answer.
+export function fiveLineSummary(text: string): string {
+  return text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 5)
+    .join("\n");
+}
+
+export function recordEntry(folder: string, entry: BoardEntry) {
+  const b = load();
+  const k = key(folder);
+  const rest = (b[k] ?? []).filter((e) => e.id !== entry.id);
+  b[k] = trim([...rest, entry]);
+  save();
+}
+
+// A plain-text board for one folder, newest first, for a tool to hand to a manager or worker.
+export function boardFor(folder: string): string {
+  const entries = [...(load()[key(folder)] ?? [])].reverse();
+  if (!entries.length) return "No board entries for this repo yet.";
+  return entries
+    .map((e) => `## ${e.title} (${e.id}), ${new Date(e.at).toISOString()}\nFiles: ${e.files.length ? e.files.join(", ") : "(none recorded)"}\n${e.summary}`)
+    .join("\n\n");
+}
+
+// Entries whose files overlap with `files`, for giving a new worker just the board history that's
+// relevant to the task it's about to start instead of the whole board or the full project history.
+export function boardOverlapping(folder: string, files: string[]): BoardEntry[] {
+  if (!files.length) return [];
+  const want = new Set(files.map((f) => f.toLowerCase()));
+  return (load()[key(folder)] ?? []).filter((e) => e.files.some((f) => want.has(f.toLowerCase())));
+}
