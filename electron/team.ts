@@ -4,7 +4,7 @@ import path from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { autoLive } from "./autoRoute";
-import { boardFor, fiveLineSummary, filesTouched, recordEntry } from "./board";
+import { boardFor, boardPreamble, fiveLineSummary, filesTouched, recordEntry } from "./board";
 import { capsulesBrief } from "./capsules";
 import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
@@ -238,7 +238,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       save();
       runs.set(id, { ...newRun(), folder, title });
       const order = {
-        id, managerId, title, prompt, model: useModel,
+        id, managerId, title, prompt: boardPreamble(folder, prompt) + prompt, model: useModel,
         ...(folder === me.projectPath ? {} : { folder, projectId: project?.id, projectName: project?.name ?? path.basename(folder), slug: project?.slug }),
       };
       if (!post("team:start", order)) {

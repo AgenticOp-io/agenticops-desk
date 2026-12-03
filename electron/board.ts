@@ -101,10 +101,21 @@ export function boardFor(folder: string): string {
     .join("\n\n");
 }
 
-// Entries whose files overlap with `files`, for giving a new worker just the board history that's
-// relevant to the task it's about to start instead of the whole board or the full project history.
-export function boardOverlapping(folder: string, files: string[]): BoardEntry[] {
-  if (!files.length) return [];
-  const want = new Set(files.map((f) => f.toLowerCase()));
-  return (load()[key(folder)] ?? []).filter((e) => e.files.some((f) => want.has(f.toLowerCase())));
+// Entries that touched a file the task text names, so a new worker gets only the board history
+// relevant to it instead of the whole board. shortcut: plain substring match on the path, not
+// a parse of the prompt; upgrade if prompts stop naming files.
+export function boardOverlapping(folder: string, text: string): BoardEntry[] {
+  const t = text.toLowerCase().replace(/\\/g, "/");
+  return (load()[key(folder)] ?? []).filter((e) => e.files.some((f) => t.includes(f.toLowerCase().replace(/\\/g, "/"))));
+}
+
+// The text to put in front of a worker's prompt; empty when nothing on the board overlaps.
+export function boardPreamble(folder: string, prompt: string): string {
+  const hits = boardOverlapping(folder, prompt).slice(-5);
+  if (!hits.length) return "";
+  return (
+    "Earlier workers already changed files this task mentions. Don't redo or undo their work:\n" +
+    hits.map((e) => `- ${e.title}: ${e.files.join(", ")}\n${e.summary}`).join("\n") +
+    "\n\n"
+  );
 }
