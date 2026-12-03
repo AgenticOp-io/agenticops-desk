@@ -3142,6 +3142,25 @@ export function App() {
                       <span>Before each message, look up the closest memory notes and past exchanges on this computer and add them to the prompt, so the agent need not search. Skips quietly when the search index or local model isn't ready.</span>
                       <input type="checkbox" checked={prefs.memoryReader} onChange={(e) => patchPrefs({ memoryReader: e.target.checked })} />
                     </label>
+                    <div className="settings-row">
+                      <span>
+                        The reader and the chat notes need the local model on this computer. It is the one picked under AI models › Summaries.
+                        {localModel.text && (
+                          <span className="settings-hint" role="status">
+                            {" "}
+                            {localModel.text}
+                          </span>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={localModel.running}
+                        onClick={() => void window.desk.setupLocalModel()}
+                      >
+                        {localModel.running ? "Setting up…" : localModel.ok ? "Set up again" : "Set up local model"}
+                      </button>
+                    </div>
                     <div className="settings-label">Memory writer</div>
                     <label className="settings-row">
                       <span>Every half hour, an open model reads chats that have gone quiet and suggests memory notes to add, change or delete. Nothing is saved until you keep it below.</span>
