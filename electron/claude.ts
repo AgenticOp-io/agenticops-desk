@@ -176,8 +176,6 @@ type Session = {
   backgroundTasks?: number;
   // A steer waiting for the next Direct turn, applied before the following model call.
   guide?: string;
-  // A guide just interrupted this Claude turn. The error result from that interrupt is not a failure.
-  steering?: boolean;
   // Aborts only the Direct HTTP call in flight, so a new command does not stop the whole run.
   steer?: AbortController;
   // Files Claude edited in this chat, keyed by lower-case path, with their contents before the first edit
@@ -884,7 +882,8 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
           send(win, { kind: "error", text: message, sessionId, chatId, running: true });
         }
       } else if (subtype === "background_tasks_changed") {
-        const count = Array.isArray(msg.tasks) ? msg.tasks.length : 0;
+        // Ambient tasks (watchers) are not work; counting them would hold every run open.
+        const count = Array.isArray(msg.tasks) ? msg.tasks.filter((t: { ambient?: boolean }) => !t?.ambient).length : 0;
         session.backgroundTasks = count;
         if (count) {
           const text = `${count} background task${count === 1 ? "" : "s"} running`;
@@ -1035,13 +1034,10 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
     if (type === "result") {
       const result = typeof msg.result === "string" ? msg.result : "";
       const err = typeof msg.is_error === "boolean" && msg.is_error;
-      const steered = session.steering;
-      if (steered) session.steering = false;
       if (result && !err) session.finalText = result;
       // The result repeats the final assistant text; only show it if nothing streamed.
       if (result && !err && !session.sawText) send(win, { kind: "line", text: result, sessionId, chatId, running: true });
-      // A guide stops the command in progress. That interrupt is not a failure to show.
-      if (err && result && !steered) send(win, { kind: "error", text: result, sessionId, chatId, running: true });
+      if (err && result) send(win, { kind: "error", text: result, sessionId, chatId, running: true });
       if (msg.subtype === "error_max_budget_usd") {
         const spent = typeof msg.total_cost_usd === "number" ? ` after $${msg.total_cost_usd.toFixed(2)}` : "";
         send(win, { kind: "note", text: `Stopped at the spending cap${spent}. Send a message to continue, or change the cap in Settings.`, sessionId, chatId, running: true });
@@ -1389,7 +1385,7 @@ function toOptions(list: ModelInfo[]): ModelOption[] {
 }
 
 // One user turn with images. A string prompt cannot carry images, so the SDK gets a one-message stream.
-function userTurn(text: string, images?: ImageAttachment[], priority?: "now"): SDKUserMessage {
+function userTurn(text: string, images?: ImageAttachment[], priority?: "next"): SDKUserMessage {
   const blocks = [
     ...(images ?? []).map((img) => ({
       type: "image" as const,
@@ -1778,8 +1774,9 @@ export function runClaude(opts: RunOptions) {
         return null;
       });
       if (!seen || session.stopping) return;
-      const follow = (interrupt: boolean) => {
-        if (interrupt) session.steering = true;
+      // Never interrupt: that kills the command in progress (a build, a test run) and the agent reads the
+      // cut-off as "the user stopped this". Priority "next" is read as soon as that command finishes.
+      const follow = () => {
         send(opts.win, {
           kind: "status",
           running: true,
@@ -1788,19 +1785,16 @@ export function runClaude(opts: RunOptions) {
           sessionId: session.claudeSession,
           chatId,
         });
-        // Stop the command in progress so the new instruction is read now, not after that command exits.
-        if (interrupt) void session.query?.interrupt().catch(() => {});
       };
-      if (inbox && session.inbox === inbox && inbox.push(userTurn(guidePrompt(seen.prompt), seen.images, "now"))) {
-        follow(true);
+      if (inbox && session.inbox === inbox && inbox.push(userTurn(guidePrompt(seen.prompt), seen.images, "next"))) {
+        follow();
         return;
       }
       // The run still owns this chat. Hold the instruction. Starting a second run here would cut this one off.
       if (owner && session.abort === owner) {
         // Raw text: begin() and the end-of-run follow-up add the guide wording themselves.
         (session.early ??= []).push({ prompt: seen.prompt, images: seen.images });
-        // No interrupt: with the input closed it ends the run as a failure, and a failed run drops this message.
-        follow(false);
+        follow();
         return;
       }
       runClaude({ ...opts, prompt: seen.prompt, images: seen.images, history: undefined });
@@ -1884,7 +1878,7 @@ export function runClaude(opts: RunOptions) {
   const begin = (text: string, hidden: number, images?: ImageAttachment[]) => {
     session.inbox = inbox;
     inbox.push(userTurn(text, images));
-    for (const e of session.early ?? []) inbox.push(userTurn(guidePrompt(e.prompt), e.images, "now"));
+    for (const e of session.early ?? []) inbox.push(userTurn(guidePrompt(e.prompt), e.images, "next"));
     session.early = undefined;
     send(opts.win, {
       kind: "status",
@@ -2192,8 +2186,6 @@ export function runClaude(opts: RunOptions) {
           if (session.query !== q) return;
           // The message is already an object. Copying it to text and back on every chunk pinned the
           // window once a tool argument got large. Yield often enough that the window can still paint.
-          // The result that answers a guide's interrupt is not the end of the run: the guide turn follows it.
-          const steered = session.steering && (msg as { type?: string }).type === "result";
           parseStreamLine(msg, opts.win, chatId, session);
           if ((++streamed & 7) === 0) await new Promise((resolve) => setImmediate(resolve));
           if ((session.reread ?? 0) >= COMPACT_REREAD && compact === 0 && !session.stopping) {
@@ -2208,7 +2200,7 @@ export function runClaude(opts: RunOptions) {
             break;
           }
           // Keep the inbox open while background agents run, so a message then guides this run instead of stopping them.
-          if (!steered && turnIsOver(msg, session.backgroundTasks ?? 0)) session.inbox?.close();
+          if (turnIsOver(msg, session.backgroundTasks ?? 0)) session.inbox?.close();
         }
       } catch (err) {
         if (!grew) throw err;

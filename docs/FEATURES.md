@@ -166,7 +166,7 @@ The local model is off until you install it: nothing downloads or runs by defaul
 
 ## Sending a message
 
-- **Enter** sends, **Shift+Enter** starts a new line. Sending while a chat is working guides that run: the command in progress stops, and the new instruction continues the same run.
+- **Enter** sends, **Shift+Enter** starts a new line. Sending while a chat is working guides that run: the agent reads the new instruction as soon as the command in progress finishes, and continues the same run. A long command such as a build is never cut off by a message.
 - The box grows to fit your text, up to 40% of the window, and then scrolls.
 - **Spelling:** misspelled words are underlined. Right-click one for suggestions or **Add to dictionary**; right-click in any text box also gives Cut, Copy, Paste and Select all. In the message box, an obvious typo is fixed as you finish the word, such as *recieve* to *receive*. Ctrl+Z takes the fix back. Autocorrect leaves alone words under four letters, words with capitals, digits or symbols, and anything inside backticks.
 - **Drafts stay with their chat.** Switch away and come back, and your text is there with the cursor at the end.

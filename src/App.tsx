@@ -3148,7 +3148,11 @@ export function App() {
                       <input type="checkbox" checked={prefs.memoryWriter} onChange={(e) => patchPrefs({ memoryWriter: e.target.checked })} />
                     </label>
                     <MemorySuggestions />
-                    <p className="settings-hint">Daily retraining on what you keep and skip isn't built yet. Those decisions are already logged for it.</p>
+                    <div className="settings-label">Memory learner</div>
+                    <label className="settings-row">
+                      <span>Daily retraining of the memory reader and writer models on your decisions and new chats. Needs a GPU and internet to reach a training server. Not built yet; your keep/skip decisions are already logged for it.</span>
+                      <input type="checkbox" checked={prefs.memoryLearner} onChange={(e) => patchPrefs({ memoryLearner: e.target.checked })} />
+                    </label>
                   </>
                 )}
 

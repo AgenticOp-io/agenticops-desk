@@ -955,7 +955,8 @@ test("a run stays open while background tasks can still report", async () => {
   assert.equal(turnIsOver({ type: "result" }, 0), true);
   assert.equal(turnIsOver({ type: "result" }, 2), false);
   assert.equal(turnIsOver({ type: "result", queued_turn_count: 1 }, 0), false);
-  assert.equal(turnIsOver({ type: "system", subtype: "session_state_changed", state: "idle" }, 2), true);
+  assert.equal(turnIsOver({ type: "system", subtype: "session_state_changed", state: "idle" }, 2), false);
+  assert.equal(turnIsOver({ type: "system", subtype: "session_state_changed", state: "idle" }, 0), true);
   assert.equal(turnIsOver({ type: "system", subtype: "session_state_changed", state: "running" }, 0), false);
   assert.equal(turnIsOver({ type: "assistant" }, 0), false);
 });

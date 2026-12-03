@@ -381,15 +381,18 @@ function createWindow() {
   });
   let freezeTimer: ReturnType<typeof setTimeout> | null = null;
   win.on("unresponsive", () => {
+    logCrash("window unresponsive", "");
     // The local model is the usual cause. Stop it now; reload only if the window is still frozen.
     relievePressure();
     stopPythons();
     freezeTimer ??= setTimeout(() => {
       freezeTimer = null;
+      logCrash("window reloaded", "still frozen after 15 s");
       reload();
     }, 15000);
   });
   win.on("responsive", () => {
+    if (freezeTimer) logCrash("window responsive again", "");
     if (freezeTimer) clearTimeout(freezeTimer);
     freezeTimer = null;
   });

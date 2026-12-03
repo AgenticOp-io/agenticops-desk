@@ -260,7 +260,9 @@ export function turnIsOver(
     const queued = typeof msg.queued_turn_count === "number" ? msg.queued_turn_count : 0;
     return backgroundTasks === 0 && queued === 0;
   }
-  return msg.type === "system" && msg.subtype === "session_state_changed" && msg.state === "idle";
+  // The CLI goes idle with a background shell still running (idle only waits for background agents).
+  // Ending the run there drops the shell's finish notice, and the next message kills the shell.
+  return backgroundTasks === 0 && msg.type === "system" && msg.subtype === "session_state_changed" && msg.state === "idle";
 }
 
 // "src/**" matches everything under src; "*.lock" matches a lock file in any folder; "a/b.ts" matches that file.
