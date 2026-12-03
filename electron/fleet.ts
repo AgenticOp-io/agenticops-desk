@@ -344,13 +344,23 @@ export async function fleetSetup(patch: { on?: boolean; port?: number; maxAgents
 // keeps only the certificate. null = cancelled.
 export async function fleetAddAgent(name: string, apiKey: string): Promise<{ path?: string; error?: string } | null> {
   const s = await load();
-  const out = await dialog.showSaveDialog({ defaultPath: path.join(app.getPath("downloads"), `agentd-${name.trim().replace(/[^\w.-]+/g, "-") || "agent"}.mjs`), filters: [{ name: "Agent", extensions: ["mjs"] }] });
-  if (out.canceled || !out.filePath) return null;
+  // Checked before the save dialog, so a missing channel or key is said at once; undone if no file gets written.
   const bundle = addAgent(s, name, apiKey, tlsPrivPem);
   if (typeof bundle === "string") return { error: bundle };
-  await fs.writeFile(out.filePath, serveAgent(AGENT_SRC, bundle), { encoding: "utf8", mode: 0o600 });
-  await save();
-  return { path: out.filePath };
+  const undo = async () => {
+    s.agents = s.agents.filter((a) => a.id !== bundle.agentId);
+    await save();
+  };
+  try {
+    const out = await dialog.showSaveDialog({ defaultPath: path.join(app.getPath("downloads"), `agentd-${bundle.name.replace(/[^\w.-]+/g, "-")}.mjs`), filters: [{ name: "Agent", extensions: ["mjs"] }] });
+    if (out.canceled || !out.filePath) return await undo(), null;
+    await fs.writeFile(out.filePath, serveAgent(AGENT_SRC, bundle), { encoding: "utf8", mode: 0o600 });
+    await save();
+    return { path: out.filePath };
+  } catch (e) {
+    await undo();
+    return { error: `Could not save the agent file: ${(e as Error).message}` };
+  }
 }
 
 // The join key for a user's unused code, with the client certificate the worker desk must connect with.

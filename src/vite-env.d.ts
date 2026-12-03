@@ -229,7 +229,7 @@ declare global {
       installPlugin: (id: string, acceptSha?: string) => Promise<PluginResult>;
       uninstallPlugin: (id: string) => Promise<PluginResult>;
       enablePlugin: (id: string, on: boolean) => Promise<PluginResult>;
-      updatePlugin: (id: string) => Promise<PluginResult>;
+      updatePlugin: (id: string, acceptSha?: string) => Promise<PluginResult>;
       pluginDetails: (id: string) => Promise<string>;
       pluginCommands: (all?: boolean) => Promise<PluginCommand[]>;
       updateMarketplace: (name?: string) => Promise<PluginResult>;
@@ -414,7 +414,7 @@ declare global {
       removeCursorFolders: () => Promise<{ ok: boolean; note: string; failed: string[] } | null>;
       projectCleanupPlan: () => Promise<CleanupProposal[]>;
       applyProjectCleanup: (merges: Array<{ from: string; to: string }>) => Promise<{ moved: number; backup: string }>;
-      restartForUpdate: () => Promise<void>;
+      restartForUpdate: () => Promise<string | null>;
       revealCrashLog: () => Promise<string | null>;
       cloneSyncedProject: (remote: string, projectId: string) => Promise<{ ok: boolean; output: string; path?: string }>;
       readProjectDoc: (cwd: string, name: string) => Promise<string>;

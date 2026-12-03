@@ -47,6 +47,8 @@ export type UiPrefs = {
   vibeMode?: boolean;
   // Show the small file preview beside the editor's scrollbar.
   minimap?: boolean;
+  // Never start the Claude Code engine; runs go to the Claude API with the saved key.
+  claudeCodeOff?: boolean;
 };
 
 export type PanelKey = "chats" | "files" | "inbox" | "status" | "help" | "settings";
@@ -78,7 +80,7 @@ export const defaultPrefs = (): UiPrefs => ({
   autoModels: [],
   autocomplete: "",
   summarizer: "",
-  localModelId: "qwen2.5:1.5b",
+  localModelId: "",
   runBudgetUsd: 0,
   memoryReader: true,
   memoryWriter: true,

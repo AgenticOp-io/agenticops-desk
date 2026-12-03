@@ -117,7 +117,7 @@ export function AutoSettings({
                   <span className="settings-hint">
                     {" "}
                     · off {minutesLeft(o.restingUntil)}: {o.reason}{" "}
-                    <button className="more-link" onClick={() => void window.desk.wakeAuto(o.value).then(setStatus)}>
+                    <button className="more-link" onClick={() => void window.desk.wakeAuto(o.value).then(setStatus, () => {})}>
                       Try it again now
                     </button>
                   </span>
@@ -126,7 +126,7 @@ export function AutoSettings({
             ))}
           </ol>
           {restingNow.length > 1 && (
-            <button className="more-link" onClick={() => void window.desk.wakeAuto().then(setStatus)}>
+            <button className="more-link" onClick={() => void window.desk.wakeAuto().then(setStatus, () => {})}>
               Wake all
             </button>
           )}
@@ -154,7 +154,7 @@ const FEATURED = [
   },
 ];
 
-type Pending = { id: string; marketplace?: string; confirm?: { command: string; sha256: string } };
+type Pending = { id: string; marketplace?: string; update?: boolean; confirm?: { command: string; sha256: string } };
 
 function CommandList({ list }: { list: PluginCommand[] }) {
   if (!list.length) return <p className="settings-hint">No slash commands or skills; it may add hooks, agents or MCP servers.</p>;
@@ -248,11 +248,13 @@ export function PluginsSettings({ onChanged }: { onChanged?: () => void }) {
       const added = await act(`Adding ${p.marketplace}`, () => window.desk.addMarketplace(p.marketplace!));
       if (!added?.ok) return;
     }
-    const r = await act(`Installing ${p.id}`, () => window.desk.installPlugin(p.id, p.confirm?.sha256));
-    // This plugin runs a setup command when installed; show it and ask again before running it.
+    const r = p.update
+      ? await act(`Updating ${p.id}`, () => window.desk.updatePlugin(p.id, p.confirm?.sha256))
+      : await act(`Installing ${p.id}`, () => window.desk.installPlugin(p.id, p.confirm?.sha256));
+    // This plugin runs a setup command when installed or updated; show it and ask again before running it.
     if (r?.confirm && !p.confirm) {
       setMsg("");
-      setPending({ id: p.id, confirm: r.confirm });
+      setPending({ id: p.id, update: p.update, confirm: r.confirm });
     }
   };
 
@@ -268,10 +270,12 @@ export function PluginsSettings({ onChanged }: { onChanged?: () => void }) {
   // Shown under the row that asked: this list is long, and a card at the top of it opens out of sight.
   const confirmCard = pending && (
     <div className="provider plugin-confirm" ref={cardRef}>
-      <strong>Install {pending.id}?</strong>
+      <strong>
+        {pending.update ? "Update" : "Install"} {pending.id}?
+      </strong>
       {pending.confirm ? (
         <>
-          <p className="settings-hint">This plugin runs a setup command on your computer when it installs:</p>
+          <p className="settings-hint">This plugin runs a setup command on your computer when it {pending.update ? "updates" : "installs"}:</p>
           <pre className="plugin-cmd">{pending.confirm.command}</pre>
         </>
       ) : (
@@ -281,8 +285,8 @@ export function PluginsSettings({ onChanged }: { onChanged?: () => void }) {
         </p>
       )}
       <div className="provider-line">
-        <button className="btn primary" onClick={() => void install(pending)}>
-          {pending.confirm ? "Run it and install" : "Install"}
+        <button className="btn primary" disabled={Boolean(busy)} onClick={() => void install(pending)}>
+          {pending.confirm ? `Run it and ${pending.update ? "update" : "install"}` : "Install"}
         </button>
         {!pending.confirm && !pending.marketplace && (
           <button className="btn" onClick={() => void showDetails(pending.id)}>
@@ -336,7 +340,17 @@ export function PluginsSettings({ onChanged }: { onChanged?: () => void }) {
             <code>graphify install --platform claude</code>. Its command then works in AgenticOps Desk chats.
           </div>
         </div>
-        <button className="btn" onClick={() => void navigator.clipboard.writeText("uv tool install graphifyy && graphify install --platform claude")}>
+        <button
+          className="btn"
+          onClick={() =>
+            void navigator.clipboard
+              .writeText("uv tool install graphifyy && graphify install --platform claude")
+              .then(
+                () => setMsg("Graphify commands copied."),
+                (err) => setMsg(`Could not copy: ${errText(err)}`),
+              )
+          }
+        >
           Copy commands
         </button>
       </div>
@@ -382,7 +396,7 @@ export function PluginsSettings({ onChanged }: { onChanged?: () => void }) {
             <button className="btn" disabled={Boolean(busy)} onClick={() => void showDetails(p.id)}>
               Details
             </button>
-            <button className="btn" disabled={Boolean(busy)} onClick={() => void act(`Updating ${p.id}`, () => window.desk.updatePlugin(p.id))}>
+            <button className="btn" disabled={Boolean(busy)} onClick={() => void install({ id: p.id, update: true })}>
               Update
             </button>
             <button
@@ -397,7 +411,11 @@ export function PluginsSettings({ onChanged }: { onChanged?: () => void }) {
                 <CommandList list={mine} />
               </div>
             )}
-            {details?.id === p.id && <pre className="plugin-details">{details.text}</pre>}
+            {pending?.id === p.id ? (
+              <div className="plugin-more">{confirmCard}</div>
+            ) : (
+              details?.id === p.id && <pre className="plugin-details">{details.text}</pre>
+            )}
           </div>
         );
       })}

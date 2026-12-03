@@ -1161,7 +1161,8 @@ ipcMain.handle("claude:login", async () => {
 });
 
 ipcMain.handle("usage:get", () => usageReport());
-ipcMain.handle("activity:get", () => recentActivity());
+// Enough rows that runs, git and approvals still show once the view hides the many tool calls.
+ipcMain.handle("activity:get", () => recentActivity(2000));
 ipcMain.handle("ops:triage", (_e, command: string) => opsTriage(String(command ?? "")));
 ipcMain.handle("image:describe", (_e, img: { mediaType?: string; data?: string; name?: string }) =>
   describeImage({ mediaType: String(img?.mediaType ?? "image/png"), data: String(img?.data ?? ""), name: typeof img?.name === "string" ? img.name : undefined }),
@@ -1300,7 +1301,7 @@ ipcMain.handle("plugins:removeMarketplace", (_e, name: string) => removeMarketpl
 ipcMain.handle("plugins:install", (_e, id: string, acceptSha?: string) => installPlugin(String(id ?? ""), acceptSha));
 ipcMain.handle("plugins:uninstall", (_e, id: string) => uninstallPlugin(String(id ?? "")));
 ipcMain.handle("plugins:enable", (_e, id: string, on: boolean) => setPluginEnabled(String(id ?? ""), Boolean(on)));
-ipcMain.handle("plugins:update", (_e, id: string) => updatePlugin(String(id ?? "")));
+ipcMain.handle("plugins:update", (_e, id: string, acceptSha?: string) => updatePlugin(String(id ?? ""), acceptSha));
 ipcMain.handle("plugins:details", (_e, id: string) => pluginDetails(String(id ?? "")));
 ipcMain.handle("plugins:commands", (_e, all?: boolean) => pluginCommands(Boolean(all)));
 ipcMain.handle("plugins:updateMarketplace", (_e, name?: string) => updateMarketplace(typeof name === "string" ? name : undefined));
@@ -1663,8 +1664,10 @@ ipcMain.handle("updates:install", async () => {
   return installFullUpdate(latestRelease, (step) => win?.webContents.send("updates:step", step));
 });
 ipcMain.handle("updates:restart", () => {
+  if (liveRunCount() > 0) return "A chat is still running. Restart when it finishes.";
   app.relaunch();
   app.quit();
+  return null;
 });
 // Shows crash.log in Explorer; the path is returned so Settings can print it. Null when nothing was recorded.
 ipcMain.handle("crashlog:reveal", () => {

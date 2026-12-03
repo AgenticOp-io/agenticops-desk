@@ -16,7 +16,7 @@ export function ProjectCleanup({ onDone }: { onDone: () => void }) {
     });
 
   useEffect(() => {
-    void load();
+    load().catch((e) => setNote(e instanceof Error ? e.message : String(e)));
   }, []);
 
   if (!plan.length && !note) return null;
@@ -61,6 +61,9 @@ export function ProjectCleanup({ onDone }: { onDone: () => void }) {
                 await load();
                 setBusy(false);
                 onDone();
+              }).catch((e) => {
+                setNote(e instanceof Error ? e.message : String(e));
+                setBusy(false);
               });
             }}
           >

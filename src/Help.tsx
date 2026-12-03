@@ -73,7 +73,7 @@ const SECTIONS: Section[] = [
     body: [
       "Right-click a chat and choose Make manager. It can then start worker chats in the same project, send them follow-ups and wait for their results, so one agent can split a job across several. It needs the default engine.",
       "Each worker is an ordinary chat in your list, in its own git worktree. Its questions and approvals come to Waiting on you. Allow on a worker trusts that worker's folder only.",
-      "How many workers run at once: Settings › AI models › Manager chats (default 3, up to 20). More finish sooner but use more of your allowance at once. A change applies to the next worker a manager starts; a manager chat already open keeps the old number until you start a new one.",
+      "How many workers run at once: Settings › Manager chats (default 3, up to 20). More finish sooner but use more of your allowance at once. A change applies to the next worker a manager starts; a manager chat already open keeps the old number until you start a new one.",
       "The manager picks each worker's model to fit its task: cheap models for mechanical work, the strongest for hard design and debugging. It can move a finished worker up or down a tier, or to another provider if one hits a limit.",
       "Watch: the chat header shows Manager · n running. Click a worker's bubble to watch it live in its own window. Open chat in that window opens the worker in the main window so you can reply.",
     ],

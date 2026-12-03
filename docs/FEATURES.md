@@ -56,15 +56,19 @@ There is no status bar. Sign-in state and the agent engine's state are in **Sett
 
 | Section | What is in it |
 |---|---|
-| **Appearance** | Theme, window font size, agent list font size, Code editor (Show the minimap, off by default; applies to editors opened afterwards) |
+| **Appearance** | Theme, window font size, agent list font size, Open in their own window (Files always opens as its own window, so it isn't listed), Permissions (Allow everything without asking), Preview (inline or default browser), Code editor (Show the minimap, off by default; applies to editors opened afterwards) |
 | **Privacy & logins** | Privacy Mode, Always hide these values, Saved logins |
 | **Sync** | The sync repository, and what Cursor chats do |
 | **Chats & projects** | Hidden items, Project cleanup, Where chats live, Import from other tools, Older chats, and Cursor folders in Git mode |
-| **Engine & sign-in** | Claude Code status, Sign in, Check |
-| **AI models** | Direct AI providers, Second opinion, Editor autocomplete, Summaries and the local model, Spending cap, Manager chats (worker limit), Auto model |
-| **Instructions & rules** | What the agent reads (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`) and the standing orders the app enforces |
-| **Usage** | Plan limits, and tokens and cost per engine, provider and model |
-| **Activity log** | Recent runs, tool calls, git operations, approvals and errors |
+| **Engine & sign-in** | Claude Code status, Sign in, Check, and **Don't use Claude Code** (every run goes to the Claude API with the saved key) |
+| **AI models** | Direct AI providers, Second opinion, Editor autocomplete, Summaries and the local model, Spending cap, Auto model |
+| **Manager chats** | Worker limit, Vibe mode |
+| **Memory** | Memory reader and writer switches, and the suggestions waiting for you to keep or skip |
+| **Instructions & rules** | What the agent reads (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`) and the standing orders the app enforces. **Open Instructions** and **Open Rules** close Settings and open that panel under the chat; they need an open project |
+| **Usage** | Plan limits, and tokens and cost per engine, provider and model (runs, second opinions and autocomplete) |
+| **Your own model** | GPU machine, Leave out chats that mention, Count examples, Train, Check progress |
+| **Cloud agents** | Pair remote agents, user codes, limits and reports |
+| **Activity log** | Recent runs, git operations, approvals and errors, with **Refresh** and **Show each tool call** (hidden by default) |
 | **Plugins** | Browse, install and manage plugins |
 | **Updates** | Check for a newer release, and Restart to update |
 
@@ -362,8 +366,8 @@ Right-click a chat and choose **Make manager**. A manager can start worker chats
 - **Allow** on a worker trusts that worker's folder only. If the manager's folder is already trusted, the worker doesn't ask again, and Chat status lists it.
 - Workers run in their own git worktree unless the manager says otherwise, and a worker can't become a manager.
 - Each worker's run has the same spending cap as any run.
-- **Vibe mode:** **Settings → AI models → Manager chats**, off by default. A manager with plan steps left is sent back to work each time it stops, until it looks stuck (normally it gives up after 3 re-prods in a row with no step finished). Stuck means none of its workers did anything since its last run and it either only talked twice in a row or repeated the same tool calls as one of its last three runs, and is told to decide open questions itself rather than ask. Risks: it can run for hours, spend a lot (the spending cap still applies per run), make choices you would not, and with "Allow everything without asking" it edits and runs commands unattended. Stop it with the Stop button. Questions the agent still raises through the question tool still wait for you.
-- **How many run at once:** **Settings → AI models → Manager chats** (default 3, up to 20). More workers finish sooner but use more of your allowance at the same time. A change applies to the next worker a manager starts; a manager chat that is already open keeps telling the agent the old number until you start a new one.
+- **Vibe mode:** **Settings → Manager chats**, off by default. A manager with plan steps left is sent back to work each time it stops, until it looks stuck (normally it gives up after 3 re-prods in a row with no step finished). Stuck means none of its workers did anything since its last run and it either only talked twice in a row or repeated the same tool calls as one of its last three runs, and is told to decide open questions itself rather than ask. Risks: it can run for hours, spend a lot (the spending cap still applies per run), make choices you would not, and with "Allow everything without asking" it edits and runs commands unattended. Stop it with the Stop button. Questions the agent still raises through the question tool still wait for you.
+- **How many run at once:** **Settings → Manager chats** (default 3, up to 20). More workers finish sooner but use more of your allowance at the same time. A change applies to the next worker a manager starts; a manager chat that is already open keeps telling the agent the old number until you start a new one.
 
 **Models.** The manager picks each worker's model to fit its task, from every AI that is ready in your model menu: the default engine's models and each Direct provider you've added a key for. Cheap, fast models get simple mechanical work, mid models ordinary coding, and the strongest hard design and debugging. With a follow-up it can move a finished worker to another model and keep its conversation: up a tier when the result is wrong or stuck, down for easy leftovers, or to another provider when one hits a usage limit. The worker's model menu shows the choice, and you can change it.
 
@@ -399,7 +403,7 @@ Settings → **Cloud agents** makes this desk the superadmin for agents that run
 
 ## Activity log and recovery
 
-- **Activity log** (**Settings → Activity log**): a timeline of agent runs and their outcomes, each tool call and whether it failed, git operations, approvals and errors. It keeps labels and outcomes only, never prompts, replies or secrets.
+- **Activity log** (**Settings → Activity log**): a timeline of agent runs (shown by project folder) and their outcomes, each tool call and whether it failed, git operations, approvals and errors. Tool calls are hidden unless you tick **Show each tool call**. It keeps labels and outcomes only, never prompts, replies or secrets.
 - **Crash and freeze recovery:** if the window's page crashes, or stays frozen for 15 seconds, it reloads by itself. Chats run in the app's main process, so a reload never stops them. A long tool argument is no longer re-read in full on every streamed chunk, so that work does not pin the window.
 - **Image tools for the agent:** every chat on the default engine can read an attached image as text (local vision first, cloud fallback) and run one read-only `git` or `gh` status command through a local-model summary (`ops_triage`), so busywork doesn't use the paid model. With an OpenAI key saved under **Settings → AI models → Direct AI providers**, it can also create an image from a prompt; the PNG goes to the app's data folder, not your project.
 
@@ -413,7 +417,7 @@ Plain markdown files that carry over between chats, in three scopes:
 
 The agent reads the indexes at the start of a run and writes to them as it learns. Memory syncs with your chats.
 
-**Memory suggestions.** Every half hour, an open model reads chats that have been quiet for 10 minutes and suggests notes to add, change or delete. A change to an existing note only stands if the new text is still about that note's topic; otherwise it becomes a new note. If your Cloud GPU (through its tunnel on port 11435) or Ollama on this computer already has `qwen3-coder:30b` or `qwen3:8b`, it uses that. Otherwise it runs `qwen3:4b-instruct` on the app's own background model server on this computer (port 11438, a 2.5 GB download on first use, stopped after five idle minutes or when memory runs low). It reads the same masked text as recall, with your leave-out list applied, and only Claude Code chats from the last three days on first use. Suggestions wait under Settings › Train your own model › Memory suggestions, where you can edit, keep or skip each one. Nothing is written until you keep it, and a deleted note is moved to `memory-trash` in the app's data folder, not removed. Every keep, edit and skip is logged to `memory-brain-decisions.jsonl` in the app's data folder, as training data for teaching the model what's worth remembering.
+**Memory suggestions.** Every half hour, an open model reads chats that have been quiet for 10 minutes and suggests notes to add, change or delete. A change to an existing note only stands if the new text is still about that note's topic; otherwise it becomes a new note. If your Cloud GPU (through its tunnel on port 11435) or Ollama on this computer already has `qwen3-coder:30b` or `qwen3:8b`, it uses that. Otherwise it runs `qwen3:4b-instruct` on the app's own background model server on this computer (port 11438, a 2.5 GB download on first use, stopped after five idle minutes or when memory runs low). It reads the same masked text as recall, with your leave-out list applied, and only Claude Code chats from the last three days on first use. Suggestions wait under Settings › Memory (the Memory writer switch turns the half-hourly pass off), where you can edit, keep or skip each one. Nothing is written until you keep it, and a deleted note is moved to `memory-trash` in the app's data folder, not removed. Every keep, edit and skip is logged to `memory-brain-decisions.jsonl` in the app's data folder, as training data for teaching the model what's worth remembering.
 
 **Recall.** Every chat has a `recall` tool that searches all your past chats, in every project, by meaning and by keywords, so the agent can find earlier work when you say "that bug" or "fix all". Keyword search always works. For search by meaning, `nomic-embed-text` turns exchanges into vectors on your GPU machine when one is set up, and otherwise on this computer's background model server (a 270 MB download on first use, a batch every ten minutes). Exchanges without a vector yet are still found by keywords. Text is masked and your leave-out list applies; vectors stay in `recall` in the app's data folder.
 
@@ -428,13 +432,13 @@ The agent reads the indexes at the start of a run and writes to them as it learn
 
 **Settings → Plugins** (or `/plugins`) browses, installs, updates and turns off Claude Code plugins. They add slash commands, skills, agents, hooks and MCP servers, and work with the Claude Code engine, not Direct models.
 
-Clicking **Install** opens a confirmation under that row. If a plugin runs a setup command, you see that exact command and are asked again. A plugin runs with the agent's permissions, so install ones you trust.
+Clicking **Install** opens a confirmation under that row. If a plugin runs a setup command, you see that exact command and are asked again; **Update** asks the same way when that command has changed. A plugin runs with the agent's permissions, so install ones you trust.
 
 ## Updates
 
-On Windows setup installs, the app checks git tags every six hours and when you press **Settings → Updates**. A beta prerelease counts. A draft release does not.
+On Windows setup installs, the app checks git tags every six hours, when you open **Settings → Updates**, and when you press **Check for updates** there. A beta prerelease counts. A draft release does not.
 
-- If only the app's own code changed, it downloads a signed patch, which loads at the next start or from **Restart to update**. If a patch keeps the window from opening, the next start goes back to the code before it.
+- If only the app's own code changed, it downloads a signed patch, which loads at the next start or from **Restart to update** (which waits while a chat is running). If a patch keeps the window from opening, the next start goes back to the code before it.
 - A change to Electron or an installed package needs the full installer. On a Windows setup install, **Download and install** fetches the setup for this computer's chip, checks it against the release's signed list, and runs it once the app has saved and closed. The new version opens by itself. It waits while a chat is running. Copies on 0.1.20 or older don't have this button, so they need the setup downloaded by hand once.
 - Portable copies, macOS and Linux need the installer from the release page.
 - The private repository is read with the GitHub CLI sign-in on this computer (`gh auth login`). The app does not carry a token. Without that sign-in, Settings → Updates says so and nothing is downloaded.

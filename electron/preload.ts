@@ -133,7 +133,7 @@ contextBridge.exposeInMainWorld("desk", {
   installPlugin: (id: string, acceptSha?: string) => ipcRenderer.invoke("plugins:install", id, acceptSha),
   uninstallPlugin: (id: string) => ipcRenderer.invoke("plugins:uninstall", id),
   enablePlugin: (id: string, on: boolean) => ipcRenderer.invoke("plugins:enable", id, on),
-  updatePlugin: (id: string) => ipcRenderer.invoke("plugins:update", id),
+  updatePlugin: (id: string, acceptSha?: string) => ipcRenderer.invoke("plugins:update", id, acceptSha),
   pluginDetails: (id: string) => ipcRenderer.invoke("plugins:details", id),
   pluginCommands: (all?: boolean) => ipcRenderer.invoke("plugins:commands", all),
   updateMarketplace: (name?: string) => ipcRenderer.invoke("plugins:updateMarketplace", name),
@@ -356,7 +356,7 @@ contextBridge.exposeInMainWorld("desk", {
       patch: { ready: boolean; note: string };
       canInstall: boolean;
     }>,
-  restartForUpdate: () => ipcRenderer.invoke("updates:restart") as Promise<void>,
+  restartForUpdate: () => ipcRenderer.invoke("updates:restart") as Promise<string | null>,
   revealCrashLog: () => ipcRenderer.invoke("crashlog:reveal") as Promise<string | null>,
   onUpdateStep: (cb: (step: string) => void) => {
     const listener = (_: unknown, step: string) => cb(step);

@@ -1896,7 +1896,8 @@ export function runClaude(opts: RunOptions) {
     });
   };
 
-  recordActivity({ kind: "run", chatId, title: opts.prompt.slice(0, 80), model: opts.model, action: "started", outcome: "started" });
+  // The project folder, never prompt text: the log promises no prompts, and secrets are only hidden later.
+  recordActivity({ kind: "run", chatId, title: path.basename(cwd), model: opts.model, action: "started", outcome: "started" });
 
   const abort = new AbortController();
   session.abort = abort;
@@ -2331,7 +2332,7 @@ export function runClaude(opts: RunOptions) {
       recordActivity({
         kind: "run",
         chatId,
-        title: opts.prompt.slice(0, 80),
+        title: path.basename(cwd),
         model: opts.model,
         action: failed ? "failed" : "done",
         outcome: failed ? "failed" : "ok",

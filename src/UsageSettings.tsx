@@ -118,29 +118,37 @@ export function UsageSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const message = (err: unknown) => (err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(err));
+
   const refresh = async () => {
     setBusy(true);
     setError("");
     try {
       await window.desk.refreshPlanLimits();
     } catch (err) {
-      setError(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(err));
-    } finally {
-      setReport(await window.desk.usageReport());
-      setBusy(false);
+      setError(message(err));
     }
+    try {
+      setReport(await window.desk.usageReport());
+    } catch (err) {
+      setError(message(err));
+    }
+    setBusy(false);
   };
 
   useEffect(() => {
-    void window.desk.usageReport().then((r) => {
-      setReport(r);
-      // A reading older than ten minutes is refreshed when the page opens.
-      if (!r.plan || Date.now() - r.plan.updatedAt > 10 * 60_000) void refresh();
-    });
-    void window.desk.listProviders().then(setProviders);
+    window.desk
+      .usageReport()
+      .then((r) => {
+        setReport(r);
+        // A reading older than ten minutes is refreshed when the page opens.
+        if (!r.plan || Date.now() - r.plan.updatedAt > 10 * 60_000) void refresh();
+      })
+      .catch((err) => setError(message(err)));
+    void window.desk.listProviders().then(setProviders).catch(() => {});
   }, []);
 
-  if (!report) return <p className="settings-hint">Loading usage…</p>;
+  if (!report) return <p className="settings-hint">{error ? `Could not read usage: ${error}` : "Loading usage…"}</p>;
   const rowsFor = (source: string) => report.rows.filter((r) => r.source === source);
   const sources = [
     { id: "claude-code", label: "Claude Code", sub: "Your Claude sign-in", priced: true, ready: true },

@@ -30,11 +30,16 @@ export function TrainSettings() {
     return () => clearInterval(t);
   }, [s?.busy]);
 
-  const save = () => window.desk.trainSetup({ host, leaveOut: leaveOut.split(",") }).then(setS);
+  const save = () => window.desk.trainSetup({ host, leaveOut: leaveOut.split(",") }).then((t) => (setS(t), t));
   const act = async (fn: () => Promise<TrainState>) => {
-    await save();
+    const saved = await save();
+    if (saved.error) return; // a bad host name must not run against the old host
     setS((p) => p && { ...p, busy: "Working" });
-    setS(await fn());
+    try {
+      setS(await fn());
+    } catch (e) {
+      setS((p) => p && { ...p, busy: "", error: e instanceof Error ? e.message : String(e) });
+    }
   };
   const busy = Boolean(s?.busy);
 
@@ -97,8 +102,6 @@ export function TrainSettings() {
           )}
         </p>
       )}
-
-      <MemorySuggestions />
     </div>
   );
 }
@@ -107,7 +110,7 @@ type BrainState = Awaited<ReturnType<Window["desk"]["brainState"]>>;
 const OP_WORD = { add: "New note", update: "Change note", delete: "Delete note" };
 
 // The memory brain's Writer suggests notes from finished chats; nothing is written until the user keeps one.
-function MemorySuggestions() {
+export function MemorySuggestions() {
   const [b, setB] = useState<BrainState | null>(null);
   const [bodies, setBodies] = useState<Record<string, string>>({});
   useEffect(() => void window.desk.brainState().then(setB), []);
@@ -118,16 +121,19 @@ function MemorySuggestions() {
   }, [b?.busy]);
   const run = async () => {
     setB((p) => p && { ...p, busy: true, note: "Reading chats" });
-    setB(await window.desk.brainRun());
+    try {
+      setB(await window.desk.brainRun());
+    } catch (e) {
+      setB((p) => p && { ...p, busy: false, note: e instanceof Error ? e.message : String(e) });
+    }
   };
 
   return (
     <>
-      <div className="settings-label">Memory suggestions</div>
+      <div className="settings-label">Suggestions waiting</div>
       <p className="settings-hint">
-        Every half hour, an open model on your GPU machine (or Ollama on this computer) reads chats that have gone quiet
-        and suggests notes for the agent's memory. Nothing is saved until you keep it. What you keep, edit or skip is
-        recorded so the model can learn what's worth remembering.
+        Nothing is saved until you keep it. What you keep, edit or skip is recorded for teaching the model what's worth
+        remembering.
       </p>
       <div className="provider-line">
         <button className="btn" disabled={b?.busy} onClick={() => void run()}>

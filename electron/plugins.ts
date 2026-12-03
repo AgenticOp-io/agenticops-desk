@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ensureClaudeBinary } from "./claudeBinary";
 import { quietThreads } from "./resourceGuard";
-import { describeMarkdown, parseCliJson } from "./pureFeatures";
+import { describeMarkdown, parseCliJson, staysInside } from "./pureFeatures";
 
 // Claude Code plugins, managed through the bundled Claude Code's own `claude plugin ...` commands, so
 // AgenticOps Desk and the CLI share one set of marketplaces and installed plugins (~/.claude/plugins).
@@ -32,16 +32,31 @@ async function claude(args: string[], timeout = 180_000): Promise<{ ok: boolean;
   });
 }
 
-let catalog: { at: number; installed: InstalledPlugin[]; available: AvailablePlugin[] } | null = null;
+type Catalog = { at: number; installed: InstalledPlugin[]; available: AvailablePlugin[] };
+let catalog: Catalog | null = null;
 let commands: PluginCommand[] | null = null;
+
+let listing: Promise<Catalog> | null = null;
 
 export async function listPlugins(refresh = false) {
   if (!refresh && catalog && Date.now() - catalog.at < 60_000) return catalog;
-  const r = await claude(["plugin", "list", "--available", "--json"]);
-  const data = parseCliJson<{ installed?: InstalledPlugin[]; available?: AvailablePlugin[] }>(r.out);
-  if (!data) throw new Error(r.out.slice(0, 400) || "The agent engine did not list plugins.");
-  catalog = { at: Date.now(), installed: data.installed ?? [], available: data.available ?? [] };
-  return catalog;
+  // Refresh also rescans commands; a call made while a listing runs waits for it instead of starting a second CLI.
+  if (refresh) catalog = commands = null;
+  if (listing && !refresh) return listing;
+  const run = (async (): Promise<Catalog> => {
+    const r = await claude(["plugin", "list", "--available", "--json"]);
+    const data = parseCliJson<{ installed?: InstalledPlugin[]; available?: AvailablePlugin[] }>(r.out);
+    if (!data) throw new Error(r.out.slice(0, 400) || "The agent engine did not list plugins.");
+    const fresh = { at: Date.now(), installed: data.installed ?? [], available: data.available ?? [] };
+    catalog = fresh;
+    return fresh;
+  })();
+  listing = run;
+  try {
+    return await run;
+  } finally {
+    if (listing === run) listing = null;
+  }
 }
 
 export async function listMarketplaces(): Promise<Marketplace[]> {
@@ -76,9 +91,10 @@ export async function updateMarketplace(name?: string): Promise<PluginResult> {
 
 // A plugin that installs by running a command must be shown to the user first; the run reports the
 // command and its sha256, and only that exact command is then accepted.
-export async function installPlugin(id: string, acceptSha?: string): Promise<PluginResult> {
+// Update works the same way: a plugin whose marketplace command changed reports it again for a person to read.
+async function installOrUpdate(verb: "install" | "update", id: string, acceptSha?: string): Promise<PluginResult> {
   if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
-  const args = ["plugin", "install", id, "--json"];
+  const args = ["plugin", verb, id, "--json"];
   if (acceptSha && /^[a-f0-9]{64}$/i.test(acceptSha)) args.push("--accept-command", acceptSha);
   const r = await claude(args, 600_000);
   const res = parseCliJson<{ shownCommand?: { command?: string; sha256?: string } }>(r.out);
@@ -88,6 +104,9 @@ export async function installPlugin(id: string, acceptSha?: string): Promise<Plu
   return done(r);
 }
 
+export const installPlugin = (id: string, acceptSha?: string) => installOrUpdate("install", id, acceptSha);
+export const updatePlugin = (id: string, acceptSha?: string) => installOrUpdate("update", id, acceptSha);
+
 export async function uninstallPlugin(id: string): Promise<PluginResult> {
   if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
   return done(await claude(["plugin", "uninstall", id, "-y"]));
@@ -96,11 +115,6 @@ export async function uninstallPlugin(id: string): Promise<PluginResult> {
 export async function setPluginEnabled(id: string, on: boolean): Promise<PluginResult> {
   if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
   return done(await claude(["plugin", on ? "enable" : "disable", id]));
-}
-
-export async function updatePlugin(id: string): Promise<PluginResult> {
-  if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
-  return done(await claude(["plugin", "update", id, "--json"], 600_000));
 }
 
 // What a plugin adds (commands, skills, agents, hooks, MCP servers). Claude Code describes installed
@@ -153,7 +167,7 @@ async function previewPlugin(id: string): Promise<string | null> {
   ];
   // A plugin kept inside the marketplace can be looked at before installing; others live in their own repo.
   const dir = typeof src === "string" ? path.resolve(market.installLocation, src) : null;
-  if (dir && dir.startsWith(path.resolve(market.installLocation)) && existsSync(dir)) {
+  if (dir && existsSync(dir) && staysInside(market.installLocation, dir)) {
     const found = scan({ id, enabled: true, installPath: dir });
     const agents = existsSync(path.join(dir, "agents")) ? readdirSync(path.join(dir, "agents")).filter((f) => f.endsWith(".md")) : [];
     lines.push("", "Adds:");

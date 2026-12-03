@@ -33,25 +33,40 @@ function ago(at: number): string {
 export function ActivityLog() {
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [showTools, setShowTools] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    void window.desk.activityReport().then((rows) => {
-      if (!alive) return;
-      setEvents(rows);
-      setLoading(false);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const load = () => {
+    setLoading(true);
+    setError("");
+    window.desk
+      .activityReport()
+      .then(setEvents)
+      .catch((err) => setError(`Could not read the activity log: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, []);
 
-  if (loading) return <p className="settings-hint">Reading activity…</p>;
-  if (!events.length) return <p className="settings-hint">No activity yet. Runs, git operations, approvals and errors will appear here.</p>;
+  // Every tool call is logged, so without this filter they bury the runs, git operations and approvals.
+  const shown = (showTools ? events : events.filter((e) => e.kind !== "tool")).slice(0, 200);
 
   return (
-    <div className="activity-log">
-      {events.map((e, i) => (
+    <>
+      <div className="provider-line">
+        <button className="btn" disabled={loading} onClick={load}>
+          {loading ? "Reading…" : "Refresh"}
+        </button>
+        <label className="settings-check">
+          <input type="checkbox" checked={showTools} onChange={(e) => setShowTools(e.target.checked)} />
+          Show each tool call
+        </label>
+      </div>
+      {error && <p className="settings-hint">{error}</p>}
+      {!loading && !error && !shown.length && (
+        <p className="settings-hint">No activity yet. Runs, git operations, approvals and errors will appear here.</p>
+      )}
+      <div className="activity-log">
+      {shown.map((e, i) => (
         <div key={`${e.at}-${i}`} className={`activity-row outcome-${e.outcome}`}>
           <span className="activity-time">{ago(e.at)}</span>
           <span className="activity-kind">{KIND_LABEL[e.kind]}</span>
@@ -62,6 +77,7 @@ export function ActivityLog() {
           {e.note && <span className="activity-note" title={e.note}>{e.note}</span>}
         </div>
       ))}
-    </div>
+      </div>
+    </>
   );
 }

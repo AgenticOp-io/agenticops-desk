@@ -38,14 +38,14 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
   const [repos, setRepos] = useState<Array<{ repo: string; on: boolean; added: boolean }>>([]);
   const [newRepo, setNewRepo] = useState("");
   useEffect(() => {
-    void window.desk.phoneRepos().then(setRepos);
+    window.desk.phoneRepos().then(setRepos).catch(fail);
   }, []);
 
   useEffect(() => {
     void window.desk.syncStatus().then((status) => {
       setView(status);
       setUrl(status.url);
-    });
+    }).catch(fail);
   }, []);
 
   const apply = (status: SyncView) => {
@@ -54,16 +54,27 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
     if (status.ok) onChanged();
   };
 
+  const [err, setErr] = useState("");
+  const fail = (e: unknown) => setErr(e instanceof Error ? e.message : String(e));
+  // Every sync action goes through here so a failure clears the busy state and is shown, not swallowed.
+  const run = (work: Promise<SyncView>) => {
+    setBusy(true);
+    setErr("");
+    work.then(apply).catch((e) => setErr(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
+  };
+
   const missing = view?.projects.filter((project) => !project.local && project.remote).length ?? 0;
   const runRepos = (work: () => Promise<{ ok: boolean; output: string }>) => {
     setBusy(true);
     setView((cur) => (cur ? { ...cur, note: "Working on it. Cloning can take a few minutes…" } : cur));
-    void work().then(async (result) => {
-      const status = await window.desk.syncStatus();
-      setView({ ...status, ok: result.ok, note: result.output });
-      setBusy(false);
-      onChanged();
-    });
+    void work()
+      .then(async (result) => {
+        const status = await window.desk.syncStatus();
+        setView({ ...status, ok: result.ok, note: result.output });
+        onChanged();
+      })
+      .catch((e) => setErr(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
   };
 
   return (
@@ -89,7 +100,7 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
         busy={busy}
         current={view?.url ?? ""}
         onChanged={loadLogins}
-        onConnect={(u, l) => { setUrl(u); setAcct(l.id); setBusy(true); void window.desk.setSyncUrl(u, l).then((s) => { apply(s); setBusy(false); }); }}
+        onConnect={(u, l) => { setUrl(u); setAcct(l.id); run(window.desk.setSyncUrl(u, l)); }}
       />
       {(view?.projects ?? []).filter((p) => p.remote && logins.filter((l) => l.host === hostOfRemote(p.remote)).length > 1).map((p) => (
         <div className="provider-line" key={p.id}>
@@ -116,11 +127,7 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
           className="btn"
           disabled={busy || (many && !acct)}
           onClick={() => {
-            setBusy(true);
-            void (url.trim() ? window.desk.setSyncUrl(url, account()) : window.desk.createSyncRepo(account())).then((status) => {
-              apply(status);
-              setBusy(false);
-            });
+            run(url.trim() ? window.desk.setSyncUrl(url, account()) : window.desk.createSyncRepo(account()));
           }}
         >
           {url.trim() ? "Save and sync" : "Create repository and sync"}
@@ -129,11 +136,7 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
           className="btn"
           disabled={busy || !view?.url}
           onClick={() => {
-            setBusy(true);
-            void window.desk.syncNow().then((status) => {
-              apply(status);
-              setBusy(false);
-            });
+            run(window.desk.syncNow());
           }}
         >
           Sync now
@@ -142,16 +145,14 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
           className="btn"
           disabled={busy || !view?.url}
           onClick={() => {
-            setBusy(true);
-            void window.desk.setSyncUrl("").then((status) => {
-              apply(status);
-              setBusy(false);
-            });
+            run(window.desk.setSyncUrl(""));
           }}
         >
           Turn off
         </button>
       </div>
+      {err && <p className="settings-hint" role="alert">{err}</p>}
+      {view?.note && <p className="settings-hint" role="status">{view.note}</p>}
       {missing > 0 && (
         <>
           <p className="settings-hint">
@@ -178,9 +179,9 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
       {repos.map((r) => (
         <div className="provider-line" key={r.repo}>
           <label>
-            <input type="checkbox" checked={r.on} onChange={() => void window.desk.setPhoneRepo(r.repo, r.on ? "off" : "on").then(setRepos)} /> {r.repo}
+            <input type="checkbox" checked={r.on} onChange={() => window.desk.setPhoneRepo(r.repo, r.on ? "off" : "on").then(setRepos).catch(fail)} /> {r.repo}
           </label>
-          <button type="button" className="btn" onClick={() => void window.desk.setPhoneRepo(r.repo, "remove").then(setRepos)}>
+          <button type="button" className="btn" onClick={() => window.desk.setPhoneRepo(r.repo, "remove").then(setRepos).catch(fail)}>
             Remove
           </button>
         </div>
@@ -191,7 +192,7 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
           type="button"
           className="btn"
           disabled={!newRepo.trim()}
-          onClick={() => void window.desk.setPhoneRepo(newRepo, "add").then((l) => { setRepos(l); setNewRepo(""); })}
+          onClick={() => window.desk.setPhoneRepo(newRepo, "add").then((l) => { setRepos(l); setNewRepo(""); }).catch(fail)}
         >
           Add
         </button>
@@ -202,7 +203,7 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
           className="btn"
           onClick={() => {
             if (pair) return setPair(null);
-            void window.desk.phonePairQr().then(setPair);
+            window.desk.phonePairQr().then(setPair).catch(fail);
           }}
         >
           {pair ? "Hide code" : "Show pairing code"}

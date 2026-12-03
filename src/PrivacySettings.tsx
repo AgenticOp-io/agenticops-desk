@@ -24,7 +24,7 @@ const MODES: Array<{ id: Mode; title: string; short: string; long: string }> = [
     title: "Standard",
     short: "The AI sees exactly what it reads",
     long:
-      "No filtering. Anything Claude reads, runs or receives from you is sent as is. Use this only for work that holds no secrets.",
+      "No filtering. Anything the AI reads, runs or receives from you is sent as is. Use this only for work that holds no secrets.",
   },
 ];
 
@@ -46,7 +46,7 @@ export function PrivacySettings({ mode, onMode }: { mode: Mode; onMode: (mode: M
   const current = MODES.find((m) => m.id === mode) ?? MODES[0];
 
   useEffect(() => {
-    void window.desk.privacyStatus().then(setStatus);
+    void window.desk.privacyStatus().then(setStatus).catch(() => setStatus(null));
   }, [mode]);
 
   useEffect(() => {

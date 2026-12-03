@@ -54,6 +54,15 @@ export function CodeWindow() {
     return window.desk.onCodeState(take);
   }, []);
 
+  // Settings live in the main window, so re-read the autocomplete model whenever this window comes back into focus.
+  const [autocomplete, setAutocomplete] = useState("");
+  useEffect(() => {
+    const read = () => void window.desk.getSettings().then((s) => setAutocomplete(s.autocomplete ?? "")).catch(() => {});
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, []);
+
   useEffect(() => {
     document.title = workspace ? `Code: ${baseName(workspace)}` : "Code";
   }, [workspace]);
@@ -138,6 +147,7 @@ export function CodeWindow() {
             files={tabs}
             activePath={active}
             workspace={workspace}
+            autocomplete={autocomplete}
             diff={gitDiff ?? shared.diff}
             onDiffKeep={(p) => (gitDiff ? gitAct("stage", p) : window.desk.codeAct({ kind: "keep", path: p }))}
             onDiffUndo={(p) => (gitDiff ? gitAct("discard", p) : window.desk.codeAct({ kind: "undo", path: p }))}

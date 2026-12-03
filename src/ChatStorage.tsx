@@ -32,6 +32,9 @@ export function ChatStorage({ current, onChosen }: { current?: string; onChosen:
       setBusy(false);
       setNote(result.note);
       if (result.ok) onChosen(mode);
+    }).catch((e) => {
+      setBusy(false);
+      setNote(e instanceof Error ? e.message : String(e));
     });
   };
 

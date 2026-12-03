@@ -12,7 +12,11 @@ export function CursorFolders() {
 
   const load = async () => {
     setBusy(true);
-    setReview(await window.desk.reviewCursorRemoval());
+    try {
+      setReview(await window.desk.reviewCursorRemoval());
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    }
     setBusy(false);
   };
 
@@ -63,6 +67,9 @@ export function CursorFolders() {
                       setNote([result.note, ...result.failed].join(" "));
                       setReview(await window.desk.reviewCursorRemoval());
                     }
+                    setBusy(false);
+                  }).catch((e) => {
+                    setNote(e instanceof Error ? e.message : String(e));
                     setBusy(false);
                   });
                 }}

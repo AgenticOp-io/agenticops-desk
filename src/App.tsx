@@ -16,7 +16,7 @@ import { Help } from "./Help";
 import { Briefing, Dashboard, Inbox, WatchChips, type DashRow } from "./Extras";
 import { AutoSettings, PluginsSettings } from "./Plugins";
 import { PrivacySettings } from "./PrivacySettings";
-import { TrainSettings } from "./TrainSettings";
+import { MemorySuggestions, TrainSettings } from "./TrainSettings";
 import { ChatStorage } from "./ChatStorage";
 import { SavedLogins } from "./SavedLogins";
 import { CursorFolders } from "./CursorFolders";
@@ -217,6 +217,21 @@ function PermissionDialog({
   );
 }
 
+// The ready Direct models, as <option>s for the reviewer, autocomplete and summary pickers.
+function DirectOptions({ models }: { models: ModelOption[] }) {
+  return (
+    <>
+      {models
+        .filter((m) => m.value.startsWith("direct:") && !m.needsSetup)
+        .map((m) => (
+          <option key={m.value} value={m.value}>
+            {m.group?.replace(/^Direct · /, "")} · {m.displayName}
+          </option>
+        ))}
+    </>
+  );
+}
+
 export function App() {
   const [workspace, setWorkspace] = useState("");
   const [roots, setRoots] = useState<Entry[]>([]);
@@ -294,11 +309,33 @@ export function App() {
   const [updateNote, setUpdateNote] = useState("");
   const [updateReady, setUpdateReady] = useState(false);
   const [updateVersion, setUpdateVersion] = useState("");
-  useEffect(() => {
-    if (settingsSection !== "updates" || updateVersion) return;
-    void window.desk.checkForUpdate().then((i) => setUpdateVersion(i.current)).catch(() => setUpdateVersion("unknown"));
-  }, [settingsSection, updateVersion]);
   const [updateInstallable, setUpdateInstallable] = useState(false);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  // The check also fetches and stages a code patch, so its outcome (Restart / Download and install) is always shown.
+  const checkUpdates = () => {
+    setUpdateNote("Checking for a newer version…");
+    void window.desk
+      .checkForUpdate()
+      .then((info) => {
+        setUpdateVersion(info.current);
+        setUpdateReady(info.patch.ready);
+        setUpdateInstallable(info.canInstall);
+        setUpdateNote(
+          info.patch.note
+            ? `This copy is ${info.current}. ${info.patch.note}`
+            : info.latest
+              ? `This copy is ${info.current}. Latest release is ${info.latest}. ${info.url ?? ""} ${info.note}`
+              : `${info.note} This copy is ${info.current}.`,
+        );
+      })
+      .catch(() => {
+        setUpdateVersion((v) => v || "unknown");
+        setUpdateNote("The update check failed. Try again.");
+      });
+  };
+  useEffect(() => {
+    if (settingsSection === "updates" && !updateVersion) checkUpdates();
+  }, [settingsSection, updateVersion]);
   const [menu, setMenu] = useState<CtxMenu | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -1515,7 +1552,7 @@ export function App() {
     const back = groups.find((g) => g.key === key);
     if (back && !back.github && back.chats.length === 0) setOtherOpen(true);
   };
-  // A hidden chat left alone for the chosen days (Settings > Chats; 0 = never) moves from the shared hidden list to its project's archive.
+  // A hidden chat left alone for the chosen days (Settings > Chats & projects; 0 = never) moves from the shared hidden list to its project's archive.
   const isHiddenStale = (c: { updatedAt: number; lastUsedAt?: number }) =>
     prefs.chatArchiveDays > 0 && Date.now() - (c.lastUsedAt ?? c.updatedAt) > prefs.chatArchiveDays * 86_400_000;
   const sideHeight = useMemo(() => (row: SideRow) => sideRowHeight(row, prefs.itemFont), [prefs.itemFont]);
@@ -1744,7 +1781,7 @@ export function App() {
                     type="button"
                     className="more-link other-folders"
                     aria-expanded={row.open}
-                    title={`Chats not used for ${prefs.chatArchiveDays} days. Search finds them too. Change the days in Settings > Chats.`}
+                    title={`Chats not used for ${prefs.chatArchiveDays} days. Search finds them too. Change the days in Settings > Chats & projects.`}
                     onClick={() =>
                       setOlderOpen((cur) => {
                         const next = new Set(cur);
@@ -2345,7 +2382,7 @@ export function App() {
               </button>
               {!hiddenChatSet.has(menu.chatId) && (
                 <button
-                  title={`Hide this chat. After ${prefs.chatArchiveDays || "no"} unused days it moves to its project's archive (Settings > Chats).`}
+                  title={`Hide this chat. After ${prefs.chatArchiveDays || "no"} unused days it moves to its project's archive (Settings > Chats & projects).`}
                   onClick={() => {
                     hideChat(menu.chatId!);
                     setMenu(null);
@@ -2805,8 +2842,8 @@ export function App() {
                       <em>{prefs.itemFont}px</em>
                     </label>
                     <div className="settings-label">Open in their own window</div>
-                    <p className="settings-hint">Ticked panels open as separate windows you can move beside the chat. Unticked ones stay inside the main window.</p>
-                    {PANELS.map((p) => (
+                    <p className="settings-hint">Ticked panels open as separate windows you can move beside the chat. Unticked ones stay inside the main window. Files always opens as its own window.</p>
+                    {PANELS.filter((p) => p.key !== "files").map((p) => (
                       <label key={p.key} className="settings-check">
                         <input
                           type="checkbox"
@@ -2950,7 +2987,7 @@ export function App() {
                             const list = await reloadCursor();
                             setChats(list);
                             setStatus(`Imported ${r.claudeCode} Claude Code session${r.claudeCode === 1 ? "" : "s"} and ${r.vscode} VS Code chat${r.vscode === 1 ? "" : "s"}`);
-                          });
+                          }).catch((e) => setStatus(`Import failed: ${e instanceof Error ? e.message : String(e)}`));
                         }}
                       >
                         Import chats
@@ -2995,6 +3032,14 @@ export function App() {
                         Check
                       </button>
                     </div>
+                    <label className="settings-check">
+                      <input
+                        type="checkbox"
+                        checked={prefs.claudeCodeOff === true}
+                        onChange={(e) => patchPrefs({ claudeCodeOff: e.target.checked })}
+                      />
+                      Don't use Claude Code. Every run goes to the Claude API with the key saved under AI models.
+                    </label>
                   </>
                 )}
 
@@ -3005,17 +3050,12 @@ export function App() {
                     <label className="settings-row">
                       <span>
                         After a run changes files, a local model checks the change against your request. Its concerns go back to the agent
-                        to fix, up to two rounds. Pick a model here only if you want a different one.
+                        to fix, up to two rounds. With no model picked, it uses the local model chosen under Summaries below; with
+                        neither, no review happens.
                       </span>
                       <select value={prefs.reviewer} onChange={(e) => patchPrefs({ reviewer: e.target.value })}>
                         <option value="">Local model</option>
-                        {models
-                          .filter((m) => m.value.startsWith("direct:") && !m.needsSetup)
-                          .map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.group?.replace(/^Direct · /, "")} · {m.displayName}
-                            </option>
-                          ))}
+                        <DirectOptions models={models} />
                       </select>
                     </label>
                     {!models.some((m) => m.value.startsWith("direct:") && !m.needsSetup) && (
@@ -3026,13 +3066,7 @@ export function App() {
                       <span>Suggest the next lines as grey text while you type (Tab accepts). Each pause in typing is one call to this model.</span>
                       <select value={prefs.autocomplete} onChange={(e) => patchPrefs({ autocomplete: e.target.value })}>
                         <option value="">Off</option>
-                        {models
-                          .filter((m) => m.value.startsWith("direct:") && !m.needsSetup)
-                          .map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.group?.replace(/^Direct · /, "")} · {m.displayName}
-                            </option>
-                          ))}
+                        <DirectOptions models={models} />
                       </select>
                     </label>
                     {!models.some((m) => m.value.startsWith("direct:") && !m.needsSetup) && (
@@ -3046,13 +3080,7 @@ export function App() {
                       </span>
                       <select value={prefs.summarizer} onChange={(e) => patchPrefs({ summarizer: e.target.value })}>
                         <option value="">Local model</option>
-                        {models
-                          .filter((m) => m.value.startsWith("direct:") && !m.needsSetup)
-                          .map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.group?.replace(/^Direct · /, "")} · {m.displayName}
-                            </option>
-                          ))}
+                        <DirectOptions models={models} />
                       </select>
                     </label>
                     <label className="settings-row">
@@ -3103,6 +3131,12 @@ export function App() {
                         ))}
                       </select>
                     </label>
+                    <AutoSettings models={models} chosen={prefs.autoModels} onChange={(autoModels) => patchPrefs({ autoModels })} />
+                  </>
+                )}
+
+                {settingsSection === "memory" && (
+                  <>
                     <div className="settings-label">Memory reader</div>
                     <label className="settings-row">
                       <span>Before each message, look up the closest memory notes and past exchanges on this computer and add them to the prompt, so the agent need not search. Skips quietly when the search index or local model isn't ready.</span>
@@ -3110,14 +3144,16 @@ export function App() {
                     </label>
                     <div className="settings-label">Memory writer</div>
                     <label className="settings-row">
-                      <span>After each chat, suggest memory notes to add, update or delete. The local model reads what you said and proposes changes. Everything goes into the approval list in Settings until you decide to keep, edit or skip it.</span>
+                      <span>Every half hour, an open model reads chats that have gone quiet and suggests memory notes to add, change or delete. Nothing is saved until you keep it below.</span>
                       <input type="checkbox" checked={prefs.memoryWriter} onChange={(e) => patchPrefs({ memoryWriter: e.target.checked })} />
                     </label>
-                    <div className="settings-label">Memory learner</div>
-                    <label className="settings-row">
-                      <span>Daily retraining of the memory reader and writer models on your decisions and new chats. The model improves automatically as you use the desk. Needs a GPU and internet to reach a training server.</span>
-                      <input type="checkbox" checked={prefs.memoryLearner} onChange={(e) => patchPrefs({ memoryLearner: e.target.checked })} />
-                    </label>
+                    <MemorySuggestions />
+                    <p className="settings-hint">Daily retraining on what you keep and skip isn't built yet. Those decisions are already logged for it.</p>
+                  </>
+                )}
+
+                {settingsSection === "manager" && (
+                  <>
                     <div className="settings-label">Manager chats</div>
                     <label className="settings-row">
                       <span>How many of a manager's worker chats may run at once. More finish sooner but use more of your allowance at the same time. Applies to the next worker a manager starts; a manager chat that is already open still tells the agent the old number until you start a new one.</span>
@@ -3132,7 +3168,7 @@ export function App() {
                     <p className="settings-hint">
                       <strong>Vibe mode — read the risks.</strong> A manager keeps working through every step of its plan and makes
                       the open decisions itself instead of stopping to ask you. It can run for hours and spend a lot: it only
-                      stops when the plan is done, you press Stop, you hit the spending cap above, or your allowance runs out. It
+                      stops when the plan is done, you press Stop, you hit the spending cap (Settings › AI models), or your allowance runs out. It
                       may pick options you would not have, build the wrong thing, and use up your usage limit or API credit.
                       Combined with "Allow everything without asking" it also edits files and runs commands unattended. Use it
                       on a branch or a copy, set a spending cap, and check the work afterwards.
@@ -3148,7 +3184,6 @@ export function App() {
                       />
                       Vibe mode: keep the manager working through the whole plan
                     </label>
-                    <AutoSettings models={models} chosen={prefs.autoModels} onChange={(autoModels) => patchPrefs({ autoModels })} />
                   </>
                 )}
 
@@ -3177,6 +3212,20 @@ export function App() {
                       <strong>Instructions</strong> (CLAUDE.md, AGENTS.md, MCP servers) are advisory text the agent reads for context, and{" "}
                       <strong>Rules</strong> (protected paths, must-pass checks) are hard constraints the Desk enforces on every run.
                     </p>
+                    <div className="provider-line">
+                      {(["notes", "rules"] as const).map((tab) => (
+                        <button
+                          key={tab}
+                          className="btn"
+                          disabled={!workspace}
+                          // The dock sits under the Settings window, so close Settings to show it.
+                          onClick={() => { setDock(tab); setShowSettings(false); setSettingsSection(""); }}
+                        >
+                          {tab === "notes" ? "Open Instructions" : "Open Rules"}
+                        </button>
+                      ))}
+                    </div>
+                    {!workspace && <p className="settings-hint">Open a project folder first; both belong to a project.</p>}
                     <div className="settings-row">
                       <span><strong>Instructions</strong> — <code>AGENTS.md</code> and <code>CLAUDE.md</code> are project guidance the agent reads (conventions, build/test commands, gotchas). <code>AGENTS.md</code> is the cross-tool standard, so it reaches Claude Code, Cursor, Codex and more. <code>.mcp.json</code> declares MCP servers the agent can call. These are advisory — the model may follow them, but nothing enforces them.</span>
                     </div>
@@ -3198,41 +3247,40 @@ export function App() {
                     <div className="settings-label">Updates</div>
                     <p className="settings-hint">Current version: {updateVersion || "checking…"}</p>
                     <div className="signin-row">
-                      <button
-                        className="btn"
-                        onClick={() => {
-                          setUpdateNote("Checking for a newer version…");
-                          void window.desk.checkForUpdate().then((info) => {
-                            setUpdateVersion(info.current);
-                            setUpdateReady(info.patch.ready);
-                            setUpdateInstallable(info.canInstall);
-                            setUpdateNote(
-                              info.patch.note
-                                ? `This copy is ${info.current}. ${info.patch.note}`
-                                : info.latest
-                                  ? `This copy is ${info.current}. Latest release is ${info.latest}. ${info.url ?? ""} ${info.note}`
-                                  : `${info.note} This copy is ${info.current}.`,
-                            );
-                          }).catch(() => setUpdateNote("The update check failed. Try again."));
-                        }}
-                      >
+                      <button className="btn" disabled={updateBusy} onClick={checkUpdates}>
                         Check for updates
                       </button>
                       {updateReady && (
-                        <button className="btn" onClick={() => void window.desk.restartForUpdate()}>
+                        <button
+                          className="btn"
+                          onClick={() =>
+                            void window.desk.restartForUpdate().then(
+                              (problem) => problem && setUpdateNote(problem),
+                              () => setUpdateNote("Could not restart. Close and reopen the app."),
+                            )
+                          }
+                        >
                           Restart to update
                         </button>
                       )}
                       {updateInstallable && (
                         <button
                           className="btn"
+                          disabled={updateBusy}
                           onClick={() => {
+                            setUpdateBusy(true);
                             setUpdateNote("Starting the download…");
                             const off = window.desk.onUpdateStep(setUpdateNote);
-                            void window.desk.installUpdate().then((problem) => {
-                              off();
-                              if (problem) setUpdateNote(problem);
-                            });
+                            void window.desk
+                              .installUpdate()
+                              .then((problem) => {
+                                if (problem) setUpdateNote(problem);
+                              })
+                              .catch(() => setUpdateNote("The update could not be installed. Try again."))
+                              .finally(() => {
+                                off();
+                                setUpdateBusy(false);
+                              });
                           }}
                         >
                           Download and install
@@ -3246,7 +3294,10 @@ export function App() {
                       <button
                         className="btn"
                         onClick={() =>
-                          void window.desk.revealCrashLog().then((file) => setUpdateNote(file ? `Crash log: ${file}` : "Nothing has been recorded yet."))
+                          void window.desk.revealCrashLog().then(
+                            (file) => setUpdateNote(file ? `Crash log: ${file}` : "Nothing has been recorded yet."),
+                            () => setUpdateNote("Could not open the crash log folder."),
+                          )
                         }
                       >
                         Show crash log
@@ -3261,7 +3312,7 @@ export function App() {
               <div className="settings-index">
                 <button className="settings-entry" onClick={() => setSettingsSection("appearance")}>
                   <strong>Appearance</strong>
-                  <span>Theme and font sizes</span>
+                  <span>Theme, font sizes, pop-out windows, permissions, editor and preview</span>
                 </button>
                 <button className="settings-entry" onClick={() => setSettingsSection("privacy")}>
                   <strong>Privacy & logins</strong>
@@ -3281,7 +3332,15 @@ export function App() {
                 </button>
                 <button className="settings-entry" onClick={() => setSettingsSection("models")}>
                   <strong>AI models</strong>
-                  <span>Providers, second opinion, autocomplete, Auto</span>
+                  <span>Providers, second opinion, autocomplete, summaries, spending cap, Auto</span>
+                </button>
+                <button className="settings-entry" onClick={() => setSettingsSection("manager")}>
+                  <strong>Manager chats</strong>
+                  <span>How many workers run at once, and Vibe mode</span>
+                </button>
+                <button className="settings-entry" onClick={() => setSettingsSection("memory")}>
+                  <strong>Memory</strong>
+                  <span>Memory reader, writer and its suggestions</span>
                 </button>
                 <button className="settings-entry" onClick={() => setSettingsSection("agentGuidance")}>
                   <strong>Instructions & rules</strong>
