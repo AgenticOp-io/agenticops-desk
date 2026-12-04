@@ -1379,8 +1379,10 @@ export function listModels(): ModelOption[] {
 }
 
 function toOptions(list: ModelInfo[]): ModelOption[] {
+  const pinned = new Set((PRESETS.anthropic.models ?? []).map((m) => m.id));
   return list
-    .filter((m) => m.value && m.value !== "default")
+    // An alias like "fable" that resolves to a model the pinned list already has would show twice.
+    .filter((m) => m.value && m.value !== "default" && !pinned.has((m as { resolvedModel?: string }).resolvedModel ?? ""))
     .map((m) => ({ value: m.value, displayName: m.displayName || m.value, description: m.description }));
 }
 
