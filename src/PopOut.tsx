@@ -62,10 +62,20 @@ function Window({
     }
     const doc = w.document;
     doc.title = title;
-    for (const node of document.querySelectorAll<HTMLElement>('style, link[rel="stylesheet"]')) {
-      const copy = node.cloneNode(true) as HTMLElement;
-      if (copy instanceof HTMLLinkElement) copy.href = (node as HTMLLinkElement).href;
-      doc.head.appendChild(copy);
+    // Copy the parsed rules, not the <link>: an update can delete the running build's .css file,
+    // and a pop-out that re-fetches it would open unstyled.
+    for (const sheet of Array.from(document.styleSheets)) {
+      const style = doc.createElement("style");
+      try {
+        style.textContent = Array.from(sheet.cssRules, (r) => r.cssText).join("\n");
+      } catch {
+        if (!(sheet.ownerNode instanceof HTMLElement)) continue;
+        const copy = sheet.ownerNode.cloneNode(true) as HTMLElement;
+        if (copy instanceof HTMLLinkElement) copy.href = (sheet.ownerNode as HTMLLinkElement).href;
+        doc.head.appendChild(copy);
+        continue;
+      }
+      doc.head.appendChild(style);
     }
     const root = doc.createElement("div");
     root.id = "root";

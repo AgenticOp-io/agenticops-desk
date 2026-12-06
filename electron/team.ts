@@ -11,7 +11,8 @@ import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
-import { managerStuck } from "./pureFeatures";
+import { generateLocally } from "./localModel";
+import { managerStuck, statusPrompt, waitReady } from "./pureFeatures";
 import { loadSettings } from "./settings";
 import { createWorktree, removeWorktree, worktreeCwd, worktreeFor } from "./worktrees";
 
@@ -124,6 +125,8 @@ function ended(id: string): boolean {
   return !running && (Boolean(run.started) || Date.now() - run.at > START_MS);
 }
 const settled = new Set<() => void>();
+// What workers told their manager (tell_manager), until the manager's next wait_for hands it over.
+const inbox = new Map<string, string[]>();
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (text: string) => ({ ...ok(text), isError: true });
@@ -177,7 +180,22 @@ export function initTeam(window: () => BrowserWindow | null) {
 
   setToolServers(async (managerId, signal) => {
     const t = load();
-    if (!t.managers.includes(managerId) || t.workers[managerId]) return null;
+    const boss = t.workers[managerId];
+    if (boss) {
+      const { tool, createSdkMcpServer } = await loadAgentSdk();
+      const tell = tool(
+        "tell_manager",
+        "Tell the manager that started you something it must know now: a question, a blocker, or extra work you found. It wakes the manager's wait_for at once. Keep working if you can; the manager replies by message.",
+        { message: z.string().min(1) },
+        async (args) => {
+          inbox.set(boss, [...(inbox.get(boss) ?? []), `${managerId}: ${args.message}`]);
+          for (const fn of settled) fn();
+          return ok("The manager has been told.");
+        },
+      );
+      return { servers: { desk: createSdkMcpServer({ name: "desk", version: "1.0.0", tools: [tell] }) }, allowed: ["mcp__desk__tell_manager"] };
+    }
+    if (!t.managers.includes(managerId)) return null;
     const { tool, createSdkMcpServer } = await loadAgentSdk();
     const maxRunning = async () => (await loadSettings()).maxWorkers;
     const mine = (id: string) => t.workers[id] === managerId;
@@ -443,7 +461,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "wait_for",
-        "Wait until the given workers finish, then get each one's result. Waits up to 20 minutes per call; call again for any still running. Approvals they need go to the user, not you.",
+        "Wait until the FIRST of these happens, then report: a worker finishes, a worker uses tell_manager, or a worker needs the user's approval. Waits up to 20 minutes per call; the reply lists which workers are still running, so call again for them. Approvals go to the user, not you.",
         { chat_ids: z.array(z.string()).min(1).max(10) },
         async (args) => {
           const ids = args.chat_ids.filter(mine);
@@ -452,9 +470,10 @@ export function initTeam(window: () => BrowserWindow | null) {
           // case covers a worker that was stopped or failed without a "done" event, so wait_for does
           // not sit on the full 20-minute timer for a worker that already ended.
           const finished = ended;
+          const waitingAtStart = new Set(ids.filter((id) => chatState(id).waiting));
           await new Promise<void>((resolve) => {
             const check = () => {
-              if (!ids.every(finished) && !signal.aborted) return;
+              if (!waitReady(ids, finished, (id) => chatState(id).waiting, waitingAtStart, inbox.get(managerId)?.length ?? 0) && !signal.aborted) return;
               finish();
             };
             const finish = () => {
@@ -484,30 +503,39 @@ export function initTeam(window: () => BrowserWindow | null) {
                 void (async () => {
                   const tree = await worktreeFor(id, run.folder);
                   const files = await filesTouched(tree ? worktreeCwd(tree) : run.folder!);
-                  recordEntry(run.folder!, { id, title, managerId, files, summary: fiveLineSummary(answer), at: Date.now() });
+                  recordEntry(run.folder!, { id, title, managerId, files, summary: await fiveLineSummary(answer), at: Date.now() });
                 })().catch(() => {});
               }
             }
           }
+          const told = inbox.get(managerId) ?? [];
+          inbox.delete(managerId);
+          const reports = await Promise.all(
+            ids.map(async (id) => {
+              const s = chatState(id);
+              const run = runs.get(id);
+              const over = finished(id);
+              const state = over ? (run && !run.started && !run.done ? "finished (it never started)" : "finished") : s.waiting ? "still running, waiting on the user's approval" : "still running";
+              const answer = (lastAnswer(id) || runs.get(id)?.text || "").slice(-TEXT_KEEP).trim();
+              // A finished worker's text is condensed by the local model; off or empty, the raw text stays.
+              const short = over && answer ? await generateLocally(statusPrompt(answer), 200, 20_000).catch(() => null) : null;
+              const verified = capsulesBrief(id).slice(-1500).trim();
+              const c = known.get(id);
+              return [
+                `## ${c?.title ?? id} (${id}): ${state}, on ${c?.model || "the default model"}`,
+                short ? `${short}\n(Summarized by the local model; ask the worker for the full text if it matters.)` : answer || "(no answer yet)",
+                verified && `Verified runs:\n${verified}`,
+              ]
+                .filter(Boolean)
+                .join("\n");
+            }),
+          );
+          const running = ids.filter((id) => !finished(id));
           return ok(
-            ids
-              .map((id) => {
-                const s = chatState(id);
-                const run = runs.get(id);
-                const state = finished(id) ? (run && !run.started && !run.done ? "finished (it never started)" : "finished") : s.waiting ? "still running, waiting on the user's approval" : "still running";
-                const answer = (lastAnswer(id) || runs.get(id)?.text || "").slice(-TEXT_KEEP).trim();
-                const verified = capsulesBrief(id).slice(-1500).trim();
-                const c = known.get(id);
-                return [
-                  `## ${c?.title ?? id} (${id}): ${state}, on ${c?.model || "the default model"}`,
-                  answer || "(no answer yet)",
-                  verified && `Verified runs:\n${verified}`,
-                ]
-                  .filter(Boolean)
-                  .join("\n");
-              })
-              .join("\n\n") +
-              "\n\nIf a result is wrong, incomplete, or stuck, send_to_chat the same worker with a stronger model rather than starting over.",
+            (told.length ? `Messages from workers:\n${told.join("\n")}\n\n` : "") +
+              reports.join("\n\n") +
+              `\n\n${running.length ? `Still running: ${running.join(", ")}. Call wait_for again for them.` : "No worker is still running."}` +
+              "\nIf a result is wrong, incomplete, or stuck, send_to_chat the same worker with a stronger model rather than starting over.",
           );
         },
       ),

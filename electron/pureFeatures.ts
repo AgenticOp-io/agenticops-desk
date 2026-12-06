@@ -516,23 +516,56 @@ export function sessionBrief(history: { role: string; text: string }[] | undefin
   return text.length <= limit ? text : `…${text.slice(-limit)}`;
 }
 
-// The newest assistant replies word for word (tables, plans, code), so a summary or a trimmed brief cannot lose what the user may ask about next.
-// shortcut: the last 2 replies within 6000 characters in total; the oldest is cut first, then the newest is clipped from its start.
-export function lastRepliesVerbatim(history: { role: string; text: string }[] | undefined, count = 2, limit = 6_000): string {
-  const replies = (history ?? []).filter((m) => m.role === "assistant" && m.text.trim()).slice(-count);
+// The most recent turns word for word, user and assistant, oldest first, so "it" and "that" in the next message have something to point at.
+// shortcut: newest turns first until `limit` characters or `max` turns; the newest turn alone is clipped (start and end kept) if it exceeds the limit.
+export function recentTurns(
+  history: { role: string; text: string }[] | undefined,
+  limit = 16_000,
+  max = 8,
+): { text: string; turns: number; assistants: number } {
+  const all = (history ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && m.text.trim());
   const kept: string[] = [];
   let used = 0;
-  for (const m of replies.reverse()) {
-    const room = limit - used;
-    if (room < 200) break;
-    const text = m.text.trim();
-    kept.unshift(text.length > room ? `…${text.slice(-room)}` : text);
-    used += Math.min(text.length, room);
+  let assistants = 0;
+  for (const m of all.slice(-max).reverse()) {
+    const line = `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`;
+    if (!kept.length && line.length > limit) {
+      const head = Math.floor(limit * 0.3);
+      kept.unshift(`${line.slice(0, head)}\n…\n${line.slice(-(limit - head))}`);
+      used = limit;
+    } else if (used + line.length <= limit) {
+      kept.unshift(line);
+      used += line.length;
+    } else break;
+    if (m.role === "assistant") assistants++;
   }
-  return kept.map((t) => `Assistant (word for word): ${t}`).join("\n\n");
+  return { text: kept.join("\n\n"), turns: kept.length, assistants };
 }
 
-// Markdown tables from OLDER assistant replies (the newest two ride along whole), so a table sent earlier is not lost.
+// The newest assistant replies kept word for word, within a character limit.
+// shortcut: newest replies first; each reply is kept whole unless it alone exceeds the limit (then it is clipped, start and end kept).
+export function lastRepliesVerbatim(
+  history: { role: string; text: string }[] | undefined,
+  limit = 6_000,
+): string {
+  const replies = (history ?? []).filter((m) => m.role === "assistant" && m.text.trim());
+  const kept: string[] = [];
+  let used = 0;
+  for (const m of replies.slice().reverse()) {
+    const text = m.text.trim();
+    if (!kept.length && text.length > limit) {
+      const head = Math.floor(limit * 0.3);
+      kept.push(`${text.slice(0, head)}\n…\n${text.slice(-(limit - head))}`);
+      used = limit;
+    } else if (used + text.length <= limit) {
+      kept.push(text);
+      used += text.length;
+    } else break;
+  }
+  return kept.join("\n\n");
+}
+
+// Markdown tables from OLDER assistant replies (the newest ones ride along whole), so a table sent earlier is not lost.
 // shortcut: tables only, newest first within 4000 characters; plans in prose are not detected. Derived from history, nothing stored.
 export function pinnedTables(history: { role: string; text: string }[] | undefined, skipNewest = 2, limit = 4_000): string {
   const replies = (history ?? []).filter((m) => m.role === "assistant" && m.text.trim());
@@ -1939,3 +1972,12 @@ export function parseGhAccounts(text: string): Array<{ host: string; user: strin
   if (out.length === 1) out[0].active = true;
   return out;
 }
+
+// wait_for returns on the first event: a worker finished, a worker wrote to the manager, or one newly needs the user's approval.
+export function waitReady(ids: string[], ended: (id: string) => boolean, waiting: (id: string) => boolean, waitingAtStart: Set<string>, inbox: number): boolean {
+  return inbox > 0 || ids.some((id) => ended(id) || (waiting(id) && !waitingAtStart.has(id)));
+}
+
+// Prompt for the local model: condense a worker's final text into a status line. It reports; it never answers or decides.
+export const statusPrompt = (text: string) =>
+  `Condense this coding worker's final message into at most 5 short lines: "Status: done" or "Status: stuck", tests passed/failed/not run, files changed, open questions the worker asked. Report only what the text says. Do not answer questions or give advice.\n\n${text}`;

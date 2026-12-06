@@ -147,17 +147,26 @@ test("a session brief keeps the ask and the latest reply, and stays short", asyn
   assert.equal(coded.includes("const x = 1"), false);
 });
 
-test("the newest replies are kept word for word, tables included, within the limit", async () => {
-  const { lastRepliesVerbatim } = await import("./pureFeatures.ts");
+test("the recent turns, both sides, are kept word for word in order within the limit", async () => {
+  const { recentTurns } = await import("./pureFeatures.ts");
   const table = "| Change | Saving |\n|---|---|\n| " + "long cell ".repeat(40) + " | 25% |";
-  const out = lastRepliesVerbatim([
-    { role: "assistant", text: "old" },
+  const out = recentTurns([
+    { role: "user", text: "first" },
     { role: "assistant", text: table },
     { role: "user", text: "q" },
+    { role: "assistant", text: "a" },
   ]);
-  assert.ok(out.includes(table));
-  assert.equal(lastRepliesVerbatim([{ role: "assistant", text: "y".repeat(20_000) }]).length < 6_100, true);
-  assert.equal(lastRepliesVerbatim(undefined), "");
+  assert.equal(out.turns, 4);
+  assert.equal(out.assistants, 2);
+  assert.ok(out.text.includes(table));
+  assert.ok(out.text.startsWith("User: first"));
+  assert.ok(out.text.endsWith("Assistant: a"));
+  const big = recentTurns([{ role: "user", text: "q" }, { role: "assistant", text: "S" + "y".repeat(40_000) + "E" }], 1_000);
+  assert.equal(big.turns, 1);
+  assert.ok(big.text.length < 1_100 && big.text.includes("Assistant: S") && big.text.endsWith("E"));
+  const many = Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", text: `m${i}` }));
+  assert.equal(recentTurns(many).turns, 8);
+  assert.equal(recentTurns(undefined).text, "");
 });
 
 test("a table from an older reply is pinned; the newest two replies are left to lastRepliesVerbatim", async () => {
@@ -1230,4 +1239,14 @@ test("tokenOwner checks a GitLab token with the host and reads the username", as
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("wait_for is ready on the first event", async () => {
+  const { waitReady } = await import("./pureFeatures.ts");
+  const no = () => false;
+  assert.equal(waitReady(["a", "b"], no, no, new Set(), 0), false);
+  assert.equal(waitReady(["a", "b"], (id) => id === "b", no, new Set(), 0), true); // one finished
+  assert.equal(waitReady(["a"], no, no, new Set(), 1), true); // tell_manager message
+  assert.equal(waitReady(["a"], no, () => true, new Set(), 0), true); // newly waiting on approval
+  assert.equal(waitReady(["a"], no, () => true, new Set(["a"]), 0), false); // was already waiting when the call began
 });

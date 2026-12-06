@@ -25,11 +25,10 @@ import {
   modelTier,
   gateCommand,
   gatePassed,
-  lastRepliesVerbatim,
+  recentTurns,
   pinnedTables,
   percentUsed,
   RESUME_TTL_MS,
-  sessionBrief,
   shouldHandOff,
   shrinkGatherResult,
   turnIsOver,
@@ -1643,9 +1642,12 @@ export function withHistory(prompt: string, history?: HistoryMsg[]): string {
 
 // A resumed session would resend its tool history. Carry the brief instead: a few thousand tokens, not the whole log.
 export function withBrief(prompt: string, history?: HistoryMsg[], verified = "", summary = ""): string {
-  const verbatim = lastRepliesVerbatim(history);
-  // A summary is a few hundred words and loses tables and plans; the newest replies always ride along unchanged.
-  const brief = [summary || sessionBrief(history), summary ? verbatim : "", pinnedTables(history)].filter(Boolean).join("\n\n");
+  // A summary is rough and can be wrong; the newest turns always ride along unchanged, last, right before the new message.
+  const recent = recentTurns(history);
+  const firstUser = (history ?? []).find((m) => m.role === "user" && m.text.trim());
+  const early = !summary && firstUser && recent.turns < (history ?? []).length ? `User (first request): ${firstUser.text.trim().slice(0, 800)}` : "";
+  const lead = summary ? `Rough summary of the earlier turns (may be imprecise; where it disagrees with the exact turns below, the exact turns win):\n${summary}` : early;
+  const brief = [lead, pinnedTables(history, recent.assistants), recent.text && `The most recent turns, word for word:\n\n${recent.text}`].filter(Boolean).join("\n\n");
   if (!brief && !verified) return prompt;
   return [
     "This continues an earlier session. Its working context was not reloaded, so file contents and command output from it are not here.",
@@ -1658,7 +1660,7 @@ export function withBrief(prompt: string, history?: HistoryMsg[], verified = "",
         ]
       : []),
     ...(brief ? ["What was said:", "<session>", brief, "</session>"] : []),
-    "Treat that as where the work stands. Open a file only to change it, or if the findings above are incomplete. Reply to the user's new message:",
+    "This is one ongoing conversation. The last Assistant turn above is the reply you just sent; \"it\", \"that\", \"this\", \"expand\" or \"more\" in the new message most likely refer to it. Answer conversationally, continuing from it. Open a file only to change it, or if the findings above are incomplete. The user's new message:",
     prompt,
   ].join("\n\n");
 }

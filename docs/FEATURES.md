@@ -61,6 +61,7 @@ There is no status bar. Sign-in state and the agent engine's state are in **Sett
 | **Sync** | The sync repository, and what Cursor chats do |
 | **Chats & projects** | Hidden items, Project cleanup, Where chats live, Import from other tools, Older chats, and Cursor folders in Git mode |
 | **Engine & sign-in** | Claude Code status, Sign in, Check, and **Don't use Claude Code** (every run goes to the Claude API with the saved key) |
+
 | **AI models** | Direct AI providers, Second opinion, Editor autocomplete, Summaries and the local model, Spending cap, Auto model |
 | **Manager chats** | Worker limit, Vibe mode |
 | **Memory** | Memory reader and writer switches, and the suggestions waiting for you to keep or skip |
@@ -362,6 +363,7 @@ Right-click a chat and choose **Make manager**. A manager can start worker chats
 
 **Workers**
 
+- **Waiting on workers:** the manager's wait_for returns on the first event, not when all workers are done: a worker finishes, a worker calls `tell_manager` (a question, blocker or extra work it found), or a worker newly needs your approval. The reply says which workers are still running, and the manager calls it again for them (20-minute cap per call). A finished worker's result is condensed by the local model into a short status (done or stuck, tests, files changed, open questions) when it is installed and running; otherwise the worker's own text is shown. The local model only reports, it never answers a worker or decides.
 - Each worker is an ordinary chat. It shows in Chats, and its questions and approvals come to you in **Waiting on you**; the manager can't answer them.
 - **Allow** on a worker trusts that worker's folder only. If the manager's folder is already trusted, the worker doesn't ask again, and Chat status lists it.
 - Workers run in their own git worktree unless the manager says otherwise, and a worker can't become a manager.

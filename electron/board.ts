@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { app } from "electron";
 import { writeJsonAtomic } from "./jsonStore";
+import { generateLocally } from "./localModel";
 
 const run = promisify(execFile);
 
@@ -75,13 +76,15 @@ export async function filesTouched(folder: string): Promise<string[]> {
 }
 
 // Up to 5 non-empty lines, so entries stay a quick read rather than the worker's full answer.
-export function fiveLineSummary(text: string): string {
-  return text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 5)
-    .join("\n");
+const firstFive = (text: string) =>
+  text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 5).join("\n");
+
+// Condensed by the local model (nothing leaves this computer); the first 5 lines when it is unavailable.
+export async function fiveLineSummary(text: string): Promise<string> {
+  if (!text.trim()) return "";
+  const local = await generateLocally(`Condense this worker report into a status of at most 5 short lines: what was done, what is left or blocked. Plain lines, no preamble.\n\n${text.slice(0, 6000)}`, 200, 15_000);
+  const lines = local ? firstFive(local) : "";
+  return lines || firstFive(text);
 }
 
 export function recordEntry(folder: string, entry: BoardEntry) {
