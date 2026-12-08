@@ -11,6 +11,7 @@ import { cloudPool, cloudSubmit } from "./pool";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { managerStuck } from "./pureFeatures";
+import { saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { createWorktree, removeWorktree } from "./worktrees";
 
@@ -95,6 +96,18 @@ async function retireWorker(managerId: string, id: string, t: Team): Promise<str
   return removed.ok ? "" : removed.note;
 }
 
+// A manager's run ended: retire workers it already collected (otherwise they wait for its next tool call, which may
+// never come) and save its unfinished plan steps and still-running workers as open work for the next start.
+async function wrapUp(managerId: string) {
+  const t = load();
+  for (const id of Object.keys(t.workers)) await retireWorker(managerId, id, t);
+  const me = (await rememberedChats()).find((c) => c.id === managerId);
+  if (!me?.projectPath) return;
+  const open = (t.plans[managerId] ?? []).filter((s) => !s.done).map((s) => `Plan step: ${s.text}`);
+  for (const [id, boss] of Object.entries(t.workers)) if (boss === managerId) open.push(`Worker ${id} not collected yet`);
+  saveOpenWork(me.projectPath, open);
+}
+
 export function setManager(chatId: string, on: boolean, repos: string[] = []): Team | string {
   const t = load();
   if (on && t.workers[chatId]) return "A worker chat can't be a manager.";
@@ -164,6 +177,7 @@ export function initTeam(window: () => BrowserWindow | null) {
         }), 500);
       });
     }
+    if (event.chatId && event.kind === "done" && load().managers.includes(event.chatId)) void wrapUp(event.chatId);
     const run = event.chatId ? runs.get(event.chatId) : undefined;
     if (!run) return;
     run.started = true;
