@@ -1981,3 +1981,27 @@ export function waitReady(ids: string[], ended: (id: string) => boolean, waiting
 // Prompt for the local model: condense a worker's final text into a status line. It reports; it never answers or decides.
 export const statusPrompt = (text: string) =>
   `Condense this coding worker's final message into at most 5 short lines: "Status: done" or "Status: stuck", tests passed/failed/not run, files changed, open questions the worker asked. Report only what the text says. Do not answer questions or give advice.\n\n${text}`;
+
+// How many workers a manager may run: the Settings cap, lowered when the five-hour allowance is nearly used
+// or a limit was hit (the meter reads 100 then). Always at least 1. `percent` is null when unknown.
+export function workerBudget(cap: number, percent: number | null): number {
+  if (percent == null || percent < 70) return cap;
+  if (percent >= 100) return Math.min(cap, 1);
+  return Math.max(1, Math.floor(cap / 2));
+}
+
+// Repo-relative file paths a prompt names (anything with a slash or a known extension), for claiming at start.
+// shortcut: regex on prompt text, not a parse; misses files the prompt only describes.
+export function pathsIn(text: string): string[] {
+  const hits = text.replace(/\\/g, "/").match(/[\w@.-]+(?:\/[\w@.-]+)+|[\w-]+\.(?:tsx?|mjs|jsx?|json|md|css|ps1|kt|swift)\b/g) ?? [];
+  return [...new Set(hits.map((h) => h.toLowerCase()))];
+}
+
+// Claims held by other running workers on any of `files`: [{ id, files }].
+export function claimOverlaps(claims: Record<string, string[]>, self: string, files: string[]): { id: string; files: string[] }[] {
+  const mine = new Set(files);
+  return Object.entries(claims)
+    .filter(([id]) => id !== self)
+    .map(([id, fs]) => ({ id, files: fs.filter((f) => mine.has(f)) }))
+    .filter((o) => o.files.length);
+}

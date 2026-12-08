@@ -4,7 +4,7 @@ import path from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { autoLive } from "./autoRoute";
-import { boardFor, boardPreamble, fiveLineSummary, filesTouched, recordEntry } from "./board";
+import { boardFor, boardPreamble, claimFiles, fiveLineSummary, filesTouched, overlapsFor, recordEntry } from "./board";
 import { capsulesBrief } from "./capsules";
 import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
@@ -12,7 +12,8 @@ import { cloudPool, cloudSubmit } from "./pool";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { generateLocally } from "./localModel";
-import { managerStuck, statusPrompt, waitReady } from "./pureFeatures";
+import { managerStuck, pathsIn, statusPrompt, waitReady, workerBudget } from "./pureFeatures";
+import { fiveHourWindow } from "./usageLog";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
 import { runGit } from "./features";
@@ -208,7 +209,7 @@ export function initTeam(window: () => BrowserWindow | null) {
     }
     if (!t.managers.includes(managerId)) return null;
     const { tool, createSdkMcpServer } = await loadAgentSdk();
-    const maxRunning = async () => (await loadSettings()).maxWorkers;
+    const maxRunning = async () => workerBudget((await loadSettings()).maxWorkers, fiveHourWindow()?.percent ?? null);
     const mine = (id: string) => t.workers[id] === managerId;
     const busy = (id: string) => !ended(id);
     // Retire finished-and-collected workers before each tool call, so the roster only ever holds live work.
@@ -247,7 +248,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       await prune();
       const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
       const limit = await maxRunning();
-      if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit} (set in Settings). Call wait_for first.`);
+      if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit} (the Settings cap, lowered while the usage allowance is nearly used). Call wait_for first.`);
       // shortcut: the plan's content comes from the model reading the repo's plan files; code only enforces that a plan exists.
       if (!t.plans[managerId]?.length) return fail("No plan is set. Read the repo's plan files, then call set_plan with their open items before starting a worker.");
       const me = await manager();
@@ -269,6 +270,11 @@ export function initTeam(window: () => BrowserWindow | null) {
         const dirty = (await runGit(from ?? folder, ["status", "--porcelain"])).output.trim();
         if (dirty && typeof made !== "string") warn = ` WARNING: you have ${dirty.split("\n").length} uncommitted file(s); the worker branched from your last commit and cannot see them. Commit them first if it needs them.`;
       }
+      // Claim the files the prompt names; tell the manager about running workers that claimed the same ones.
+      const files = pathsIn(prompt);
+      const clash = overlapsFor(id, files).filter((o) => busy(o.id));
+      claimFiles(id, files);
+      if (clash.length) warn += ` WARNING: overlaps running work: ${clash.map((o) => `${o.id} (${o.files.join(", ")})`).join("; ")}. Expect merge conflicts or tell one to wait.`;
       t.workers[id] = managerId;
       save();
       runs.set(id, { ...newRun(), folder, title });

@@ -1250,3 +1250,14 @@ test("wait_for is ready on the first event", async () => {
   assert.equal(waitReady(["a"], no, () => true, new Set(), 0), true); // newly waiting on approval
   assert.equal(waitReady(["a"], no, () => true, new Set(["a"]), 0), false); // was already waiting when the call began
 });
+
+test("worker budget drops as the allowance fills", async () => {
+  const { workerBudget, pathsIn, claimOverlaps } = await import("./pureFeatures.ts");
+  assert.equal(workerBudget(4, null), 4);
+  assert.equal(workerBudget(4, 50), 4);
+  assert.equal(workerBudget(4, 85), 2);
+  assert.equal(workerBudget(1, 85), 1);
+  assert.equal(workerBudget(4, 100), 1);
+  assert.deepEqual(pathsIn("Edit electron\\Team.ts and docs/FEATURES.md, then board.ts"), ["electron/team.ts", "docs/features.md", "board.ts"]);
+  assert.deepEqual(claimOverlaps({ a: ["x.ts", "y.ts"], b: ["z.ts"], me: ["x.ts"] }, "me", ["x.ts", "z.ts"]), [{ id: "a", files: ["x.ts"] }, { id: "b", files: ["z.ts"] }]);
+});

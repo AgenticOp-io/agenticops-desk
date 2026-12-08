@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { app } from "electron";
 import { writeJsonAtomic } from "./jsonStore";
 import { generateLocally } from "./localModel";
+import { claimOverlaps } from "./pureFeatures";
 
 const run = promisify(execFile);
 
@@ -88,6 +89,7 @@ export async function fiveLineSummary(text: string): Promise<string> {
 }
 
 export function recordEntry(folder: string, entry: BoardEntry) {
+  releaseClaims(entry.id);
   const b = load();
   const k = key(folder);
   const rest = (b[k] ?? []).filter((e) => e.id !== entry.id);
@@ -122,3 +124,14 @@ export function boardPreamble(folder: string, prompt: string): string {
     "\n\n"
   );
 }
+
+// Files each running worker said it would work on, in memory only (a restart ends the workers anyway).
+// Released when the worker files its board entry.
+const claims = new Map<string, string[]>();
+export function claimFiles(id: string, files: string[]) {
+  claims.set(id, files);
+}
+export function releaseClaims(id: string) {
+  claims.delete(id);
+}
+export const overlapsFor = (id: string, files: string[]) => claimOverlaps(Object.fromEntries(claims), id, files);
