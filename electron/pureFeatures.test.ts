@@ -25,6 +25,17 @@ test("worker report helpers: usage limit, model mismatch, evidence", async () =>
   assert.match(e, /tsc/);
 });
 
+test("messages to a busy worker queue in order, one per finished run", async () => {
+  const { enqueueMessage, dequeueMessage } = await import("./pureFeatures.ts");
+  const q = new Map<string, { text: string; model?: string }[]>();
+  assert.equal(dequeueMessage(q, "w"), undefined);
+  enqueueMessage(q, "w", { text: "a" });
+  enqueueMessage(q, "w", { text: "b", model: "m" });
+  assert.deepEqual(dequeueMessage(q, "w"), { text: "a" });
+  assert.deepEqual(dequeueMessage(q, "w"), { text: "b", model: "m" });
+  assert.equal(q.has("w"), false);
+});
+
 test("a cli prompt fails instead of waiting outside the window", async () => {
   const { cliPromptEnv } = await import("./pureFeatures.ts");
   const env = cliPromptEnv();

@@ -1917,6 +1917,18 @@ export function evidenceBlock(capsules: Capsule[]): string {
   ].join("\n");
 }
 
+// Messages a manager sent to a worker that was mid-run; they go out one at a time, each when the run before it ends.
+export type QueuedMessage = { text: string; model?: string };
+export function enqueueMessage(q: Map<string, QueuedMessage[]>, id: string, m: QueuedMessage): void {
+  q.set(id, [...(q.get(id) ?? []), m]);
+}
+export function dequeueMessage(q: Map<string, QueuedMessage[]>, id: string): QueuedMessage | undefined {
+  const [first, ...rest] = q.get(id) ?? [];
+  if (rest.length) q.set(id, rest);
+  else q.delete(id);
+  return first;
+}
+
 export function isCustomProviderId(id: string): boolean {
   return /^u[a-z0-9]{4,12}$/.test(id);
 }

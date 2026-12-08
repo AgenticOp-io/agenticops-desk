@@ -3,16 +3,16 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { z } from "zod";
-import { autoLive } from "./autoRoute";
+import { autoLive, cancelAuto } from "./autoRoute";
 import { boardFor, boardPreamble, claimFiles, fiveLineSummary, filesTouched, overlapsFor, recordEntry } from "./board";
 import { capsulesBrief, capsulesOf } from "./capsules";
-import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers } from "./claude";
+import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers, stopClaude } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { generateLocally } from "./localModel";
-import { USAGE_LIMIT_NOTE, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady, workerBudget } from "./pureFeatures";
+import { USAGE_LIMIT_NOTE, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady, workerBudget } from "./pureFeatures";
 import { fiveHourWindow } from "./usageLog";
 import { saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
@@ -142,6 +142,7 @@ const newRun = (requested?: string) => ({ done: false, at: Date.now(), text: "",
 function ended(id: string): boolean {
   // Auto swallows a failed AI's "done" and hands over to the next one; idle in between is not finished.
   if (autoLive(id)) return false;
+  if (queued.has(id)) return false; // a queued message is still to run
   const run = runs.get(id);
   const running = chatState(id).running;
   if (running && run) run.started = true;
@@ -152,6 +153,8 @@ function ended(id: string): boolean {
 const settled = new Set<() => void>();
 // What workers told their manager (tell_manager), until the manager's next wait_for hands it over.
 const inbox = new Map<string, string[]>();
+// send_to_chat messages waiting for a worker's current run to end.
+const queued = new Map<string, QueuedMessage[]>();
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (text: string) => ({ ...ok(text), isError: true });
@@ -194,6 +197,16 @@ export function initTeam(window: () => BrowserWindow | null) {
       });
     }
     if (event.chatId && event.kind === "done" && load().managers.includes(event.chatId)) void wrapUp(event.chatId);
+    if (event.chatId && event.kind === "done") {
+      const id = event.chatId;
+      const next = dequeueMessage(queued, id);
+      if (next) {
+        // The run that just ended is not the result the manager is waiting for: start a fresh one for the queued message.
+        runs.set(id, newRun(next.model ?? runs.get(id)?.requested));
+        setTimeout(() => getWindow?.()?.webContents.send("team:send", { id, text: next.text, model: next.model }), 500);
+        return;
+      }
+    }
     const run = event.chatId ? runs.get(event.chatId) : undefined;
     if (!run) return;
     run.started = true;
@@ -396,7 +409,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "send_to_chat",
-        "Send a follow-up message to one of your workers. If it is still running, the message steers the current run. " +
+        "Send a follow-up message to one of your workers. If it is still running, the message waits until that run ends, then runs next (it does not cut the run off). " +
           "The worker keeps its conversation, so this beats starting a new worker. Set model to switch it: move up a tier " +
           "when its result is wrong, incomplete, or it is stuck; move down for easy leftover work; move to another provider " +
           "when one hits a usage limit.",
@@ -408,9 +421,12 @@ export function initTeam(window: () => BrowserWindow | null) {
         async (args) => {
           if (!mine(args.chat_id)) return fail("You can only message workers you started.");
           if (args.model && !models.some((m) => m.value === args.model)) return fail(`Unknown model "${args.model}". Choose one of: ${menu}`);
-          // A running worker takes the message as a steer on its current run, which can't change model.
-          if (args.model && chatState(args.chat_id).running) return fail("That worker is still running. Call wait_for first, then switch its model.");
-          if (!chatState(args.chat_id).running) runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested));
+          // A running worker is not interrupted: the message waits for the current run to end (see onChatEvent).
+          if (busy(args.chat_id)) {
+            enqueueMessage(queued, args.chat_id, { text: args.message, model: args.model });
+            return ok(`Queued: it runs when the worker's current run ends${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
+          }
+          runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested));
           if (!post("team:send", { id: args.chat_id, text: args.message, model: args.model })) return fail("The app window is closed.");
           return ok(`Sent${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
         },
@@ -494,6 +510,11 @@ export function initTeam(window: () => BrowserWindow | null) {
           if (!ids.length) return fail("None of those are your workers.");
           const notes: string[] = [];
           for (const id of ids) {
+            // Closing means done with it: drop queued messages and really stop a live run (kills the process), then retire.
+            queued.delete(id);
+            cancelAuto(id);
+            stopClaude(getWindow?.() ?? null, id);
+            runs.set(id, { ...(runs.get(id) ?? newRun()), done: true, collected: true });
             const note = await retireWorker(managerId, id, t);
             if (note) notes.push(`${id}: ${note}`);
           }
