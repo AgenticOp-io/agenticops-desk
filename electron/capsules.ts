@@ -196,6 +196,8 @@ export function capsulesBrief(chatId: string): string {
   return capsuleBrief(load()[chatId] ?? [], digestFile);
 }
 
+export const capsulesOf = (chatId: string): Capsule[] => load()[chatId] ?? [];
+
 export function forgetCapsules(chatId: string) {
   const all = load();
   if (!all[chatId]) return;

@@ -1891,6 +1891,32 @@ export function managerStuck(recent: string[], fingerprint: string, workersMoved
   return !workersMoved && recent.includes(fingerprint);
 }
 
+// A worker whose last words say it hit a usage limit or ran out of credits did not finish its task.
+export function usageLimitHit(text: string): boolean {
+  return /hit your \d+-hour limit|usage limit|out of (extra )?(usage|credits)|credit balance is too low|limit reached/i.test(text);
+}
+
+export const USAGE_LIMIT_NOTE =
+  "FAILED: this worker was stopped by a usage limit, so its task is not done. Park it and restart it with send_to_chat after the limit resets, or move the work to another worker on a different model.";
+
+// Non-empty when the model the worker really ran on is not the one asked for at start_chat.
+export function modelMismatch(requested: string | undefined, actual: string | undefined): string {
+  if (!requested || !actual || requested === actual) return "";
+  return `WARNING: asked for ${requested} but this worker ran on ${actual}.`;
+}
+
+// What the manager can check without trusting the worker's prose: files, checks that passed (exit 0), and the gap.
+export function evidenceBlock(capsules: Capsule[]): string {
+  const files = [...new Set(capsules.flatMap((c) => c.files.map((f) => f.path)))];
+  const checks = [...new Set(capsules.flatMap((c) => c.gates))];
+  return [
+    "Evidence:",
+    `- Files changed: ${files.length ? files.join(", ") : "none recorded"}`,
+    `- Checks run (exit code 0): ${checks.length ? checks.join(", ") : "none recorded"}`,
+    `- Not verified: ${checks.length ? "anything those checks do not cover; failed checks are not recorded" : "everything; no passing check was recorded"}`,
+  ].join("\n");
+}
+
 export function isCustomProviderId(id: string): boolean {
   return /^u[a-z0-9]{4,12}$/.test(id);
 }
