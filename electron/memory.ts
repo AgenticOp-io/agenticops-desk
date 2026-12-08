@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -191,7 +191,27 @@ function readIndex(dir: string) {
   }
 }
 
+// A chat that ends with work left saves it here; the next run's system prompt shows it. Empty list removes the file.
+const OPEN_WORK = "open-work.md";
+export function saveOpenWork(workspace: string, items: string[]) {
+  const dir = memoryDirs(workspace).project;
+  const file = path.join(dir, OPEN_WORK);
+  try {
+    if (!items.length) return void rmSync(file, { force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, `---\nname: open-work\ndescription: unfinished items from the last manager chat\ntype: project\n---\n${items.map((i) => `- ${i}`).join("\n")}\n`, "utf8");
+  } catch (err) {
+    console.error("open work not saved", err);
+  }
+}
+
 function instructions(dirs: ReturnType<typeof memoryDirs>, workspace: string) {
+  let open = "";
+  try {
+    open = readFileSync(path.join(dirs.project, OPEN_WORK), "utf8").replace(/^---[\s\S]*?---\n/, "").trim();
+  } catch {
+    // none saved
+  }
   return `# Persistent memory (AgenticOps Desk)
 
 You have a long-term memory that survives across every chat, session and restart. Use it so you get better
@@ -251,7 +271,7 @@ ${readIndex(dirs.global) || "(empty)"}
 
 ${dirs.org ? `## Organization (${dirs.orgName}) memory index\n${readIndex(dirs.org) || "(empty)"}\n\n` : ""}## Project memory index
 ${readIndex(dirs.project) || "(empty)"}
-`;
+${open ? `\n## Open work left by the last manager chat (${path.join(dirs.project, OPEN_WORK)}; delete lines as they are done)\n${open}\n` : ""}`;
 }
 
 // Prepares both memory folders and returns the system-prompt addendum for this run.
