@@ -11,6 +11,19 @@ test("a manager is stuck only when it repeats itself and its workers are idle", 
   assert.equal(managerStuck(["Reading a.ts"], "Editing b.ts", false), false); // doing something new
 });
 
+test("worker report helpers: usage limit, model mismatch, evidence", async () => {
+  const { usageLimitHit, modelMismatch, evidenceBlock } = await import("./pureFeatures.ts");
+  assert.equal(usageLimitHit("You've hit your 5-hour limit"), true);
+  assert.equal(usageLimitHit("Done, all tests pass"), false);
+  assert.equal(modelMismatch("a", "a"), "");
+  assert.equal(modelMismatch("", "b"), "");
+  assert.match(modelMismatch("a", "b"), /asked for a but .* b/);
+  assert.match(evidenceBlock([]), /none recorded[\s\S]*no passing check/);
+  const e = evidenceBlock([{ at: 1, request: "", outcome: "x", gates: ["tsc"], files: [{ path: "a.ts", digest: null }] }]);
+  assert.match(e, /Files changed: a\.ts/);
+  assert.match(e, /tsc/);
+});
+
 test("a cli prompt fails instead of waiting outside the window", async () => {
   const { cliPromptEnv } = await import("./pureFeatures.ts");
   const env = cliPromptEnv();

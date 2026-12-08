@@ -4,13 +4,13 @@ import path from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { autoLive } from "./autoRoute";
-import { capsulesBrief } from "./capsules";
+import { capsulesBrief, capsulesOf } from "./capsules";
 import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
-import { managerStuck } from "./pureFeatures";
+import { USAGE_LIMIT_NOTE, evidenceBlock, managerStuck, modelMismatch, usageLimitHit } from "./pureFeatures";
 import { loadSettings } from "./settings";
 import { createWorktree, removeWorktree } from "./worktrees";
 
@@ -108,8 +108,8 @@ export function setManager(chatId: string, on: boolean, repos: string[] = []): T
 // Each worker's run since the manager last started or messaged it. `collected` is set once the manager
 // has read the result through wait_for, which makes the worker eligible for cleanup (its worktree and
 // roster entry are released — the chat itself is left for review).
-const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string }>();
-const newRun = () => ({ done: false, at: Date.now(), text: "" });
+const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string; requested?: string }>();
+const newRun = (requested?: string) => ({ done: false, at: Date.now(), text: "", requested });
 // Over when the run said "done", or it ran and stopped without one (stopped or failed). Not over while the
 // window has yet to start it: chatState is idle in that gap, which must not read as finished.
 function ended(id: string): boolean {
@@ -233,7 +233,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       }
       t.workers[id] = managerId;
       save();
-      runs.set(id, newRun());
+      runs.set(id, newRun(useModel));
       const order = {
         id, managerId, title, prompt, model: useModel,
         ...(folder === me.projectPath ? {} : { folder, projectId: project?.id, projectName: project?.name ?? path.basename(folder), slug: project?.slug }),
@@ -334,7 +334,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           if (args.model && !models.some((m) => m.value === args.model)) return fail(`Unknown model "${args.model}". Choose one of: ${menu}`);
           // A running worker takes the message as a steer on its current run, which can't change model.
           if (args.model && chatState(args.chat_id).running) return fail("That worker is still running. Call wait_for first, then switch its model.");
-          if (!chatState(args.chat_id).running) runs.set(args.chat_id, newRun());
+          if (!chatState(args.chat_id).running) runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested));
           if (!post("team:send", { id: args.chat_id, text: args.message, model: args.model })) return fail("The app window is closed.");
           return ok(`Sent${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
         },
@@ -468,10 +468,14 @@ export function initTeam(window: () => BrowserWindow | null) {
                 const answer = (lastAnswer(id) || runs.get(id)?.text || "").slice(-TEXT_KEEP).trim();
                 const verified = capsulesBrief(id).slice(-1500).trim();
                 const c = known.get(id);
+                const limited = finished(id) && usageLimitHit(answer.slice(-600));
                 return [
-                  `## ${c?.title ?? id} (${id}): ${state}, on ${c?.model || "the default model"}`,
+                  `## ${c?.title ?? id} (${id}): ${limited ? "FAILED (usage limit)" : state}, on ${c?.model || "the default model"}`,
+                  limited && USAGE_LIMIT_NOTE,
+                  modelMismatch(run?.requested, c?.model),
                   answer || "(no answer yet)",
                   verified && `Verified runs:\n${verified}`,
+                  finished(id) && evidenceBlock(capsulesOf(id)),
                 ]
                   .filter(Boolean)
                   .join("\n");
