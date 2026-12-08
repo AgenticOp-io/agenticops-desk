@@ -31,6 +31,7 @@ import {
   matchLocalRepos,
   matchSyncedProjects,
   mergeDeleted,
+  dropStaleTombstones,
   mergeProjects,
   mergeThreads,
   oneAtATime,
@@ -392,8 +393,8 @@ async function doSync(): Promise<SyncView> {
       const incomingChats = asChats(await readJson(path.join(dir, "chats.json"), []));
       const incomingDeleted = asDeleted(await readJson(path.join(dir, "deleted.json"), []));
       const projects = mergeProjects(incomingProjects.filter((project) => !slice.merged[project.id]), localProjects);
-      const deleted = mergeDeleted(slice.deleted, incomingDeleted);
       const previous = new Map(slice.chats.map((chat) => [chat.id, chat.updatedAt ?? 0]));
+      const deleted = dropStaleTombstones(mergeDeleted(slice.deleted, incomingDeleted), previous);
       const merged = mergeChats(
         slice.chats.map(chatToSync),
         [...incomingChats, ...archived.map(chatToSync)],
@@ -679,8 +680,8 @@ async function syncProjectBranches(): Promise<string> {
       const ready = await ensureRepo(dir, project.remotes.at(-1)!, CHAT_BRANCH);
       if (!ready.ok) return ready.output;
       const incoming = asChats(await readJson(path.join(dir, "chats.json"), [])).filter((c) => c.projectId === project.id);
-      const deleted = asDeleted(await readJson(path.join(dir, "deleted.json"), []));
       const previous = new Map(mine.map((c) => [c.id, c.updatedAt ?? 0]));
+      const deleted = dropStaleTombstones(asDeleted(await readJson(path.join(dir, "deleted.json"), [])), previous);
       const merged = mergeChats(mine.map(chatToSync), incoming, deleted);
       await importSyncedLibrary(merged.map(chatFromSync), deleted);
       await mergeThreadFiles(dir, merged, previous, deleted);
