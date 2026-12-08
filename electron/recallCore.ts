@@ -17,7 +17,13 @@ export function ownWords(user: string): string {
     : user.startsWith("This run was compacted") ? (user.match(/\nRequest:\n([\s\S]*?)(?:\n\n|$)/)?.[1] ?? user).trim()
     : user.trim();
   // The git-state packet (gather.ts; "Local findings" in older builds) sits before the message, ended by a blank line.
-  return /^(Git state \(|Local findings \()/.test(words) && words.includes("\n\n") ? words.slice(words.indexOf("\n\n") + 2).trim() : words;
+  const bare = /^(Git state \(|Local findings \()/.test(words) && words.includes("\n\n") ? words.slice(words.indexOf("\n\n") + 2).trim() : words;
+  // shortcut: the auto-looked-up memory block has no end marker; take everything after its last "Memory note:" paragraph
+  // (notes with blank lines inside will leak a little), upgrade if the app starts writing an end marker.
+  if (!bare.startsWith("Looked up automatically")) return bare;
+  const paras = bare.split("\n\n");
+  const last = paras.map((p) => p.startsWith("Memory note:")).lastIndexOf(true);
+  return (last >= 0 && last + 1 < paras.length ? paras.slice(last + 1).join("\n\n") : bare).trim();
 }
 
 export function toPiece(x: { src: string; file: string; at: number; user: string; assistant: string }): Piece {

@@ -1,4 +1,4 @@
-import type { ChildProcess } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -30,7 +30,15 @@ function contentSecurityPolicy(): Plugin {
   };
 }
 
-type Startup = () => Promise<void>;
+function gitCommit() {
+  try {
+    return execFileSync("git", ["rev-parse", "--short=8", "HEAD"], { encoding: "utf8" }).trim() || "dev";
+  } catch {
+    return "dev";
+  }
+}
+
+type Startup =() => Promise<void>;
 const electronApp = () => (process as NodeJS.Process & { electronApp?: ChildProcess }).electronApp;
 
 async function start(startup: Startup) {
@@ -69,6 +77,7 @@ export default defineConfig({
         vite: {
           // Installers do not carry the agent SDK; the app downloads exactly this version (claudeBinary.ts).
           define: {
+            __BUILD_COMMIT__: JSON.stringify(gitCommit()),
             __AGENT_SDK_VERSION__: JSON.stringify(
               JSON.parse(readFileSync("node_modules/@anthropic-ai/claude-agent-sdk/package.json", "utf8")).version,
             ),

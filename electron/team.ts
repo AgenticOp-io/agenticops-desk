@@ -14,7 +14,9 @@ import { listLibraryProjects, rememberedChats } from "./library";
 import { generateLocally } from "./localModel";
 import { managerStuck, statusPrompt, waitReady } from "./pureFeatures";
 import { loadSettings } from "./settings";
-import { createWorktree, removeWorktree, worktreeCwd, worktreeFor } from "./worktrees";
+import { execFile } from "node:child_process";
+import { runGit } from "./features";
+import { createWorktree, linkModules, mergeWorktree, removeWorktree, unmergedWork, worktreeCwd, worktreeFor } from "./worktrees";
 
 // A manager chat gets "desk" tools to start, message and wait on worker chats. The window creates each worker
 // as an ordinary chat, so it shows in the sidebar, Waiting on you and Chat status like any other, and its
@@ -37,6 +39,13 @@ const WAIT_MS = 20 * 60_000;
 const TEXT_KEEP = 3000;
 // The window creates a worker's chat after start_chat returns; if no run shows up in this long, it never started.
 const START_MS = 60_000;
+
+// Runs a project command (npx and npm are .cmd files on Windows, hence the shell) and keeps its exit code.
+const check = (cmd: string, args: string[], cwd: string, timeout: number) =>
+  new Promise<{ ok: boolean; code: number; output: string }>((resolve) =>
+    execFile(cmd, args, { cwd, timeout, windowsHide: true, shell: true, maxBuffer: 10_000_000 }, (err, out, errOut) =>
+      resolve({ ok: !err, code: err ? (typeof err.code === "number" ? err.code : 1) : 0, output: `${out}${errOut}`.trim() })),
+  );
 
 let team: Team | null = null;
 const file = () => path.join(app.getPath("userData"), "team.json");
@@ -88,13 +97,15 @@ async function retireWorker(managerId: string, id: string, t: Team): Promise<str
   if (t.workers[id] !== managerId) return "";
   if (!ended(id)) return "";
   if (!runs.get(id)?.collected) return "";
+  // Unmerged work keeps the worker on the roster, so plan_done still sees it until merge_worker has run.
+  const removed = await removeWorktree(id, false);
+  if (!removed.ok) return `${removed.note} Call merge_worker, then close_worker again.`;
   delete t.workers[id];
   save();
   runs.delete(id);
   const w = getWindow?.();
   if (w && !w.isDestroyed()) w.webContents.send("team:retired", id); // the window archives the chat
-  const removed = await removeWorktree(id, false);
-  return removed.ok ? "" : removed.note;
+  return "";
 }
 
 export function setManager(chatId: string, on: boolean, repos: string[] = []): Team | string {
@@ -248,9 +259,15 @@ export function initTeam(window: () => BrowserWindow | null) {
       const useModel = model ?? me.model ?? "";
       const id = randomUUID();
       let where = `the project folder ${folder}`;
+      // A worker branches from what the manager has now (its own worktree's HEAD), not the old main checkout.
+      const mgrTree = folder === me.projectPath ? await worktreeFor(managerId, folder) : null;
+      const from = mgrTree ? worktreeCwd(mgrTree) : undefined;
+      let warn = "";
       if (worktree) {
-        const made = await createWorktree(id, folder);
+        const made = await createWorktree(id, folder, from);
         where = typeof made === "string" ? `${where} (no worktree: ${made})` : `its own worktree of ${folder}`;
+        const dirty = (await runGit(from ?? folder, ["status", "--porcelain"])).output.trim();
+        if (dirty && typeof made !== "string") warn = ` WARNING: you have ${dirty.split("\n").length} uncommitted file(s); the worker branched from your last commit and cannot see them. Commit them first if it needs them.`;
       }
       t.workers[id] = managerId;
       save();
@@ -265,7 +282,7 @@ export function initTeam(window: () => BrowserWindow | null) {
         save();
         return fail("The app window is closed, so no chat could start.");
       }
-      return ok(`Started worker ${id} ("${title}") on ${useModel || "the default model"} in ${where}. Call wait_for with its id to get the result.`);
+      return ok(`Started worker ${id} ("${title}") on ${useModel || "the default model"} in ${where}. Call wait_for with its id to get the result.${warn}`);
     };
 
     const tools = [
@@ -299,6 +316,10 @@ export function initTeam(window: () => BrowserWindow | null) {
         async (args) => {
           const s = t.plans[managerId]?.[args.step - 1];
           if (!s) return fail("No such step.");
+          for (const id of Object.keys(t.workers).filter(mine)) {
+            const left = await unmergedWork(id);
+            if (left) return fail(`Worker ${id} has ${left}. Call merge_worker on it first.`);
+          }
           s.done = true;
           nudges.delete(managerId);
           traces.delete(managerId);
@@ -457,6 +478,27 @@ export function initTeam(window: () => BrowserWindow | null) {
             if (note) notes.push(`${id}: ${note}`);
           }
           return ok(notes.length ? `Closed, with notes:\n${notes.join("\n")}` : "Closed those workers.");
+        },
+      ),
+      tool(
+        "merge_worker",
+        "Merge a finished worker's branch into your own branch, then run tsc and the tests on the result. Reports conflicting files (the merge is undone then). plan_done refuses while a worker's branch is unmerged.",
+        { chat_id: z.string() },
+        async (args) => {
+          if (!mine(args.chat_id)) return fail("You can only merge workers you started.");
+          if (!ended(args.chat_id)) return fail("That worker is still running. Call wait_for first.");
+          const tree = await worktreeFor(args.chat_id);
+          if (!tree) return fail("That worker has no worktree to merge (it worked in the project folder).");
+          const merged = await mergeWorktree(args.chat_id);
+          if (!merged.ok) return fail(merged.note);
+          const dir = tree.into ?? tree.base;
+          await linkModules(dir);
+          const tsc = await check("npx", ["tsc", "--noEmit"], dir, 600_000);
+          const tests = await check("npm", ["test"], dir, 600_000);
+          const tail = (o: string) => o.split("\n").slice(-15).join("\n");
+          const code = (r: { ok: boolean; code: number }) => (r.ok ? "passed" : `FAILED (exit ${r.code})`);
+          const text = `${merged.note}\nnpx tsc --noEmit: ${code(tsc)}\n${tsc.ok ? "" : `${tail(tsc.output)}\n`}npm test: ${code(tests)}\n${tests.ok ? "" : tail(tests.output)}`;
+          return tsc.ok && tests.ok ? ok(text) : fail(`${text}\nThe merge is kept; fix the failures or send_to_chat the worker.`);
         },
       ),
       tool(

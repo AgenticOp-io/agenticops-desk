@@ -33,6 +33,7 @@ test("continue and compact prompts keep only the user's own words", async () => 
   assert.equal(ownWords("This run was compacted so the earlier tool output is not sent again.\n\nRequest:\nadd recall\n\nSteps already taken:\nx"), "add recall");
   assert.equal(ownWords("  plain ask "), "plain ask");
   assert.equal(ownWords("Git state (from the app, not a summary):\nstatus:\n## main\ndiff:\n a.ts | 2 +-\n\nship it"), "ship it");
+  assert.equal(ownWords("Git state (from the app, not a summary):\nstatus:\n## x\n\nLooked up automatically on this computer, may or may not apply:\n\nMemory note:\nold fact\n\nMemory note:\nmore\n\nfix the index"), "fix the index");
   assert.equal(ownWords("Reply to the user's new message:\n\nLocal findings (trust this):\nstatus:\n## x\n\nfix sync"), "fix sync");
 });
 

@@ -4,8 +4,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
+import { buildLabel } from "./buildInfo";
 import { claudeMemoryDir } from "./memoryPath";
 import { cliPromptEnv, ownerFromRemote } from "./pureFeatures";
+import { ownWords } from "./recallCore";
 
 // Claude's long-term memory: plain markdown files that outlive every chat, CLI session and app restart.
 // global/ holds what applies everywhere (who the user is, how they like to work); projects/<slug>/ holds
@@ -100,7 +102,8 @@ async function firstPrompt(file: string): Promise<string> {
         const msg = JSON.parse(line)?.message;
         if (msg?.role !== "user") continue;
         const text = typeof msg.content === "string" ? msg.content : (msg.content ?? []).find((b: { type: string }) => b.type === "text")?.text;
-        if (text && !text.startsWith("<")) return text.replace(/\s+/g, " ").trim().slice(0, 160);
+        const own = text && !text.startsWith("<") ? ownWords(text) : "";
+        if (own) return own.replace(/\s+/g, " ").trim().slice(0, 160);
       } catch {
         // cut-off last line of the 64 KB slice, or a non-JSON line
       }
@@ -240,6 +243,8 @@ Earlier chats: every past chat is a .jsonl transcript in a folder under ${path.j
 call the recall tool (mcp__ops__recall) first: it searches every past chat by meaning and keywords. Grep the
 transcripts only if recall is unavailable or comes back empty, and never ask before trying both. ${path.join(dirs.project, CHAT_INDEX)} lists every past chat of this project
 (date, first prompt, transcript path): search it first. At the end of a chat, save any list of open work as a memory.
+
+Running build: AgenticOps Desk ${buildLabel()}. It can differ from the repo checkout you are editing.
 
 ## Global memory index
 ${readIndex(dirs.global) || "(empty)"}

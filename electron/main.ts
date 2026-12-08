@@ -100,6 +100,7 @@ import { brainState, decideSuggestion, writeMemories } from "./memoryBrain";
 import { localModelStatus, pendingSetupFile, relievePressure, setupLocalModel, type LocalModelStatus } from "./localModel";
 import { stopPythons, watchPythons } from "./resourceGuard";
 import { carryProjectMemory, memoryDirs } from "./memory";
+import { windowTitle } from "./buildInfo";
 import { convertCursorChats, readConvertReport, removeCursorFolders, reviewCursorRemoval, type ConvertReport } from "./cursorConvert";
 import { canInstallUpdate, confirmPatch, installFullUpdate, updateCode } from "./patcher";
 import { createWorktree, mergeWorktree, removeWorktree, worktreeCwd, worktreeFor } from "./worktrees";
@@ -352,7 +353,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: "#181818",
-    title: "AgenticOps Desk",
+    title: windowTitle(),
     icon: path.join(__dirname, "../build/icon.png"),
     autoHideMenuBar: true,
     show: false,
@@ -366,6 +367,8 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  // The page's own <title> would replace the build label.
+  win.on("page-title-updated", (e) => e.preventDefault());
   win.once("ready-to-show", () => {
     win?.show();
     void confirmPatch();
@@ -439,7 +442,7 @@ function restartWhenIdle() {
   if (restartTimer) return;
   const check = () => {
     if (liveRunCount() > 0) {
-      if (win && !win.isDestroyed()) win.setTitle("AgenticOps Desk (new code loads when running chats finish)");
+      if (win && !win.isDestroyed()) win.setTitle(windowTitle("(new code loads when running chats finish)"));
       return;
     }
     if (restartTimer) clearInterval(restartTimer);
@@ -1657,7 +1660,7 @@ async function checkAndPatch() {
   const info = await checkForUpdate();
   latestRelease = info.latest;
   const patch = await updateCode(info.latest);
-  if (patch.ready && win && !win.isDestroyed()) win.setTitle("AgenticOps Desk (update ready, restart to load it)");
+  if (patch.ready && win && !win.isDestroyed()) win.setTitle(windowTitle("(update ready, restart to load it)"));
   return { ...info, patch, canInstall: !patch.ready && Boolean(info.latest) && canInstallUpdate() };
 }
 ipcMain.handle("updates:check", () => checkAndPatch());
