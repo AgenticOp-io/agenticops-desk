@@ -1734,6 +1734,12 @@ export function mergeDeleted(a: Record<string, number>, b: Record<string, number
   return Object.fromEntries(out);
 }
 
+// A deletion older than the chat's local update is stale: the chat was used after it. Drop those before merging,
+// or mergeChats hides a live chat for a round and the tombstone vanishes only afterwards.
+export function dropStaleTombstones(deleted: Record<string, number>, localUpdatedAt: Map<string, number>): Record<string, number> {
+  return Object.fromEntries(Object.entries(deleted).filter(([id, at]) => at >= (localUpdatedAt.get(id) ?? 0)));
+}
+
 // Accepts the older deleted.json shape (a plain list of ids) for backward compatibility.
 export function asDeleted(raw: unknown): Record<string, number> {
   if (Array.isArray(raw)) {

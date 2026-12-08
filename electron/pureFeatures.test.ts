@@ -538,6 +538,9 @@ test("a git remote has one key on every computer", async () => {
   assert.equal(merged[0].projectId, "p1");
   assert.deepEqual(mergeChats([older], [newer], { a: 1 }), []);
   assert.deepEqual(mergeDeleted({ a: 1 }, { a: 2, b: 3 }), { a: 2, b: 3 });
+  const { dropStaleTombstones } = await import("./pureFeatures.ts");
+  // Chat "a" was used locally at 5, after the deletion at 2: the tombstone goes, the chat stays. "b" stays deleted.
+  assert.deepEqual(dropStaleTombstones({ a: 2, b: 3 }, new Map([["a", 5], ["b", 1]])), { b: 3 });
   assert.deepEqual(Object.keys(asDeleted(["a", "b"])).sort(), ["a", "b"]);
   const projects = mergeProjects(
     [{ id: "p1", remotes: ["https://github.com/O/R.git"], name: "R" }],
