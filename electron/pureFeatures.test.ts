@@ -23,6 +23,18 @@ test("worker report helpers: usage limit, model mismatch, evidence", async () =>
   const e = evidenceBlock([{ at: 1, request: "", outcome: "x", gates: ["tsc"], files: [{ path: "a.ts", digest: null }] }]);
   assert.match(e, /Files changed: a\.ts/);
   assert.match(e, /tsc/);
+  assert.equal(modelMismatch("auto", "claude-sonnet-5-5"), "");
+  assert.equal(modelMismatch("sonnet", "claude-sonnet-5-5"), "");
+  assert.match(modelMismatch("opus", "claude-sonnet-5-5"), /WARNING/);
+  const f = evidenceBlock([{ at: 1, request: "", outcome: "x", gates: [], failed: ["tsc (exit 2)"], files: [] }]);
+  assert.match(f, /FAILED checks[^\n]*tsc \(exit 2\)/);
+});
+
+test("gateExit reports the exit code", async () => {
+  const { gateExit } = await import("./pureFeatures.ts");
+  assert.equal(gateExit({ content: "x\n[exit code: 2]" }), "2");
+  assert.equal(gateExit({ content: "ok" }), "0");
+  assert.equal(gateExit({ is_error: true, content: "" }), "error");
 });
 
 test("messages to a busy worker queue in order, one per finished run", async () => {

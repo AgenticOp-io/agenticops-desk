@@ -46,12 +46,13 @@ export function digestFile(p: string): string | null {
   }
 }
 
-export function recordCapsule(chatId: string, run: { request: string; outcome: string; gates: string[]; files: string[] }): Capsule | null {
+export function recordCapsule(chatId: string, run: { request: string; outcome: string; gates: string[]; failed?: string[]; files: string[] }): Capsule | null {
   const capsule = makeCapsule({
     at: Date.now(),
     request: run.request,
     outcome: run.outcome,
     gates: run.gates,
+    failed: run.failed,
     files: run.files.map((p) => ({ path: p, digest: digestFile(p) })),
   });
   if (!capsule) return null;

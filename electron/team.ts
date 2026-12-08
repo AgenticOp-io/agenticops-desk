@@ -13,7 +13,7 @@ import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { generateLocally } from "./localModel";
 import { USAGE_LIMIT_NOTE, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady, workerBudget } from "./pureFeatures";
-import { fiveHourWindow } from "./usageLog";
+import { worstWindow } from "./usageLog";
 import { saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
@@ -236,7 +236,7 @@ export function initTeam(window: () => BrowserWindow | null) {
     }
     if (!t.managers.includes(managerId)) return null;
     const { tool, createSdkMcpServer } = await loadAgentSdk();
-    const maxRunning = async () => workerBudget((await loadSettings()).maxWorkers, fiveHourWindow()?.percent ?? null);
+    const maxRunning = async () => workerBudget((await loadSettings()).maxWorkers, worstWindow()?.percent ?? null);
     const mine = (id: string) => t.workers[id] === managerId;
     const busy = (id: string) => !ended(id);
     // Retire finished-and-collected workers before each tool call, so the roster only ever holds live work.
@@ -299,8 +299,8 @@ export function initTeam(window: () => BrowserWindow | null) {
       }
       // Claim the files the prompt names; tell the manager about running workers that claimed the same ones.
       const files = pathsIn(prompt);
-      const clash = overlapsFor(id, files).filter((o) => busy(o.id));
-      claimFiles(id, files);
+      const clash = overlapsFor(id, folder, files).filter((o) => busy(o.id));
+      claimFiles(id, folder, files);
       if (clash.length) warn += ` WARNING: overlaps running work: ${clash.map((o) => `${o.id} (${o.files.join(", ")})`).join("; ")}. Expect merge conflicts or tell one to wait.`;
       t.workers[id] = managerId;
       save();

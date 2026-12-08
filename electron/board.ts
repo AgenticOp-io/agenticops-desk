@@ -127,11 +127,14 @@ export function boardPreamble(folder: string, prompt: string): string {
 
 // Files each running worker said it would work on, in memory only (a restart ends the workers anyway).
 // Released when the worker files its board entry.
+// Keyed by repo folder too, so the same file name in two repos is not a clash.
 const claims = new Map<string, string[]>();
-export function claimFiles(id: string, files: string[]) {
-  claims.set(id, files);
+const scoped = (folder: string, files: string[]) => files.map((f) => `${folder.toLowerCase()}|${f}`);
+export function claimFiles(id: string, folder: string, files: string[]) {
+  claims.set(id, scoped(folder, files));
 }
 export function releaseClaims(id: string) {
   claims.delete(id);
 }
-export const overlapsFor = (id: string, files: string[]) => claimOverlaps(Object.fromEntries(claims), id, files);
+export const overlapsFor = (id: string, folder: string, files: string[]) =>
+  claimOverlaps(Object.fromEntries(claims), id, scoped(folder, files)).map((o) => ({ id: o.id, files: o.files.map((f) => f.slice(f.indexOf("|") + 1)) }));

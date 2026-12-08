@@ -667,6 +667,7 @@ export type Capsule = {
   request: string;
   outcome: string;
   gates: string[];
+  failed?: string[]; // checks that failed, as "tsc (exit 2)"
   files: { path: string; digest: string | null }[];
 };
 
@@ -685,7 +686,12 @@ export function gateCommand(name: string, input: unknown): string | null {
 // Did a check's tool result pass? Wrapped commands always "succeed" and report the real code as "[exit code: N]".
 // shortcut: a chain like "tsc; npm test" reports only its last exit code; parse per command if that misleads.
 export function gatePassed(result: { is_error?: boolean; content?: unknown }): boolean {
-  if (result.is_error === true) return false;
+  return gateExit(result) === "0";
+}
+
+// The exit code a check reported: "0" passed, a number string failed, "error" when the tool itself errored.
+export function gateExit(result: { is_error?: boolean; content?: unknown }): string {
+  if (result.is_error === true) return "error";
   const c = result.content;
   const text =
     typeof c === "string"
@@ -694,7 +700,7 @@ export function gatePassed(result: { is_error?: boolean; content?: unknown }): b
         ? c.map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "")).join("\n")
         : "";
   const codes = [...text.matchAll(/\[exit code: (-?\d+)\]/g)];
-  return !codes.length || codes[codes.length - 1][1] === "0";
+  return codes.length ? codes[codes.length - 1][1] : "0";
 }
 
 const clipText = (text: string, n: number) => {
@@ -707,14 +713,16 @@ export function makeCapsule(input: {
   request: string;
   outcome: string;
   gates: string[];
+  failed?: string[];
   files: { path: string; digest: string | null }[];
 }): Capsule | null {
-  if (!input.gates.length || !input.outcome.trim()) return null;
+  if ((!input.gates.length && !input.failed?.length) || !input.outcome.trim()) return null;
   return {
     at: input.at,
     request: clipText(input.request, 300),
     outcome: clipText(input.outcome, 700),
     gates: [...new Set(input.gates)],
+    ...(input.failed?.length ? { failed: [...new Set(input.failed)] } : {}),
     files: input.files.slice(0, 30),
   };
 }
@@ -726,7 +734,7 @@ export function capsuleBrief(capsules: Capsule[], digestOf: (file: string) => st
   let size = 0;
   for (const c of [...fresh].reverse()) {
     const files = c.files.length ? `\n  Files: ${c.files.map((f) => f.path.split(/[\\/]/).pop()).join(", ")}` : "";
-    const block = `- Asked: ${c.request}\n  Result: ${c.outcome}\n  Passed: ${c.gates.join(", ")}${files}`;
+    const block = `- Asked: ${c.request}\n  Result: ${c.outcome}\n  ${c.gates.length ? `Passed: ${c.gates.join(", ")}` : ""}${c.failed?.length ? `\n  FAILED: ${c.failed.join(", ")}` : ""}${files}`;
     if (size + block.length > limit) break;
     blocks.unshift(block);
     size += block.length;
@@ -1901,7 +1909,10 @@ export const USAGE_LIMIT_NOTE =
 
 // Non-empty when the model the worker really ran on is not the one asked for at start_chat.
 export function modelMismatch(requested: string | undefined, actual: string | undefined): string {
-  if (!requested || !actual || requested === actual) return "";
+  if (!requested || !actual || /^(auto|default)$/i.test(requested)) return "";
+  // An alias ("sonnet") matches the full id it resolves to, and the reverse.
+  const [a, b] = [requested.toLowerCase(), actual.toLowerCase()];
+  if (a.includes(b) || b.includes(a)) return "";
   return `WARNING: asked for ${requested} but this worker ran on ${actual}.`;
 }
 
@@ -1909,12 +1920,16 @@ export function modelMismatch(requested: string | undefined, actual: string | un
 export function evidenceBlock(capsules: Capsule[]): string {
   const files = [...new Set(capsules.flatMap((c) => c.files.map((f) => f.path)))];
   const checks = [...new Set(capsules.flatMap((c) => c.gates))];
+  const failed = [...new Set(capsules.flatMap((c) => c.failed ?? []))];
   return [
     "Evidence:",
     `- Files changed: ${files.length ? files.join(", ") : "none recorded"}`,
     `- Checks run (exit code 0): ${checks.length ? checks.join(", ") : "none recorded"}`,
-    `- Not verified: ${checks.length ? "anything those checks do not cover; failed checks are not recorded" : "everything; no passing check was recorded"}`,
-  ].join("\n");
+    failed.length ? `- FAILED checks (not fixed afterwards in the same run): ${failed.join(", ")}` : "",
+    `- Not verified: ${checks.length ? "anything those checks do not cover" : "everything; no passing check was recorded"}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 // Messages a manager sent to a worker that was mid-run; they go out one at a time, each when the run before it ends.

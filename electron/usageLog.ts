@@ -124,6 +124,16 @@ function peekPlan(): PlanLimits | null {
   return peekedPlan;
 }
 
+// The fullest live window of any kind (5-hour, weekly, per-model, extra usage), or null when none is known.
+export function worstWindow(now = Date.now()): { percent: number; resetsAt: number | null } | null {
+  let worst: { percent: number; resetsAt: number | null } | null = null;
+  for (const w of peekPlan()?.windows ?? []) {
+    if (w.percent == null || (w.resetsAt != null && w.resetsAt <= now)) continue;
+    if (!worst || w.percent > worst.percent) worst = { percent: w.percent, resetsAt: w.resetsAt };
+  }
+  return worst;
+}
+
 // The rolling allowance, or null once that window has reset or never been read.
 // A reset reading must not keep blocking resumes.
 export function fiveHourWindow(now = Date.now()): { percent: number; resetsAt: number | null } | null {

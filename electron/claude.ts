@@ -24,7 +24,7 @@ import {
   contextTokens,
   modelTier,
   gateCommand,
-  gatePassed,
+  gateExit,
   recentTurns,
   pinnedTables,
   percentUsed,
@@ -33,7 +33,7 @@ import {
   shrinkGatherResult,
   turnIsOver,
 } from "./pureFeatures";
-import { fiveHourWindow, recordPlan, recordUsage, type PlanLimits, type PlanWindow } from "./usageLog";
+import { fiveHourWindow, worstWindow, recordPlan, recordUsage, type PlanLimits, type PlanWindow } from "./usageLog";
 import { ordersPrompt, protectedBy, runChecks, runOrders } from "./orders";
 import { recordOrigin } from "./provenance";
 import { secondOpinion } from "./review";
@@ -201,6 +201,7 @@ type Session = {
   gateCalls?: Map<string, string>;
   toolNames?: Map<string, string>; // tool_use id -> tool name, until its result is logged
   passedGates?: string[];
+  failedGates?: Record<string, string>;
   finalText?: string;
   // Short names of tools this run already used, so a compact can continue without the tool log.
   trace?: string[];
@@ -1020,7 +1021,14 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
       for (const b of Array.isArray(results) ? results : []) {
         const r = b as { type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown };
         const gate = r.type === "tool_result" && r.tool_use_id ? session.gateCalls?.get(r.tool_use_id) : undefined;
-        if (gate && gatePassed(r)) (session.passedGates ??= []).push(gate);
+        if (gate) {
+          const code = gateExit(r);
+          // A later pass of the same check clears its earlier failure.
+          if (code === "0") {
+            (session.passedGates ??= []).push(gate);
+            delete session.failedGates?.[gate];
+          } else (session.failedGates ??= {})[gate] = `${gate} (exit ${code})`;
+        }
         const tool = r.type === "tool_result" && r.tool_use_id ? session.toolNames?.get(r.tool_use_id) : undefined;
         if (tool) {
           session.toolNames!.delete(r.tool_use_id!);
@@ -1050,10 +1058,13 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
       const info = msg.rate_limit_info as Record<string, unknown> | undefined;
       notePlanLimit(info);
       const id = typeof info?.rateLimitType === "string" ? info.rateLimitType : "";
-      if (id === "five_hour") {
+      if (id) {
         const rejected = info?.status === "rejected";
-        const percent = rejected ? 100 : percentUsed(info?.utilization as number | undefined, "fraction");
-        const resetsAt = typeof info?.resetsAt === "number" ? info.resetsAt * 1000 : null;
+        let percent = rejected ? 100 : percentUsed(info?.utilization as number | undefined, "fraction");
+        let resetsAt = typeof info?.resetsAt === "number" ? info.resetsAt * 1000 : null;
+        // The meter shows whichever allowance (5-hour, weekly, extra usage…) is fullest.
+        const worst = worstWindow();
+        if (worst && worst.percent > (percent ?? -1)) ({ percent, resetsAt } = worst);
         send(win, {
           kind: "usage",
           chatId,
@@ -1855,7 +1866,8 @@ export function runClaude(opts: RunOptions) {
   session.loggedUsage = {};
   session.gateCalls = new Map();
   session.passedGates = [];
-  session.finalText = "";
+  session.failedGates = {};
+session.finalText = "";
   session.spentUsd = 0;
 
   const mode = chosenPermissionMode(opts.permissionMode);
@@ -2310,6 +2322,7 @@ export function runClaude(opts: RunOptions) {
             request: opts.reviewRequest ?? opts.prompt,
             outcome: session.finalText ?? "",
             gates: session.passedGates ?? [],
+            failed: Object.values(session.failedGates ?? {}),
             files: [...session.changes.values()].map((c) => c.path),
           });
           const turns = [...(opts.history ?? []), { role: "user", text: opts.prompt }, { role: "assistant", text: session.finalText ?? "" }];
