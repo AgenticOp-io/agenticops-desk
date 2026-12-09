@@ -138,7 +138,7 @@ A message sent while a Direct run is going sets `session.guide`. For DeepSeek it
 
 ### Own worktree
 
-`worktrees.ts` runs `git worktree add` into `worktrees\<chat id>` on branch `desk/<id>`. `runFolder` in `main.ts` sends a chat's runs there when its worktree belongs to the folder the chat runs in. `runClaude` already starts a fresh session when the folder changes, with the chat's history. Merge commits in the worktree and runs `merge --no-ff` in the project folder, aborting on a conflict. `canTouch` and `fs:write` also accept files under `worktrees\`, so the change bar and editor work there.
+`worktrees.ts` runs `git worktree add` into `worktrees\<chat id>` on branch `desk/<id>`. `runFolder` in `main.ts` sends a chat's runs there when its worktree belongs to the folder the chat runs in. `runClaude` already starts a fresh session when the folder changes, with the chat's history. Merge commits in the worktree and runs `merge --no-ff` in the project folder, aborting on a conflict. `canTouch` (reads) accepts any file under `worktrees\`; `fs:write` accepts only the open folder and the worktree of the chat the Code window is showing (the main window sends its chat id with `code:push`). `fleet.ts` keeps its `0.0.0.0` bind but caps `maxConnections` at 200, and an uncaught exception also shows a note in the title bar.
 
 ### MCP on Direct
 

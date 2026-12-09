@@ -12,7 +12,7 @@ import path from "node:path";
 import { priceFor } from "./direct";
 import { runGit } from "./features";
 import {
-  ADMIN_USER, CHANNEL_BRANCH, addAgent, addDevice, addUser, applyReport, gitAddress, jobOrders, joinKey, certNames, emptyState, makeDeskCert, makeServerCert, newClientCert, opened, pubkeyPin, online, redeem, report, reportCsv, serveAgent, signed, stranded, submit, take, trimJobs, trustedCerts, usableAgents, userFor, newCode, pruneUnscanned,
+  ADMIN_USER, CHANNEL_BRANCH, addAgent, addDevice, addUser, applyReport, gitAddress, jobOrders, joinKey, certNames, emptyState, makeDeskCert, makeServerCert, newClientCert, opened, pubkeyPin, online, redeem, report, reportCsv, serveAgent, signed, stranded, submit, take, trimJobs, trustedCerts, usableAgents, userFor, newCode, pruneUnscanned, ownJob,
   type FleetJob, type FleetState, type FleetUser,
 } from "./fleetCore";
 import { readJson, serialized, writeJsonAtomic } from "./jsonStore";
@@ -244,7 +244,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     }
     const cancel = /^\/user\/jobs\/(\w+)\/cancel$/.exec(url.pathname);
     if (req.method === "POST" && cancel) {
-      const j = s.jobs.find((x) => x.id === cancel[1] && x.userId === user.id);
+      const j = ownJob(s, cancel[1], user.id);
       if (j) cancelJob(j);
       await save();
       return send(res, 200, { ok: true });
@@ -272,6 +272,7 @@ function start(port: number) {
     serverError = `Could not listen on port ${port}: ${(e as Error).message}`;
     server = null;
   });
+  server.maxConnections = 200; // the desk is on the LAN; a flood of sockets can't exhaust it
   server.listen(port, "0.0.0.0");
   startChannel();
 }

@@ -312,7 +312,10 @@ export function take(s: FleetState, agent: FleetAgent, now = Date.now()): FleetJ
 }
 
 // A queued job no approved agent may take would wait forever and hold the user's slot.
-export const stranded = (s: FleetState, j: FleetJob) => {
+// A job only its own user may touch (cancel); another user's id finds nothing.
+export const ownJob = (s: FleetState, id: string, userId: string) => s.jobs.find((x) => x.id === id && x.userId === userId);
+
+export const stranded =(s: FleetState, j: FleetJob) => {
   const pool = usableAgents(s, j.userId);
   return j.status === "queued" && (j.wantAgent ? !pool.some((a) => a.id === j.wantAgent) : !pool.length);
 };
