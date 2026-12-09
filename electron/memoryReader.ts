@@ -1,12 +1,13 @@
-// The memory Reader: before a prompt goes out, the closest memory notes and past exchanges (recall's index,
-// already masked with the leave-out list applied) are added to it, so the agent need not call `recall`.
+// The memory Reader: before a prompt goes out, the closest memory notes and past exchanges (both skip anything on the
+// leave-out list: recall's index and the note files here) are added to it, so the agent need not call `recall`.
 // Any failure or missing index gives "", never an error. The caller scrubs the whole prompt for secrets.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { memoryDirs } from "./memory";
 import { recallQuick } from "./recall";
-import { rank, readerBlock, toPiece } from "./recallCore";
+import { pickNotes, readerBlock } from "./recallCore";
 import { loadSettings } from "./settings";
+import { trainState } from "./trainModel";
 
 function noteTexts(cwd: string, query: string): string[] {
   const d = memoryDirs(cwd);
@@ -18,14 +19,14 @@ function noteTexts(cwd: string, query: string): string[] {
       return [];
     }
   });
-  const ps = files.flatMap((f) => {
+  const notes = files.flatMap((f) => {
     try {
-      return [toPiece({ src: "memory", file: f, at: 0, user: "", assistant: readFileSync(f, "utf8").replace(/^---[\s\S]*?---\s*/, "") })];
+      return [{ file: f, text: readFileSync(f, "utf8").replace(/^---[\s\S]*?---\s*/, "") }];
     } catch {
       return [];
     }
   });
-  return rank(ps, ps.map((p) => p.text.toLowerCase()), query, { limit: 3 }).map((h) => h.p.text.replace(/^User: \nAssistant: /, ""));
+  return pickNotes(notes, query, trainState().leaveOut);
 }
 
 export async function readerContext(cwd: string, prompt: string): Promise<string> {
