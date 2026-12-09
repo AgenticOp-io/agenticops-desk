@@ -335,6 +335,7 @@ contextBridge.exposeInMainWorld("desk", {
   readProjectDoc: (cwd: string, name: string) => ipcRenderer.invoke("project:read", cwd, name) as Promise<string>,
   writeProjectDoc: (cwd: string, name: string, contents: string) =>
     ipcRenderer.invoke("project:write", cwd, name, contents) as Promise<boolean>,
+  termRuns: (chatId: string) => ipcRenderer.invoke("term:runs", chatId) as Promise<import("./pure/termRuns").TermRun[]>,
   openShell: (cwd: string) => ipcRenderer.invoke("shell:open", cwd) as Promise<{ id: string; backlog: string }>,
   restartShell: (cwd: string) => ipcRenderer.invoke("shell:restart", cwd) as Promise<{ id: string; backlog: string }>,
   writeShell: (id: string, text: string) => ipcRenderer.invoke("shell:write", id, text) as Promise<boolean>,

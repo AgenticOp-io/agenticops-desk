@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeTextAtomicSync } from "../jsonStore";
 import { devServerCommand, insideAny, parseSymbolHits, renameClashes, SYMBOL_KINDS } from "../pureFeatures";
+import { termRuns } from "../pure/termRuns";
 import { searchWorkspaceFiles } from "../cursor";
 import { memoryDirs } from "../memory";
 import { worktreeFor } from "../worktrees";
@@ -136,6 +137,16 @@ export function registerFilesIpc() {
     openShell(realDir(cwd), (chunk) => {
       if (!e.sender.isDestroyed()) e.sender.send("shell:data", { cwd: shellKey(cwd), chunk });
     }),
+  );
+  // Background runs keep writing to their output file, so its tail is the live view.
+  ipcMain.handle("term:runs", async (_e, chatId: string) =>
+    Promise.all(
+      termRuns(String(chatId)).map(async (r) => {
+        if (!r.outFile) return r;
+        const tail = await fs.readFile(r.outFile, "utf8").catch(() => "");
+        return tail ? { ...r, output: tail.slice(-20_000) } : r;
+      }),
+    ),
   );
   ipcMain.handle("shell:write", (_e, id: string, text: string) => writeShell(id, text));
   ipcMain.handle("shell:restart", (e, cwd: string) => {

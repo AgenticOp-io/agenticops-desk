@@ -50,6 +50,7 @@ import { healHistory } from "./healHistory";
 import { writeJsonAtomicSync, writeTextAtomicSync } from "./jsonStore";
 import { loadSettings } from "./settings";
 import { recordUsage } from "./usageLog";
+import { termResult, termStart } from "./pure/termRuns";
 
 // The Direct engine: AgenticOps Desk's own agent loop, talking straight to a model API instead of Claude Code.
 // It reuses the chat session for approvals, folder trust, change snapshots and stop handling.
@@ -727,9 +728,11 @@ async function runAnthropic(ctx: Ctx, model: string, system: string, saved: Save
       lastWasText = false;
       const step = explainWork(call.name, input);
       sendPhase(ctx.win, ctx.chatId, ctx.session, step.phase, step.text, true);
+      termStart(ctx.chatId, call.id, call.name, input);
       const r = missing.length
         ? { text: `INVALID_JSON: missing ${missing.join(", ")}`, error: true }
         : await runPrivateTool(ctx, call.name, input, call.id);
+      termResult(ctx.chatId, call.id, r.text, Boolean(r.error));
       results.push({ type: "tool_result", tool_use_id: call.id, content: capToolText(r.text), ...(r.error ? { is_error: true } : {}) });
     }
     messages.push({ role: "user", content: results });
