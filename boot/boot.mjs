@@ -30,6 +30,9 @@ function start(version) {
 
 // A second copy only hands over to the open one and quits, so it must not use up a patch's one trial start.
 // main.ts asks for the lock again; Electron answers true to the process that already holds it.
+// The lock is keyed on userData as it is at the first request, so set the same folder main.ts uses (dataFolder) before asking.
+// Without this, a patched build locked a different folder than an older build, and both opened a window.
+app.setPath("userData", process.env.AGENTICOPS_DESK_DATA ? path.resolve(process.env.AGENTICOPS_DESK_DATA) : path.join(app.getPath("appData"), "AgenticOps Desk"));
 const first = app.requestSingleInstanceLock();
 const { run, state } = chooseBoot(read());
 if (state && first) save(state);
