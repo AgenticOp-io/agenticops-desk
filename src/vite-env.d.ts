@@ -258,6 +258,7 @@ declare global {
         chatId: string;
         workspace?: string;
         model?: string;
+        pinModel?: boolean;
         images?: ImageAttachment[];
       }) => Promise<boolean>;
       listModels: () => Promise<ModelOption[]>;

@@ -117,6 +117,7 @@ contextBridge.exposeInMainWorld("desk", {
     chatId: string;
     workspace?: string;
     model?: string;
+    pinModel?: boolean;
     images?: Array<{ mediaType: string; data: string; name?: string }>;
   }) => ipcRenderer.invoke("claude:run", payload) as Promise<boolean>,
   listModels: () =>

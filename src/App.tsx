@@ -563,6 +563,7 @@ export function App() {
       workspace: placed.folder,
       permissionMode: mode,
       model: useModel || undefined,
+      pinModel: extra.quiet && Boolean(useModel),
       images: extra.images.length ? extra.images : undefined,
     });
   };
