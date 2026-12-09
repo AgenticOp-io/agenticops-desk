@@ -163,5 +163,9 @@
     "vite-plugin-electron-renderer": "^0.14.6",
     "zod": "^4.6.7"
   },
-  "homepage": "https://agenticop.io"
+  "homepage": "https://agenticop.io",
+  "overrides": {
+    "katex": "^0.19.1",
+    "dompurify": "^3.5.1"
+  }
 }

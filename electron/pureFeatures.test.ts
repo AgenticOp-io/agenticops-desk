@@ -557,6 +557,10 @@ test("a git remote has one key on every computer", async () => {
   assert.equal(remoteKey("https://github.com/only-owner"), null);
   assert.equal(remoteKey("https://github.com/a/../b"), null);
   assert.equal(allowedGitRemote("-https://github.com/a/b"), false);
+  assert.equal(allowedGitRemote("ssh://-oProxyCommand=x/a/b"), false);
+  assert.equal(allowedGitRemote("ssh://git@-oProxyCommand=x/a/b"), false);
+  assert.equal(allowedGitRemote("git@-oProxyCommand=x:a/b"), false);
+  assert.equal(allowedGitRemote("ssh://git@github.com/a/b"), true);
   const prefs = portablePrefs({ theme: "light", lastWorkspace: "C:\\secret", openFiles: ["a"], windowFont: 18, cursorIntegration: "partial" });
   assert.equal(prefs.theme, "light");
   assert.equal(prefs.windowFont, 18);

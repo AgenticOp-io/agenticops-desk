@@ -1025,7 +1025,10 @@ export type { RemoteHost } from "./gitHosts";
 export function allowedGitRemote(url: string): boolean {
   const s = url.trim();
   if (!remoteKey(s) || /[\s"'`]/.test(s) || s.startsWith("-")) return false;
-  return /^https:\/\//i.test(s) || /^[\w.-]+@[^:/]+:/i.test(s) || /^ssh:\/\//i.test(s);
+  if (/^https:\/\//i.test(s)) return true;
+  // A host beginning with "-" would reach ssh as an option (-oProxyCommand=...); old git versions don't refuse it.
+  if (/[@/]-/.test(s)) return false;
+  return /^[\w.-]+@[^:/]+:/i.test(s) || /^ssh:\/\//i.test(s);
 }
 
 // A project's ID never changes. Folders are per computer, so they stay out of the sync repository.
