@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Rules } from "./Extras";
 import { localServerUrl } from "./preview";
+import type { TermRunView } from "./vite-env";
 
 export type DockTab = "terminal" | "git" | "preview" | "notes" | "rules";
 
 export function Dock({
+  chatId,
   tab,
   workspace,
   previewUrl,
@@ -12,6 +14,7 @@ export function Dock({
   onStatus,
   previewMode = "inline",
 }: {
+  chatId?: string;
   tab: DockTab;
   workspace: string;
   previewUrl: string;
@@ -19,14 +22,60 @@ export function Dock({
   onStatus: (text: string) => void;
   previewMode?: "inline" | "browser";
 }) {
-  if (tab === "terminal") return <Terminal workspace={workspace} />;
+  if (tab === "terminal") return <Terminal workspace={workspace} chatId={chatId} />;
   if (tab === "git") return <GitPanel workspace={workspace} onStatus={onStatus} />;
   if (tab === "preview") return <Preview url={previewUrl} onUrl={onPreviewUrl} workspace={workspace} mode={previewMode} onStatus={onStatus} />;
   if (tab === "rules") return <Rules workspace={workspace} onStatus={onStatus} />;
   return <Notes workspace={workspace} onStatus={onStatus} />;
 }
 
-export function Terminal({ workspace }: { workspace: string }) {
+// Lists what the agent's shell tool calls are running in this chat, plus the desk's own project shell.
+export function Terminal({ workspace, chatId }: { workspace: string; chatId?: string }) {
+  const [runs, setRuns] = useState<TermRunView[]>([]);
+  const [sel, setSel] = useState("");
+  useEffect(() => {
+    if (!chatId) return;
+    let alive = true;
+    const poll = () => void window.desk.termRuns(chatId).then((r) => alive && setRuns(r));
+    poll();
+    const t = setInterval(poll, 1000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [chatId]);
+  if (!chatId) return <ProjectShell workspace={workspace} />;
+  const running = runs.filter((r) => r.status === "running");
+  const cur = sel === "shell" ? undefined : runs.find((r) => r.id === sel) ?? running[running.length - 1] ?? runs[runs.length - 1];
+  return (
+    <div className="dock-body">
+      <div className="term-tabs" style={{ display: "flex", gap: 4, flexWrap: "wrap", padding: 4 }}>
+        {runs.map((r) => (
+          <button key={r.id} type="button" className={`ghost ${cur?.id === r.id ? "on" : ""}`} title={r.command} onClick={() => setSel(r.id)}>
+            {r.status === "running" ? "● " : r.status === "failed" ? "✕ " : "✓ "}
+            {r.command.replace(/\s+/g, " ").slice(0, 28)}
+          </button>
+        ))}
+        <button type="button" className={`ghost ${cur ? "" : "on"}`} onClick={() => setSel("shell")}>
+          Project shell
+        </button>
+      </div>
+      {cur ? (
+        <pre className="term-out">
+          {running.length ? "" : "Nothing is running right now. Last command:\n"}
+          {`$ ${cur.command}\n${cur.output || (cur.status === "running" ? "(running; output shows when it finishes)" : "(no output)")}`}
+        </pre>
+      ) : (
+        <>
+          {!runs.length && <div className="term-out" style={{ flex: "none", minHeight: 0 }}>The agent has not run a command in this chat yet.</div>}
+          <ProjectShell workspace={workspace} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function ProjectShell({ workspace }: { workspace: string }) {
   const [text, setText] = useState("");
   const [line, setLine] = useState("");
   const idRef = useRef("");

@@ -1497,7 +1497,7 @@ export function App() {
 
       {termOpen && (
         <PopOut name="terminal" title="Terminal — AgenticOps Desk" width={760} height={520} look={look} onClose={() => setTermOpen(false)}>
-          <Terminal workspace={activeChat?.projectPath || workspace} />
+          <Terminal workspace={activeChat?.projectPath || workspace} chatId={activeChat?.id} />
         </PopOut>
       )}
 
@@ -1531,7 +1531,7 @@ export function App() {
           modal={false}
           onClose={() => setDockPopout(null)}
         >
-          <Dock tab={dockPopout} workspace={workspace} previewUrl={previewUrl} onPreviewUrl={setPreviewUrl} onStatus={setStatus} previewMode={prefs.previewMode ?? "inline"} />
+          <Dock chatId={activeChat?.id} tab={dockPopout} workspace={workspace} previewUrl={previewUrl} onPreviewUrl={setPreviewUrl} onStatus={setStatus} previewMode={prefs.previewMode ?? "inline"} />
         </PopOut>
       )}
 

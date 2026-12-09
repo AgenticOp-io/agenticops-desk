@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+export type TermRunView = { id: string; command: string; background: boolean; status: "running" | "done" | "failed"; output: string; startedAt: number };
 export type RunPhase = "starting" | "thinking" | "tool" | "writing" | "pushing" | "approval";
 
 export type ApprovalQuestion = {
@@ -419,6 +420,7 @@ declare global {
       cloneSyncedProject: (remote: string, projectId: string) => Promise<{ ok: boolean; output: string; path?: string }>;
       readProjectDoc: (cwd: string, name: string) => Promise<string>;
       writeProjectDoc: (cwd: string, name: string, contents: string) => Promise<boolean>;
+      termRuns: (chatId: string) => Promise<TermRunView[]>;
       openShell: (cwd: string) => Promise<{ id: string; backlog: string }>;
       restartShell: (cwd: string) => Promise<{ id: string; backlog: string }>;
       writeShell: (id: string, text: string) => Promise<boolean>;

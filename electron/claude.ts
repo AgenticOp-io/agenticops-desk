@@ -50,6 +50,7 @@ export { realStorePwsh } from "./claude/runEnv";
 
 const frozenMemory = new Map<string, ReturnType<typeof prepareMemory>>();
 let shuttingDown = false;
+import { termResult, termStart } from "./pure/termRuns";
 
 // A message during a run joins that run. It is not a new lesson about which model to use.
 
@@ -122,6 +123,7 @@ function announceTool(
   if (gate && id) (session.gateCalls ??= new Map()).set(id, gate);
   // A check proves only the code it ran on; an edit after it needs a new one.
   if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name)) session.passedGates = [];
+  if (id) termStart(chatId, id, name, input);
   if (id && session.announcedTools?.has(id)) return;
   if (id) {
     session.announcedTools ??= new Set();
@@ -303,6 +305,7 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
       const results = (msg.message as { content?: unknown } | undefined)?.content;
       for (const b of Array.isArray(results) ? results : []) {
         const r = b as { type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown };
+        if (r.type === "tool_result" && r.tool_use_id) termResult(chatId, r.tool_use_id, r.content, Boolean(r.is_error));
         const gate = r.type === "tool_result" && r.tool_use_id ? session.gateCalls?.get(r.tool_use_id) : undefined;
         if (gate) {
           const code = gateExit(r);
