@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
 import { chatModelIds, globToRegExp, isCustomProviderId, lineDiff, ownerFromRemote, PROVIDER_CATALOGS, streamToolIndex } from "./pureFeatures.ts";
 
@@ -40,7 +41,11 @@ test("a local app opens in its own window and a cli stays a cli", async () => {
   assert.equal(parseSimpleLaunch("Start-Process notepad"), null);
   assert.match(detachGuiCommand("PowerShell", "C:\\Windows\\notepad.exe", ["a b.txt"]), /Start-Process/);
   assert.match(detachGuiCommand("PowerShell", "C:\\Windows\\notepad.exe", ["a b.txt"]), /a b\.txt/);
+  // Pin PATH: a shell with Git usr/bin first finds its script "notepad", which is not a GUI image.
+  const savedPath = process.env.PATH;
+  if (process.platform === "win32") process.env.PATH = path.join(process.env.SystemRoot ?? "C:/Windows", "System32");
   const opened = commandDetachedForGui("PowerShell", "notepad readme.txt");
+  process.env.PATH = savedPath;
   if (process.platform === "win32") {
     assert.ok(opened?.startsWith("Start-Process"));
     assert.match(opened ?? "", /readme\.txt/);

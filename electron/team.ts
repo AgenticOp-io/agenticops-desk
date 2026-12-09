@@ -160,7 +160,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           : "";
         setTimeout(() => getWindow?.()?.webContents.send("team:send", {
           id,
-          text: `Plan not finished: ${left} step(s) left. Continue with step ${next + 1}: ${steps[next].text}. Call plan_done when a step is truly complete and checked. Do not stop until every step is done.${vibe}`,
+          text: `Plan not finished: ${left} step(s) left, next is step ${next + 1}: ${steps[next].text}. Do not do it yourself: start a worker chat for it (start_chat or submit_work), and one for each other open step that doesn't depend on it, up to the ${s.maxWorkers}-worker limit. Then wait_for them, check their work, and call plan_done for each step that is truly complete. Do not stop until every step is done.${vibe}`,
         }), 500);
       });
     }
@@ -218,6 +218,8 @@ export function initTeam(window: () => BrowserWindow | null) {
       const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
       const limit = await maxRunning();
       if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit} (set in Settings). Call wait_for first.`);
+      // shortcut: the plan's content comes from the model reading the repo's plan files; code only enforces that a plan exists.
+      if (!t.plans[managerId]?.length) return fail("No plan is set. Read the repo's plan files, then call set_plan with their open items before starting a worker.");
       const me = await manager();
       if (!me?.projectPath) return fail("This chat's project folder is not on this computer.");
       const folder = repo ? [me.projectPath, ...extra].find((d) => same(d, repo)) : me.projectPath;
@@ -249,6 +251,20 @@ export function initTeam(window: () => BrowserWindow | null) {
 
     const tools = [
       tool(
+        "set_plan",
+        "Call this first, before starting any worker. Take the steps from the plan files the user wrote with you in your repos " +
+          "(docs/*PLAN*.md, ROADMAP.md and similar): their open items, one per line, in their order; don't add your own. " +
+          "If every item in those files is already done, don't call this: tell the user the plan is complete so they can revise it, and stop. " +
+          "While any step is open you are sent back to work each time you stop. Refused while the current plan still has open steps.",
+        { steps: z.string().min(1) },
+        async (args) => {
+          // The user's plan (or an unfinished one) can't be swapped for an easier one.
+          if (t.plans[managerId]?.some((s) => !s.done)) return fail("Your plan still has open steps; finish them (plan_status, plan_done).");
+          const steps = setPlan(managerId, args.steps).plans[managerId];
+          return steps?.length ? ok(`Plan set with ${steps.length} step(s). Mark each with plan_done once checked.`) : fail("No steps given.");
+        },
+      ),
+      tool(
         "plan_status",
         "Show your plan: every step and whether it is done. You must complete every step; you are sent back to work whenever you stop with steps left.",
         {},
@@ -269,7 +285,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           traces.delete(managerId);
           save();
           const left = t.plans[managerId].filter((x) => !x.done).length;
-          return ok(left ? `Step ${args.step} done. ${left} left; keep going.` : "Every step is done. The plan is complete.");
+          return ok(left ? `Step ${args.step} done. ${left} left; keep going.` : "Every step is done. Mark the items done in the plan file, then tell the user the plan is complete so they can revise it.");
         },
       ),
       tool(
@@ -525,6 +541,13 @@ export function initTeam(window: () => BrowserWindow | null) {
     return {
       servers: { desk: createSdkMcpServer({ name: "desk", version: "1.0.0", tools }) },
       allowed: tools.map((x) => `mcp__desk__${x.name}`),
+      prompt:
+        (t.plans[managerId]?.some((s) => !s.done)
+          ? "AgenticOps Desk: this chat is a manager with an open plan. Call mcp__desk__plan_status first. "
+          : "AgenticOps Desk: this chat is a manager. Before any other work, read the plan files in your repos (docs/*PLAN*.md, ROADMAP.md and similar) and call mcp__desk__set_plan with their open items, in order. " +
+            "If every item is already done, tell the user the plan is complete and stop. ") +
+        `You do not write code yourself. Each open step goes to its own worker chat (mcp__desk__start_chat, or submit_work for a cloud agent); start one for every step that doesn't wait on another, up to ${await maxRunning()} at once. ` +
+        "When the user asks for more work, or a worker finds work outside the plan, start another worker for it too. Then mcp__desk__wait_for them, check what they did, and call plan_done for each step that is truly complete.",
     };
   });
 }

@@ -9,7 +9,7 @@ const base = { scope: "project", type: "feedback", title: "Use pwsh", descriptio
 
 test("validOps drops bad names, unknown scopes, missing notes and secrets; add of an existing note becomes update", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "brain-"));
-  writeFileSync(path.join(dir, "old-note.md"), "x");
+  writeFileSync(path.join(dir, "old-note.md"), "Use pwsh, the real pwsh.exe");
   writeFileSync(path.join(dir, "MEMORY.md"), "# i");
   const ops = validOps(
     {
@@ -29,11 +29,22 @@ test("validOps drops bad names, unknown scopes, missing notes and secrets; add o
   assert.deepEqual(ops.map((o) => `${o.op}:${o.name}`), ["update:old-note", "add:new-note"]);
   assert.deepEqual(validOps({ nope: 1 }, { project: dir }), []);
   const global = mkdtempSync(path.join(os.tmpdir(), "brain-g-"));
-  writeFileSync(path.join(global, "ssh-note.md"), "x");
+  writeFileSync(path.join(global, "ssh-note.md"), "Use pwsh, the real pwsh.exe");
   const moved = validOps({ memories: [{ ...base, op: "update", name: "ssh-note" }] }, { project: dir, global });
   assert.deepEqual(moved.map((o) => `${o.scope}:${o.name}`), ["global:ssh-note"]);
   const [esc] = validOps({ memories: [{ ...base, op: "add", name: "esc", body: "a\\n\\n**Why:** b" }] }, { project: dir });
   assert.equal(esc.body, "a\n\n**Why:** b");
+});
+
+test("validOps turns an update of an unrelated note into a new note", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "brain-"));
+  writeFileSync(path.join(dir, "use-native-powershell.md"), ["---", "name: use-native-powershell", "description: PowerShell tool first", "type: feedback", "---", "Use native PowerShell on this Windows ARM64 machine; the Bash tool mangles backslashes."].join("\n"));
+  const helix = { ...base, op: "update", name: "use-native-powershell", title: "Helix agent installer", description: "How the Helix agent installer is built", body: "The Helix installer bundles the service and registers the agent at first launch." };
+  const [a] = validOps({ memories: [helix] }, { project: dir });
+  assert.equal(a.op, "add");
+  assert.equal(a.name, "helix-agent-installer");
+  const [b] = validOps({ memories: [{ ...helix, title: "Use native PowerShell", description: "PowerShell tool first", body: "Use native PowerShell on Windows ARM64; Bash mangles backslashes." }] }, { project: dir });
+  assert.equal(b.op, "update");
 });
 
 test("applyOp writes the note and index line, updates in place, and moves a deleted note to trash", () => {

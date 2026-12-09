@@ -1,6 +1,7 @@
 // Pure parts of recall (recall.ts): one searchable piece per exchange, the vector file format, and ranking.
 // No Electron imports, so the tests run under plain node.
 import { createHash } from "node:crypto";
+import { leftOut } from "./trainData.ts";
 
 export type Piece = { id: string; src: string; file: string; at: number; text: string };
 
@@ -40,6 +41,23 @@ export function writeVector(id: string, v: ArrayLike<number>): Buffer {
   b.write(id.padEnd(ID_BYTES).slice(0, ID_BYTES), 0, "latin1");
   for (let i = 0; i < DIM; i++) b.writeFloatLE(v[i] ?? 0, ID_BYTES + i * 4);
   return b;
+}
+
+// The text the Reader adds before a prompt: the closest notes and past exchanges, each cut short, within one budget.
+export function readerBlock(notes: string[], exchanges: Piece[], budget = 6_000): string {
+  const parts = [...notes.map((n) => `Memory note:
+${n.slice(0, 700)}`), ...exchanges.map((p) => `Past exchange (${p.at ? new Date(p.at).toISOString().slice(0, 10) : "undated"}):
+${p.text.slice(0, 700)}`)];
+  const out: string[] = [];
+  let used = 0;
+  for (const x of parts) {
+    if (used + x.length > budget) break;
+    out.push(x);
+    used += x.length;
+  }
+  return out.length ? `Looked up automatically on this computer, may or may not apply:
+
+${out.join("\n\n")}` : "";
 }
 
 export const normalize = (v: ArrayLike<number>) => {
@@ -82,4 +100,12 @@ export function rank(pieces: Piece[], lower: string[], query: string, opts: { qv
     if (out.length >= (opts.limit ?? 6)) break;
   }
   return out;
+}
+
+// The closest memory notes to the query, skipping any whose file name or text matches the leave-out list.
+export function pickNotes(notes: { file: string; text: string }[], query: string, leaveOut: string[], limit = 3): string[] {
+  const ps = notes
+    .filter((n) => !leftOut(n.file, [{ role: "user", content: n.text }], leaveOut))
+    .map((n) => toPiece({ src: "memory", file: n.file, at: 0, user: "", assistant: n.text }));
+  return rank(ps, ps.map((p) => p.text.toLowerCase()), query, { limit }).map((h) => h.p.text.replace(/^User: \nAssistant: /, ""));
 }
