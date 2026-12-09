@@ -84,7 +84,7 @@ function workLabel(steps: Step[]): string {
     .join(" · ");
 }
 
-function Work({ steps, live, liveStatus }: { steps: Step[]; live: boolean; liveStatus?: string }) {
+function Work({ steps, live, liveStatus, onCanvas }: { steps: Step[]; live: boolean; liveStatus?: string; onCanvas?: () => void }) {
   const [opened, setOpened] = useState(live);
   const wasLive = useRef(live);
   useEffect(() => {
@@ -104,6 +104,9 @@ function Work({ steps, live, liveStatus }: { steps: Step[]; live: boolean; liveS
         <span className="work-caret" aria-hidden>{opened ? "▾" : "▸"}</span>
         <span>{steps.length === 0 ? status || "Working" : workLabel(steps)}</span>
       </button>
+      {onCanvas && steps.some((s) => /show_canvas/.test(s.text)) && (
+        <button type="button" className="ghost" title="Open this chat's Canvas" onClick={onCanvas}>▣ Canvas</button>
+      )}
       {opened && (shown.length > 0 || listStatus) && (
         <ol className="work-list">
           {earlier > 0 && <li className="work-earlier">{earlier} earlier</li>}
@@ -169,6 +172,7 @@ const TurnView = memo(function TurnView({
   onRetry,
   onBranch,
   onReplay,
+  onCanvas,
 }: {
   turn: Turn;
   live: boolean;
@@ -177,6 +181,7 @@ const TurnView = memo(function TurnView({
   onRetry: (index: number) => void;
   onBranch: (index: number) => void;
   onReplay: (index: number) => void;
+  onCanvas?: () => void;
 }) {
   const waiting = live && turn.pieces.every((piece) => piece.kind !== "steps" && piece.kind !== "text" && piece.kind !== "thought");
   return (
@@ -201,6 +206,7 @@ const TurnView = memo(function TurnView({
               steps={piece.steps}
               live={live && trailing}
               liveStatus={live && trailing ? liveStatus : undefined}
+              onCanvas={onCanvas}
             />
           );
         }
@@ -248,6 +254,7 @@ export function Conversation({
   onRetry,
   onBranch,
   onReplay,
+  onCanvas,
 }: {
   msgs: TranscriptMsg[];
   live: boolean;
@@ -256,6 +263,7 @@ export function Conversation({
   onRetry: (index: number) => void;
   onBranch: (index: number) => void;
   onReplay: (index: number) => void;
+  onCanvas?: () => void;
 }) {
   const turns = buildTurns(msgs);
   const [shown, setShown] = useState(PAGE);
@@ -292,6 +300,7 @@ export function Conversation({
             onRetry={call.current.retry}
             onBranch={call.current.branch}
             onReplay={call.current.replay}
+            onCanvas={onCanvas}
           />
         );
       })}

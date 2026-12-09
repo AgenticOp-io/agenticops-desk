@@ -26,7 +26,7 @@ export function Dock({
   return <Notes workspace={workspace} onStatus={onStatus} />;
 }
 
-function Terminal({ workspace }: { workspace: string }) {
+export function Terminal({ workspace }: { workspace: string }) {
   const [text, setText] = useState("");
   const [line, setLine] = useState("");
   const idRef = useRef("");

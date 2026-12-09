@@ -47,6 +47,7 @@ Stuck? **F1** opens Help, and **Ctrl+Shift+P** searches every action.
 - **Title bar:** shows the running version and the commit it was built from, for example `AgenticOps Desk v0.1.78 (94dafd4a)`, so you can tell which build is running versus what is in the repo. A build made without git shows `dev`. Agents see the same line in their system prompt.
 - **Left side:** projects and chats, or the folder tree.
 - **Right side:** the conversation and message box. **Code** (under the message box) opens the Code window.
+- **Pinned above the message box:** a **Terminal** button that pops out the project's live terminal output.
 - **Under the message box:** Terminal, Git and Preview. **Canvas** opens in its own window, **Status** shows the chat briefing, and **Open work** lists what the project still has open.
 
 There is no status bar. Sign-in state and the agent engine's state are in **Settings → Engine & sign-in**. If you are signed out, sending a message shows the error in the chat.
@@ -402,7 +403,7 @@ Settings → **Cloud agents** makes this desk the superadmin for agents that run
 **Canvas** is where the agent shows what it makes for you: reports, network and architecture diagrams, charts, tables and one-page summaries. Ask for one ("draw a network diagram of these servers", "write this up as a report") and it opens in its own window. The agent fills it with its `show_canvas` tool, as an HTML page, an SVG picture or Markdown.
 
 - **Export:** PDF (real text, not a picture), PNG (one tall image, up to 16,000 px), HTML, SVG for a diagram, Markdown for a text document.
-- **One per chat.** Each chat has its own canvas; asking again replaces it and updates the open window. The **Canvas** button in the chat header reopens it.
+- **One per chat.** Each chat has its own canvas; asking again replaces it and updates the open window. The **Canvas** button in the chat header, or the **▣ Canvas** button on the step where the agent made it, reopens it.
 - **Part of the chat.** It is saved in `canvas/<chat id>.json` in the app data folder, survives restarts, goes with the chat in desk sync (secrets hidden the same way as in the chat) and is removed when you delete the chat.
 - **Locked down.** Canvas pages can't run scripts or load anything from the internet, so images have to be embedded in the page.
 - Canvas works with the default engine. Direct chats don't have the tool yet.

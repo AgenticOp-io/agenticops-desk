@@ -1487,6 +1487,7 @@ button.team-chip { cursor: pointer; }
   background: #141414;
   padding: 8px 10px;
 }
+.term-pin { padding: 2px 12px; }
 .term-out {
   flex: 1;
   margin: 0;

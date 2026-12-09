@@ -37,6 +37,11 @@ async function readState(): Promise<PatchState> {
   }
 }
 
+// The installer's version is older once a patch is applied; update checks must compare against the patched one.
+export async function installedVersion(): Promise<string> {
+  return (await readState()).version ?? app.getVersion();
+}
+
 function readyNote(version: string): PatchResult {
   return { ready: true, note: `Update ${version} is ready. It loads the next time the app starts.` };
 }
@@ -159,7 +164,7 @@ async function downloadWithRetry(tag: string, dir: string, names: string[], trie
 // saved and quit. --force-run starts the new version after the install. The caller refuses while chats run.
 export async function installFullUpdate(tag: string, report: (step: string) => void = () => {}): Promise<string | null> {
   if (!canPatch()) return "This copy can't install updates by itself. Download the installer from the release page.";
-  if (!isReleaseTag(tag) || !isNewerVersion(tag, app.getVersion())) return "This copy is already up to date.";
+  if (!isReleaseTag(tag) || !isNewerVersion(tag, await installedVersion())) return "This copy is already up to date.";
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "desk-setup-"));
   let started = false;
   try {

@@ -11,7 +11,7 @@ import { WorkerWatch } from "./WorkerWatch";
 import { Composer, type ComposerHandle } from "./Composer";
 import { Explorer } from "./Explorer";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
-import { Dock, type DockTab } from "./Dock";
+import { Dock, Terminal, type DockTab } from "./Dock";
 import { Help } from "./Help";
 import { Briefing, Dashboard, Inbox, WatchChips, type DashRow } from "./Extras";
 import { AutoSettings, PluginsSettings } from "./Plugins";
@@ -234,6 +234,7 @@ function DirectOptions({ models }: { models: ModelOption[] }) {
 
 export function App() {
   const [workspace, setWorkspace] = useState("");
+  const [termOpen, setTermOpen] = useState(false);
   const [roots, setRoots] = useState<Entry[]>([]);
   const [activeChat, setActiveChat] = useState<CursorChat | null>(null);
   const [threads, setThreads] = useState<Record<string, Msg[]>>({});
@@ -923,7 +924,8 @@ export function App() {
   ) => {
     const typed = (extra.text ?? prompt).trim();
     const wanted = extra.chat ?? activeChat;
-    const useModel = extra.model ?? model;
+    // "" counts as unset; a manager-started worker falls back to its own chat's model, not the one on screen.
+    const useModel = extra.model || extra.chat?.model || model;
     if ((!typed && !extra.images.length) || !wanted) return;
     const guiding = Boolean(runningByChat[wanted.id]);
     // A guide goes to the run already going, wherever it is.
@@ -2225,6 +2227,7 @@ export function App() {
               <Conversation
                 key={activeChat?.id}
                 msgs={msgs}
+                onCanvas={openCanvas}
                 live={running}
                 liveStatus={running ? runProgress?.status : undefined}
                 onRewind={(i) => void rewindTo(i, false)}
@@ -2237,6 +2240,13 @@ export function App() {
                 }}
               />
             </div>
+            {(activeChat?.projectPath || workspace) && (
+              <div className="term-pin">
+                <button type="button" className="ghost" title="See what this project's terminal is doing" onClick={() => setTermOpen(true)}>
+                  ▸ Terminal · {(activeChat?.projectPath || workspace).split(/[/\\]/).pop()}
+                </button>
+              </div>
+            )}
             <ChangesBar
               files={activeChanges}
               workspace={activeChat?.projectPath || workspace}
@@ -2602,6 +2612,12 @@ export function App() {
           </PopOut>
         );
       })()}
+
+      {termOpen && (
+        <PopOut name="terminal" title="Terminal — AgenticOps Desk" width={760} height={520} look={look} onClose={() => setTermOpen(false)}>
+          <Terminal workspace={activeChat?.projectPath || workspace} />
+        </PopOut>
+      )}
 
       {watchWorker && (
         <PopOut
