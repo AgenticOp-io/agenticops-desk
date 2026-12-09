@@ -1,0 +1,85 @@
+import type { Capsule } from "./context.ts";
+
+// A manager run, reduced to the tool calls it made ("" = it only talked). It is stuck when no worker of its moved
+// since the last run and it repeats one of its recent runs: two talk-only runs in a row, or the same calls again.
+export function managerStuck(recent: string[], fingerprint: string, workersMoved: boolean): boolean {
+  return !workersMoved && recent.includes(fingerprint);
+}
+
+// A worker whose last words say it hit a usage limit or ran out of credits did not finish its task.
+export function usageLimitHit(text: string): boolean {
+  return /hit your \d+-hour limit|usage limit|out of (extra )?(usage|credits)|credit balance is too low|limit reached/i.test(text);
+}
+
+export const USAGE_LIMIT_NOTE =
+  "FAILED: this worker was stopped by a usage limit, so its task is not done. Park it and restart it with send_to_chat after the limit resets, or move the work to another worker on a different model.";
+
+// Non-empty when the model the worker really ran on is not the one asked for at start_chat.
+export function modelMismatch(requested: string | undefined, actual: string | undefined): string {
+  if (!requested || !actual || /^(auto|default)$/i.test(requested)) return "";
+  // An alias ("sonnet") matches the full id it resolves to, and the reverse.
+  const [a, b] = [requested.toLowerCase(), actual.toLowerCase()];
+  if (a.includes(b) || b.includes(a)) return "";
+  return `WARNING: asked for ${requested} but this worker ran on ${actual}.`;
+}
+
+// What the manager can check without trusting the worker's prose: files, checks that passed (exit 0), and the gap.
+export function evidenceBlock(capsules: Capsule[]): string {
+  const files = [...new Set(capsules.flatMap((c) => c.files.map((f) => f.path)))];
+  const checks = [...new Set(capsules.flatMap((c) => c.gates))];
+  const failed = [...new Set(capsules.flatMap((c) => c.failed ?? []))];
+  return [
+    "Evidence:",
+    `- Files changed: ${files.length ? files.join(", ") : "none recorded"}`,
+    `- Checks run (exit code 0): ${checks.length ? checks.join(", ") : "none recorded"}`,
+    failed.length ? `- FAILED checks (not fixed afterwards in the same run): ${failed.join(", ")}` : "",
+    `- Not verified: ${checks.length ? "anything those checks do not cover" : "everything; no passing check was recorded"}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+// Messages a manager sent to a worker that was mid-run; they go out one at a time, each when the run before it ends.
+export type QueuedMessage = { text: string; model?: string };
+export function enqueueMessage(q: Map<string, QueuedMessage[]>, id: string, m: QueuedMessage): void {
+  q.set(id, [...(q.get(id) ?? []), m]);
+}
+export function dequeueMessage(q: Map<string, QueuedMessage[]>, id: string): QueuedMessage | undefined {
+  const [first, ...rest] = q.get(id) ?? [];
+  if (rest.length) q.set(id, rest);
+  else q.delete(id);
+  return first;
+}
+
+// wait_for returns on the first event: a worker finished, a worker wrote to the manager, or one newly needs the user's approval.
+export function waitReady(ids: string[], ended: (id: string) => boolean, waiting: (id: string) => boolean, waitingAtStart: Set<string>, inbox: number): boolean {
+  return inbox > 0 || ids.some((id) => ended(id) || (waiting(id) && !waitingAtStart.has(id)));
+}
+
+// Prompt for the local model: condense a worker's final text into a status line. It reports; it never answers or decides.
+export const statusPrompt = (text: string) =>
+  `Condense this coding worker's final message into at most 5 short lines: "Status: done" or "Status: stuck", tests passed/failed/not run, files changed, open questions the worker asked. Report only what the text says. Do not answer questions or give advice.\n\n${text}`;
+
+// How many workers a manager may run: the Settings cap, lowered when the five-hour allowance is nearly used
+// or a limit was hit (the meter reads 100 then). Always at least 1. `percent` is null when unknown.
+export function workerBudget(cap: number, percent: number | null): number {
+  if (percent == null || percent < 70) return cap;
+  if (percent >= 100) return Math.min(cap, 1);
+  return Math.max(1, Math.floor(cap / 2));
+}
+
+// Repo-relative file paths a prompt names (anything with a slash or a known extension), for claiming at start.
+// shortcut: regex on prompt text, not a parse; misses files the prompt only describes.
+export function pathsIn(text: string): string[] {
+  const hits = text.replace(/\\/g, "/").match(/[\w@.-]+(?:\/[\w@.-]+)+|[\w-]+\.(?:tsx?|mjs|jsx?|json|md|css|ps1|kt|swift)\b/g) ?? [];
+  return [...new Set(hits.map((h) => h.toLowerCase()))];
+}
+
+// Claims held by other running workers on any of `files`: [{ id, files }].
+export function claimOverlaps(claims: Record<string, string[]>, self: string, files: string[]): { id: string; files: string[] }[] {
+  const mine = new Set(files);
+  return Object.entries(claims)
+    .filter(([id]) => id !== self)
+    .map(([id, fs]) => ({ id, files: fs.filter((f) => mine.has(f)) }))
+    .filter((o) => o.files.length);
+}
