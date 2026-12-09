@@ -14,7 +14,7 @@ import { writeTextAtomicSync } from "./jsonStore";
 import { AUTO, autoStatus, cancelAuto, CLAUDE_DEFAULT, forgetAuto, initAuto, runAuto, wakeAuto, type AutoPayload } from "./autoRoute";
 import { deleteDirectHistory, runDirect } from "./direct";
 import { completeAt, quickEdit, type QuickEditRequest } from "./quickEdit";
-import { chatStorage, deleteFolderRefusal, deleteWarnings, devServerCommand, installChoices, parseSymbolHits, staysInside, SYMBOL_KINDS } from "./pureFeatures";
+import { chatStorage, deleteFolderRefusal, deleteWarnings, devServerCommand, insideAny, installChoices, parseSymbolHits, renameClashes, SYMBOL_KINDS } from "./pureFeatures";
 import {
   addMarketplace,
   installPlugin,
@@ -331,7 +331,10 @@ function guardNavigation(w: BrowserWindow) {
 }
 
 // A stray error in one chat or tool must not take the whole app down.
-process.on("uncaughtException", (err) => console.error("uncaughtException", err));
+process.on("uncaughtException", (err) => {
+  console.error("uncaughtException", err);
+  if (win && !win.isDestroyed()) win.setTitle("AgenticOps Desk (an error was logged; see the activity log)");
+});
 process.on("unhandledRejection", (err) => console.error("unhandledRejection", err));
 
 function createWindow() {
@@ -1105,7 +1108,9 @@ ipcMain.handle("openWork:read", async (_e, workspace: string) => {
 });
 
 ipcMain.handle("fs:write", async (_e, filePath: string, contents: string) => {
-  if (!inWorkspace(filePath) && !inWorktrees(filePath)) throw new Error("Only files inside the open folder can be written.");
+  // The open folder, or the worktree of the chat whose files the Code window is showing; never another chat's.
+  const tree = codeChatId ? await worktreeFor(codeChatId).catch(() => null) : null;
+  if (!insideAny([workspace, tree?.path], filePath)) throw new Error("Only files inside the open folder can be written.");
   writeTextAtomicSync(filePath, contents);
   return true;
 });
@@ -1318,7 +1323,7 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/;
 
 // Explorer actions only touch paths inside the open folder.
 function inWorkspace(target: string, allowRoot = false) {
-  return Boolean(workspace) && staysInside(workspace, target, allowRoot);
+  return insideAny([workspace], target, allowRoot);
 }
 
 function insideWorkspace(target: string) {
@@ -1327,7 +1332,7 @@ function insideWorkspace(target: string) {
 
 // Chats' own worktrees live under the app's data folder; their files show in the change bar and the editor.
 function inWorktrees(target: string) {
-  return staysInside(path.join(app.getPath("userData"), "worktrees"), target, false);
+  return insideAny([path.join(app.getPath("userData"), "worktrees")], target);
 }
 
 function canTouch(target: string, allowRoot = false) {
@@ -1347,7 +1352,7 @@ ipcMain.handle("fs:create", async (_e, target: string, isDir: boolean) => {
 
 ipcMain.handle("fs:rename", async (_e, from: string, to: string) => {
   if (!insideWorkspace(from) || !insideWorkspace(to)) throw new Error("Only files inside the open folder can be renamed.");
-  if (existsSync(to) && from.toLowerCase() !== to.toLowerCase()) throw new Error(`${path.basename(to)} already exists.`);
+  if (renameClashes(from, to, existsSync(to))) throw new Error(`${path.basename(to)} already exists.`);
   await fs.rename(from, to);
   return true;
 });
@@ -1701,8 +1706,10 @@ let pendingCodeFile = "";
 // The main window pushes what only it knows (reply code blocks, the diff under review, changed files); the Code window
 // sends Keep/Undo/@-mention back through here. The last push is kept for a window that opens later.
 let codeState: unknown = null;
+let codeChatId = "";
 ipcMain.on("code:push", (_e, s: unknown) => {
   codeState = s;
+  codeChatId = typeof (s as { chatId?: unknown })?.chatId === "string" ? (s as { chatId: string }).chatId : "";
   if (codeWindow && !codeWindow.isDestroyed()) codeWindow.webContents.send("code:state", s);
 });
 ipcMain.handle("code:state", () => codeState);

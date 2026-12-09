@@ -1067,8 +1067,8 @@ export function App() {
 
   // Feed the Code window what only this window knows. Chat replies never go there: it edits files only.
   useEffect(() => {
-    window.desk.codePush({ diff, changed: activeChanges });
-  }, [diff, activeChanges]);
+    window.desk.codePush({ diff, changed: activeChanges, chatId: activeChat?.id });
+  }, [diff, activeChanges, activeChat?.id]);
 
   // Keep, Undo and @-mention clicks made in the Code window. A ref keeps the listener on the newest closures.
   const codeActRef = useRef<(a: { kind: string; path?: string }) => void>(() => {});

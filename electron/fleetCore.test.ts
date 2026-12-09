@@ -290,3 +290,15 @@ test("stranded jobs are found, and trimming keeps live jobs", async () => {
   trimJobs(s, 3);
   assert.deepEqual(s.jobs.map((x) => x.id), ["0", "3", "4"]);
 });
+
+test("cancelling another user's job id is refused", async () => {
+  const { ownJob } = await import("./fleetCore.ts");
+  const { s, key } = deskState();
+  agent(s, key, "a");
+  const ann = addUser(s, "Ann", 1, []);
+  const bob = addUser(s, "Bob", 1, []);
+  const j = submit(s, ann.id, { prompt: "x" });
+  assert.ok(typeof j === "object");
+  assert.equal(ownJob(s, j.id, bob.id), undefined);
+  assert.equal(ownJob(s, j.id, ann.id), j);
+});

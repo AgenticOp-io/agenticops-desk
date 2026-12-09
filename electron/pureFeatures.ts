@@ -1486,6 +1486,17 @@ export function staysInside(root: string, target: string, allowRoot = true): boo
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+// True when target is inside one of the roots (links followed). Empty roots never match.
+export function insideAny(roots: Array<string | null | undefined>, target: string, allowRoot = false): boolean {
+  return roots.some((r) => Boolean(r) && staysInside(r as string, target, allowRoot));
+}
+
+// A rename onto an existing name is refused, except a change of letter case only, and only where names ignore case.
+export function renameClashes(from: string, to: string, exists: boolean, platform: string = process.platform): boolean {
+  if (!exists) return false;
+  return !(platform === "win32" && from.toLowerCase() === to.toLowerCase());
+}
+
 // The newest vX.Y.Z tag after current. Annotated tags arrive twice; the peeled name is the same tag.
 export function newestTag(refs: string[], current: string): string | null {
   const here = current.startsWith("v") ? current : `v${current}`;

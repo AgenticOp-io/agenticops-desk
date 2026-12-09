@@ -1102,3 +1102,35 @@ test("only a message sealed with this desk's phone key runs here", async () => {
   const junk = JSON.parse(sealPhoneMessage("m-4", { chat: "../x", text: "x", at: now }, key));
   assert.equal(openPhoneEnvelope("m-4", junk, key, now).status, "bad");
 });
+
+test("insideAny: workspace, worktree and a chat's tree; a link pointing outside is refused", async () => {
+  const { insideAny } = await import("./pureFeatures.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "desk-ws-"));
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), "desk-tree-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "desk-out-"));
+  try {
+    fs.symlinkSync(outside, path.join(ws, "link"), process.platform === "win32" ? "junction" : "dir");
+    fs.symlinkSync(outside, path.join(tree, "link"), process.platform === "win32" ? "junction" : "dir");
+    assert.equal(insideAny([ws, tree], path.join(ws, "a.txt")), true);
+    assert.equal(insideAny([ws, tree], path.join(tree, "a.txt")), true);
+    assert.equal(insideAny([ws], path.join(tree, "a.txt")), false); // another chat's worktree
+    assert.equal(insideAny([ws, tree], path.join(ws, "link", "x.txt")), false);
+    assert.equal(insideAny([ws, tree], path.join(tree, "link", "x.txt")), false);
+    assert.equal(insideAny([ws], ws), false);
+    assert.equal(insideAny([ws], ws, true), true);
+    assert.equal(insideAny(["", undefined, null], path.join(ws, "a.txt")), false); // no workspace open
+  } finally {
+    for (const d of [ws, tree, outside]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("renaming onto an existing name: case-only change passes on Windows only", async () => {
+  const { renameClashes } = await import("./pureFeatures.ts");
+  assert.equal(renameClashes("a/Foo", "a/foo", true, "win32"), false);
+  assert.equal(renameClashes("a/Foo", "a/foo", true, "linux"), true);
+  assert.equal(renameClashes("a/x", "a/y", true, "win32"), true);
+  assert.equal(renameClashes("a/x", "a/y", false, "linux"), false);
+});
