@@ -80,10 +80,16 @@ async function askTier(row: ModelLesson, prompt: string): Promise<ModelTier | nu
 }
 
 // The model for this message. A menu change away from the last pick is kept and remembered.
-export async function chooseLearned(chatId: string, prompt: string, requested: string): Promise<{ model: string; label: string }> {
+export async function chooseLearned(chatId: string, prompt: string, requested: string, pin = false): Promise<{ model: string; label: string }> {
   const all = load();
   const row = all[chatId];
   const asked = requested.trim();
+  // A manager's pick is final: no tier guess, which would swap it for a Claude tier on a chat with no row yet.
+  if (pin && asked && asked !== "default" && asked !== "auto") {
+    all[chatId] = { ...(row ?? blank()), assigned: asked, lastCost: row?.lastCost };
+    save(all);
+    return { model: asked, label: tierLabel(asked) };
+  }
   const override = Boolean(row?.assigned) && asked !== "" && asked !== "default" && asked !== "auto" && asked !== row.assigned;
   let lesson = row ?? blank();
   if (row?.assigned) {

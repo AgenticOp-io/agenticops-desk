@@ -116,6 +116,7 @@ export function registerClaudeIpc() {
         chatId: string;
         workspace?: string;
         model?: string;
+        pinModel?: boolean;
         images?: Array<{ mediaType: string; data: string; name?: string }>;
       },
     ) => {
@@ -146,7 +147,7 @@ export function registerClaudeIpc() {
         const requested = typeof payload.model === "string" ? payload.model : "";
         let model = requested;
         try {
-          const picked = await chooseLearned(payload.chatId, payload.prompt, requested);
+          const picked = await chooseLearned(payload.chatId, payload.prompt, requested, payload.pinModel === true);
           model = picked.model;
           send(state.win, { kind: "route", chatId: payload.chatId, model: picked.model, text: picked.label, learned: true, running: true });
         } catch (err) {
