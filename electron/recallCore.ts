@@ -22,9 +22,32 @@ export function ownWords(user: string): string {
   // (notes with blank lines inside will leak a little), upgrade if the app starts writing an end marker.
   if (!bare.startsWith("Looked up automatically")) return bare;
   const paras = bare.split("\n\n");
+  const brief = paras.findIndex((p) => BRIEF.test(p) || p.startsWith("Earlier workers already changed"));
+  if (brief >= 0) return paras.slice(brief).join("\n\n").trim();
   const last = paras.map((p) => p.startsWith("Memory note:")).lastIndexOf(true);
-  return (last >= 0 && last + 1 < paras.length ? paras.slice(last + 1).join("\n\n") : bare).trim();
+  let rest = last >= 0 && last + 1 < paras.length ? paras.slice(last + 1) : [bare];
+  while (rest.length > 1 && /^(\*\*(Why|How to apply):\*\*|## |\d+\. )/.test(rest[0])) rest = rest.slice(1); // rest of the last note
+  return rest.join("\n\n").trim();
 }
+
+// A manager-written worker brief opens with boilerplate paragraph(s) about the repo and worktree.
+const BRIEF = /^(Repo: |Work in the git worktree )/;
+
+// The short title for the chat index: the user's own words; for a worker brief, the first sentence of its task.
+export function titleWords(user: string): string {
+  const own = ownWords(user);
+  const paras = own.split("\n\n");
+  const at = paras.findIndex((p) => BRIEF.test(p));
+  if (at < 0) return own;
+  const task = paras[at + 1] ?? paras[at];
+  return task.split("\n")[0].match(/^.*?[.:?!](?=\s|$)/)?.[0] ?? task.split("\n")[0];
+}
+
+// Open-work lines ("- Worker <id> not collected yet"): drop a worker's line once it is collected, closed or merged.
+export const dropWorkerLine = (lines: string[], id: string) => lines.filter((l) => !l.includes(`Worker ${id} `));
+// On read: lines about workers that are not in the library any more are stale.
+export const liveOpenWork = (lines: string[], exists: (id: string) => boolean) =>
+  lines.filter((l) => { const m = l.match(/Worker (\S+) /); return !m || exists(m[1]); });
 
 export function toPiece(x: { src: string; file: string; at: number; user: string; assistant: string }): Piece {
   const text = `User: ${ownWords(x.user).slice(0, 1_500)}\nAssistant: ${x.assistant.trim().slice(0, 2_500)}`;

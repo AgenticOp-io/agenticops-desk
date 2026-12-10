@@ -35,6 +35,13 @@ test("continue and compact prompts keep only the user's own words", async () => 
   assert.equal(ownWords("Git state (from the app, not a summary):\nstatus:\n## main\ndiff:\n a.ts | 2 +-\n\nship it"), "ship it");
   assert.equal(ownWords("Git state (from the app, not a summary):\nstatus:\n## x\n\nLooked up automatically on this computer, may or may not apply:\n\nMemory note:\nold fact\n\nMemory note:\nmore\n\nfix the index"), "fix the index");
   assert.equal(ownWords("Reply to the user's new message:\n\nLocal findings (trust this):\nstatus:\n## x\n\nfix sync"), "fix sync");
+  const { titleWords, dropWorkerLine, liveOpenWork } = await import("./recallCore.ts");
+  assert.equal(ownWords("Looked up automatically on this computer, may or may not apply:\n\nMemory note:\nBuilt it.\n\n**Why:** because.\n\n**How to apply:** do.\n\nfix the index"), "fix the index");
+  const brief = "Looked up automatically on this computer, may or may not apply:\n\nMemory note:\nx\n\nEarlier workers already changed files this task mentions.\n- a: b\n\nRepo: AgenticOps Desk. You are in your own git worktree; work only there.\n\nTwo tasks in the memory code: A. foo.";
+  assert.equal(titleWords(brief), "Two tasks in the memory code:");
+  assert.equal(titleWords("fix sync. then more"), "fix sync. then more");
+  assert.deepEqual(dropWorkerLine(["Worker a1 not collected yet", "Plan step: x", "Worker a10 not collected yet"], "a1"), ["Plan step: x", "Worker a10 not collected yet"]);
+  assert.deepEqual(liveOpenWork(["Worker a1 not collected yet", "Plan step: x"], () => false), ["Plan step: x"]);
 });
 
 test("no match returns nothing", () => {

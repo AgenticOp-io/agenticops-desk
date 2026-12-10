@@ -7,7 +7,7 @@ import { app } from "electron";
 import { buildLabel } from "./buildInfo";
 import { claudeMemoryDir } from "./memoryPath";
 import { cliPromptEnv, ownerFromRemote } from "./pureFeatures";
-import { ownWords } from "./recallCore";
+import { dropWorkerLine, titleWords } from "./recallCore";
 
 // Claude's long-term memory: plain markdown files that outlive every chat, CLI session and app restart.
 // global/ holds what applies everywhere (who the user is, how they like to work); projects/<slug>/ holds
@@ -102,7 +102,7 @@ async function firstPrompt(file: string): Promise<string> {
         const msg = JSON.parse(line)?.message;
         if (msg?.role !== "user") continue;
         const text = typeof msg.content === "string" ? msg.content : (msg.content ?? []).find((b: { type: string }) => b.type === "text")?.text;
-        const own = text && !text.startsWith("<") ? ownWords(text) : "";
+        const own = text && !text.startsWith("<") ? titleWords(text) : "";
         if (own) return own.replace(/\s+/g, " ").trim().slice(0, 160);
       } catch {
         // cut-off last line of the 64 KB slice, or a non-JSON line
@@ -203,6 +203,21 @@ export function saveOpenWork(workspace: string, items: string[]) {
   } catch (err) {
     console.error("open work not saved", err);
   }
+}
+
+const openLines = (workspace: string) => {
+  try {
+    return readFileSync(path.join(memoryDirs(workspace).project, OPEN_WORK), "utf8").replace(/^---[\s\S]*?---\n/, "").split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
+  } catch {
+    return [];
+  }
+};
+export const readOpenWork = openLines;
+// A worker was collected, closed or merged: its "not collected yet" line is no longer true.
+export function removeWorkerOpenWork(workspace: string, id: string) {
+  const items = openLines(workspace);
+  const kept = dropWorkerLine(items, id);
+  if (kept.length !== items.length) saveOpenWork(workspace, kept);
 }
 
 function instructions(dirs: ReturnType<typeof memoryDirs>, workspace: string) {
