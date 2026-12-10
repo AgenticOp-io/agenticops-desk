@@ -1,7 +1,10 @@
 // The shell commands an agent has run in a chat, kept in memory so the Terminal button can show them.
-// shortcut: a foreground command's output appears when it finishes (the SDK gives no live stream);
-// a background one (run_in_background) is tailed from the output file named in its start result. Upgrade if the SDK streams.
+// A foreground command is tee-d into a per-call log (teeCommand) that the pop-out tails while it runs;
+// a background one (run_in_background) is tailed from the output file named in its start result.
+import { rmSync } from "node:fs";
+
 export type TermRun = {
+  liveFile?: string; // log of a running foreground command, deleted when it finishes
   id: string;
   command: string;
   background: boolean;
@@ -37,6 +40,10 @@ export function termStart(chatId: string, id: string, name: string, input: unkno
 export function termResult(chatId: string, id: string, content: unknown, isError: boolean) {
   const run = runs.get(chatId)?.find((r) => r.id === id);
   if (!run) return;
+  if (run.liveFile) {
+    rmSync(run.liveFile, { force: true });
+    run.liveFile = undefined;
+  }
   const text = resultText(content);
   run.output = text.slice(-MAX_OUT);
   if (run.background && !isError) {
@@ -45,6 +52,31 @@ export function termResult(chatId: string, id: string, content: unknown, isError
     return;
   }
   run.status = isError ? "failed" : "done";
+}
+
+/** Wrap a foreground command so its output is also appended to `file`. What the agent receives is unchanged. */
+export function teeCommand(shell: "Bash" | "PowerShell", command: string, file: string): string | null {
+  if (shell === "Bash") {
+    const f = `'${file.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`;
+    // stderr gets its own tee that writes back to stderr, so the two streams stay separate for the agent.
+    return `exec > >(tee -a ${f}) 2> >(tee -a ${f} >&2)\n${command}`;
+  }
+  // These must stay first in a script, so a script block would break them.
+  if (/^\s*(using\s|#requires|\[cmdletbinding|param\s*\()/im.test(command)) return null;
+  // shortcut: only the success stream is logged (not errors or warnings); dot-sourcing keeps cwd, variables and $LASTEXITCODE.
+  // No newline after the brace: PowerShell prints errors on line 1 in a short form, so line numbers must not shift.
+  return `. { ${command}\n} | Tee-Object -FilePath '${file.replace(/'/g, "''")}' -Append`;
+}
+
+/** Direct engine: output arrives straight from the child process. */
+export function termAppend(chatId: string, id: string, chunk: string) {
+  const run = runs.get(chatId)?.find((r) => r.id === id);
+  if (run && run.status === "running") run.output = (run.output + chunk).slice(-MAX_OUT);
+}
+
+export function termLive(chatId: string, id: string, file: string) {
+  const run = runs.get(chatId)?.find((r) => r.id === id);
+  if (run) run.liveFile = file;
 }
 
 export function termRuns(chatId: string): TermRun[] {

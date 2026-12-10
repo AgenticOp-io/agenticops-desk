@@ -1,7 +1,7 @@
 import type { McpServerConfig, Query, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { BrowserWindow } from "electron";
+import { app, BrowserWindow } from "electron";
 import { recordActivity } from "./activityLog";
 import { askedForCredentials, credentialsIn, fillCredentials, grantCredentials } from "./credentials";
 import { ensureClaudeBinary, loadAgentSdk } from "./claudeBinary";
@@ -50,7 +50,7 @@ export { realStorePwsh } from "./claude/runEnv";
 
 const frozenMemory = new Map<string, ReturnType<typeof prepareMemory>>();
 let shuttingDown = false;
-import { termResult, termStart } from "./pure/termRuns";
+import { termLive, termResult, termStart, teeCommand } from "./pure/termRuns";
 
 // A message during a run joins that run. It is not a new lesson about which model to use.
 
@@ -894,11 +894,24 @@ session.finalText = "";
                   updated = { ...updated, command: wrapCommand(shell, fillCredentials(updated.command, shell)) };
                 }
                 session.decisions.set(requestId, updated ? { ...result, updatedInput: updated } : result);
+                // Approved as is; the copy sent to the shell also writes its output to a log the Terminal pop-out tails.
+                let sent = updated;
+                const live = updated ?? toolInput;
+                if (typeof live.command === "string" && live.run_in_background !== true) {
+                  const file = path.join(app.getPath("userData"), "term-live", `${requestId.replace(/[^\w-]/g, "_")}.log`);
+                  const teed = teeCommand(shell, live.command, file);
+                  if (teed) {
+                    mkdirSync(path.dirname(file), { recursive: true });
+                    termStart(chatId, requestId, input.tool_name, live);
+                    termLive(chatId, requestId, file);
+                    sent = { ...live, command: teed };
+                  }
+                }
                 return {
                   hookSpecificOutput: {
                     hookEventName: "PreToolUse" as const,
                     permissionDecision: "allow" as const,
-                    ...(updated ? { updatedInput: updated } : {}),
+                    ...(sent ? { updatedInput: sent } : {}),
                   },
                 };
               },
