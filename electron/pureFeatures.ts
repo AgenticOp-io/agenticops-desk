@@ -15,3 +15,7 @@ export * from "./pure/sync.ts";
 export * from "./pure/text.ts";
 export * from "./pure/update.ts";
 export * from "./pure/usage.ts";
+
+// Priority of a guide pushed into a running Claude Code turn. The CLI aborts the turn in flight (the tool
+// result then reads "stopped while running") for "now" only; "next" waits for the current tool to finish.
+export const GUIDE_PRIORITY = "next" as const;
