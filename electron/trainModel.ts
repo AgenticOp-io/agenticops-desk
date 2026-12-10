@@ -8,6 +8,7 @@ import { app } from "electron";
 import GPU_TRAIN_SH from "../scripts/eval/gpu-train.sh?raw";
 import TRAIN_PY from "../scripts/eval/train.py?raw";
 import { writeJsonAtomicSync } from "./jsonStore";
+import { DETACH, killTree } from "./killTree";
 import { privacyMode } from "./privacy";
 import { collectChats } from "./trainData";
 
@@ -40,11 +41,17 @@ function load() {
 export const validHost = (h: string) => /^[A-Za-z0-9_][A-Za-z0-9_.@-]*$/.test(h);
 
 export function run(cmd: string, args: string[], cwd?: string, timeout = 60_000): Promise<string> {
-  return new Promise((resolve, reject) =>
-    execFile(cmd, args, { cwd, timeout, windowsHide: true, maxBuffer: 1 << 20 }, (err, stdout, stderr) =>
-      err ? reject(new Error((stderr || err.message).trim().split("\n").slice(-3).join("\n"))) : resolve(stdout),
-    ),
-  );
+  return new Promise((resolve, reject) => {
+    // execFile's timeout kills only the child; a stuck grandchild keeps the pipes open, so kill the tree and settle ourselves.
+    const child = execFile(cmd, args, { cwd, windowsHide: true, maxBuffer: 1 << 20, ...DETACH }, (err, stdout, stderr) => {
+      clearTimeout(timer);
+      err ? reject(new Error((stderr || err.message).trim().split("\n").slice(-3).join("\n"))) : resolve(stdout);
+    });
+    const timer = setTimeout(() => {
+      killTree(child);
+      reject(new Error(`${cmd} timed out after ${Math.round(timeout / 1000)} s`));
+    }, timeout);
+  });
 }
 export const sshArgs = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
 const ssh = (command: string, timeout?: number) => run("ssh", [...sshArgs, state.host, command], undefined, timeout);
