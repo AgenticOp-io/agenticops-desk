@@ -973,6 +973,9 @@ test("the full installer is the signed one for this version and chip", async () 
   assert.match(installerFor(manifest, "v0.1.22", "arm64") as string, /another version/);
   assert.match(installerFor({ ...manifest, installers: { [name]: "nope" } }, "v0.1.21", "arm64") as string, /no installer/);
   assert.match(installerFor({ ...manifest, installers: undefined }, "v0.1.21", "arm64") as string, /no installer/);
+  const both = { ...manifest, installers: { [name]: "b".repeat(64), "AgenticOps-Desk-0.1.21-win-setup.exe": "c".repeat(64) } };
+  assert.deepEqual(installerFor(both, "v0.1.21", "arm64"), { name: "AgenticOps-Desk-0.1.21-win-setup.exe", sha256: "c".repeat(64) });
+  assert.deepEqual(installerFor(both, "v0.1.21", "x64"), { name: "AgenticOps-Desk-0.1.21-win-setup.exe", sha256: "c".repeat(64) });
 });
 
 test("a patch must be newer, match this install and stay in its folder", async () => {

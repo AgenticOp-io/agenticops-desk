@@ -105,7 +105,7 @@ The Windows setup asks two questions before it copies files. First, where chats 
 
 | Platform | Files |
 |----------|-------|
-| Windows | `-win-setup.exe` and `-win-portable.exe` hold x64 and ARM64 and pick the right one. `-win-x64-` and `-win-arm64-` files are single-chip and smaller |
+| Windows | `-win-setup.exe` and `-win-portable.exe` hold x64 and ARM64 and pick the right one (releases before 0.1.89 also have single-chip `-win-x64-` and `-win-arm64-` files) |
 | macOS Apple Silicon / Intel | `.dmg`, `.zip` |
 | Linux x64 / ARM64 | `.AppImage`, `.deb` |
 
