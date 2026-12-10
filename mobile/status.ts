@@ -1,6 +1,6 @@
 // The Agents screen's logic: parse a desk's status.json (electron/pure/status.ts) and arrange it for display. No React, no network.
 export type StatusAgent = { chatId: string; title: string; projectId: string | null; project: string; repo: string | null; model: string; state: "running" | "waiting" | "finished"; step: string; managerId: string | null; startedAt: string; endedAt: string | null };
-export type StatusFile = { computer: string; heartbeat: string; agents: StatusAgent[] };
+export type StatusFile = { computer: string; heartbeat: string; projects: Array<{ id: string; name: string; repo: string }>; agents: StatusAgent[] };
 export type Row = { agent: StatusAgent; depth: 0 | 1; state: StatusAgent["state"] | "stale" };
 export type Desk = { computer: string; heartbeat: number; offline: boolean; projects: Array<{ project: string; repo: string | null; rows: Row[] }> };
 
@@ -13,7 +13,9 @@ export function parseStatus(text: string): StatusFile | null {
     const j = JSON.parse(text) as StatusFile;
     if (typeof j.computer !== "string" || !Number.isFinite(Date.parse(j.heartbeat)) || !Array.isArray(j.agents)) return null;
     const agents = j.agents.filter((a) => a && typeof a.chatId === "string" && STATES.includes(a.state) && Number.isFinite(Date.parse(a.startedAt)));
-    return { computer: j.computer, heartbeat: j.heartbeat, agents: agents.map((a) => ({ ...a, title: String(a.title ?? ""), project: String(a.project ?? ""), model: String(a.model ?? ""), step: String(a.step ?? "") })) };
+    // Older desks send no projects.
+    const projects = (Array.isArray(j.projects) ? j.projects : []).filter((p) => p && typeof p.id === "string" && typeof p.name === "string" && typeof p.repo === "string");
+    return { computer: j.computer, heartbeat: j.heartbeat, projects, agents: agents.map((a) => ({ ...a, title: String(a.title ?? ""), project: String(a.project ?? ""), model: String(a.model ?? ""), step: String(a.step ?? "") })) };
   } catch {
     return null;
   }
@@ -51,10 +53,10 @@ export function groupDesks(files: StatusFile[], now: number): Desk[] {
 }
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
-// Paired repos first (nothing that works today drops out), then any repo a desk reports that isn't there yet.
+// Paired repos first (nothing that works today drops out), then every project a desk lists, then any repo its agents report.
 export function mergeRepos(paired: string[], files: StatusFile[]): string[] {
   const seen = new Set<string>();
-  for (const r of [...paired, ...files.flatMap((f) => f.agents.map((a) => a.repo ?? ""))]) if (REPO.test(r) && !r.split("/").some((p) => /^\.+$/.test(p))) seen.add(r);
+  for (const r of [...paired, ...files.flatMap((f) => [...f.projects.map((p) => p.repo), ...f.agents.map((a) => a.repo ?? "")])]) if (REPO.test(r) && !r.split("/").some((p) => /^\.+$/.test(p))) seen.add(r);
   return [...seen];
 }
 

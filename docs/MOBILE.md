@@ -34,7 +34,7 @@ A remote control for the desk, not a second desk. From the phone you:
 - answer what the desk is waiting on: folder trust, risky commands, the agent's questions, and plan approvals;
 - stop a running chat.
 
-Everything is set up from the desk's pairing QR: the GitHub sign-in, which projects to show, the API key for the phone's AI, and the cloud-agent login. Nothing is configured on the phone. To change any of it, change it on the desk and scan again.
+Everything is set up from the desk's pairing QR: the GitHub sign-in, the API key for the phone's AI, and the cloud-agent login. Nothing is configured on the phone. To change any of it, change it on the desk and scan again. The one exception is the project list, which no longer needs a new scan: see [Project list and stars](#project-list-and-stars).
 
 It is a Capacitor app: the React code in `mobile/` runs in the phone's WebView, and a small native plugin, `DeskWatch`, adds what the WebView can't do: Java in `android/`, Swift in `ios/`. Both have the same methods, so the React code is the same on both. App ID `io.agenticop.desk`, name **AgenticOps Remote**.
 
@@ -127,6 +127,7 @@ One list of every active agent on a desk, across all projects. The desk (`electr
 
 ```json
 { "computer": "PC-NAME", "heartbeat": "2026-12-09T10:00:00.000Z",
+  "projects": [ { "id": "…", "name": "name", "repo": "owner/name" } ],
   "agents": [ { "chatId": "…", "title": "…", "projectId": "…", "project": "name", "repo": "owner/name or null",
     "model": "…", "state": "running | waiting | finished", "step": "Editing features.ts",
     "managerId": "chat id or null", "startedAt": "ISO", "endedAt": "ISO or null" } ] }
@@ -136,6 +137,16 @@ One list of every active agent on a desk, across all projects. The desk (`electr
 - `step` is one of a fixed set of sentences (Reading/Editing/Writing a file, Running a command, Searching the project…). Never command text, search terms or file contents. Title and project name are scrubbed like synced threads.
 - Written about 10 s after any agent changes state, and every 2 minutes while any agent is running. Nothing is written when Sync is off or the desk-sync repo isn't on the desk. A failed push is logged and retried at the next heartbeat.
 - **Staleness:** a desk that crashed stops writing. If `heartbeat` is older than about 5 minutes, show its `running`/`waiting` agents as stale, not live.
+- `projects` lists every project on the desk that has a GitHub remote (`statusProjects`), whether or not an agent is running; a project with no remote is never listed. The name is scrubbed like the agents' titles. It is refreshed whenever the file is written, so a new project shows after the next agent change or heartbeat. Files from older desks have no `projects`; the phone treats that as empty.
+
+## Project list and stars
+
+The phone's project list (`projectRepos` in `mobile/github.ts`, merge in `mergeRepos`, `mobile/status.ts`) is, in this order: the repos from the pairing QR, then each desk's status `projects`, then the repos its agents report. Duplicates and names that aren't a plain `owner/name` are dropped. If the status files can't be read, the QR list stands alone. A repo with no `desk-chats` branch yet still shows, empty.
+
+- **Paired phone:** that merged list is the whole list; the account isn't scanned.
+- **Never-paired phone (signed in by GitHub device flow, no QR repos):** the phone scans every repo the account can reach that has a `desk-chats` branch, then adds status repos the scan missed.
+
+**Stars:** the Send picker has a star button for the chosen project. Stars are stored on the phone in `localStorage` key `stars` (a JSON list of `owner/name`) and survive sign-out. Starred projects sort first on Send, Agents and Inbox (`sortStarred`, stable, so the rest keep their order). `starredProjects()` in `mobile/github.ts` returns the ids for the closed-app alerts.
 
 ## Messages from the phone
 
