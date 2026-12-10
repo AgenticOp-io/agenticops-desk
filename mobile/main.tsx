@@ -458,6 +458,7 @@ function ApprovalCards({ list, title, act }: { list: Array<{ project: Project; a
 function AgentsView({ open }: { open: (repo: string | null, chat: string) => void }) {
   const [desks, setDesks] = useState<Desk[] | null>(null);
   const [err, setErr] = useState("");
+  const stars = starredProjects();
   useEffect(() => {
     let live = true;
     const poll = () => document.visibilityState === "visible" && loadStatuses().then((f) => live && (setDesks(groupDesks(f, Date.now())), setErr("")), (e: Error) => live && setErr(e.message));
@@ -473,7 +474,7 @@ function AgentsView({ open }: { open: (repo: string | null, chat: string) => voi
       {desks?.map((d) => (
         <section key={d.computer}>
           <h2 className="m-sec">{d.computer}{d.offline ? ` · desk offline (seen ${when(d.heartbeat)})` : ""}</h2>
-          {d.projects.map((p) => (
+          {sortStarred(d.projects, (p) => p.repo ?? "", stars).map((p) => (
             <div key={p.project + p.repo}>
               <div className="m-muted m-pad">{p.project}</div>
               {p.rows.map(({ agent: a, depth, state }) => (
@@ -491,10 +492,12 @@ function AgentsView({ open }: { open: (repo: string | null, chat: string) => voi
 }
 
 function InboxView({ projects, pending, open, act }: { projects: Record<string, Project>; pending: Pending[]; open: (repo: string, chat: string) => void; act: Act }) {
-  const waiting = Object.values(projects).flatMap((project) => project.approvals.filter((a) => !answered.get().includes(a.request)).map((a) => ({ project, a })));
+  const stars = starredProjects();
+  const waiting = sortStarred(Object.values(projects).flatMap((project) => project.approvals.filter((a) => !answered.get().includes(a.request)).map((a) => ({ project, a }))), (x) => x.project.repo, stars);
   const rows = Object.values(projects).flatMap((p) => p.chats.map((c) => ({ p, c, run: isRunning(p.jobs, c.id), end: p.jobs.find((j) => j.chat === c.id && j.ev === "end")?.at ?? 0 })));
-  const running = rows.filter((x) => x.run);
-  const done = rows.filter((x) => !x.run && x.end).sort((a, b) => b.end - a.end).slice(0, 30);
+  const byStar = (l: typeof rows) => sortStarred(l, (x) => x.p.repo, stars);
+  const running = byStar(rows.filter((x) => x.run));
+  const done = byStar(rows.filter((x) => !x.run && x.end).sort((a, b) => b.end - a.end).slice(0, 30));
   const row = (x: (typeof rows)[number], sub: string) => (
     <button key={x.p.repo + x.c.id} className="m-row" onClick={() => open(x.p.repo, x.c.id)}>
       <div className="m-row-title">{x.run && <span className="run-dot" />} {x.c.title || "Untitled chat"}</div>
@@ -676,7 +679,9 @@ function App() {
     if (!confirm(`Sign ${session.login()} out of this phone?`)) return;
     session.clear();
     secret.clear(); // the API key and cloud token too, as localStorage.clear() did before the vault
+    const stars = localStorage.getItem("stars"); // stars survive sign-out
     localStorage.clear();
+    if (stars) localStorage.setItem("stars", stars);
     if (native) void DeskWatch.stop().catch(() => {});
     setProjects({});
     setPending([]);

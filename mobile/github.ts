@@ -117,18 +117,26 @@ export async function api(path: string, init: RequestInit = {}, accept = "applic
 // Every repository the account can reach that has a desk-chats branch, with that branch's head (unchanged head = nothing new).
 export async function projectRepos(): Promise<Array<{ repo: string; head: string }>> {
   const out: Array<{ repo: string; head: string }> = [];
-  // Paired from the desk's QR: the repos the desk works on are the list; no scan of the whole account.
-  // Projects from the desks' status.json join the paired ones, so a new project needs no new scan.
-  const listed = mergeRepos((localStorage.getItem("gh.repos") ?? "").split(" "), await loadStatuses().catch(() => []));
-  if (listed.length) {
-    for (const repo of listed) {
+  const paired = (localStorage.getItem("gh.repos") ?? "").split(" ").filter(Boolean);
+  const listed = mergeRepos(paired, await loadStatuses().catch(() => []));
+  const add = async (repos: string[]) => {
+    for (const repo of repos) {
       const res = await api(`/repos/${repo}/git/ref/heads/${BRANCH}`);
       // The desk controls this list, so a repo with no desk-chats branch yet still shows (empty, head "").
       if (res.ok) out.push({ repo, head: ((await res.json()) as { object: { sha: string } }).object.sha });
       else if (res.status === 404 || res.status === 409) out.push({ repo, head: "" });
     }
+  };
+  // Paired from the desk's QR: those repos plus the desks' status.json projects are the list; no scan of the whole account.
+  if (paired.length) {
+    await add(listed);
     return out;
   }
+  // Never paired: scan the account below, then add what the desks' status lists that the scan missed.
+  const scanned = async () => {
+    await add(listed.filter((r) => !out.some((o) => o.repo === r)));
+    return out;
+  };
   let after: string | null = null;
   for (let page = 0; page < 20; page++) {
     const res = await api("/graphql", {
@@ -148,7 +156,7 @@ export async function projectRepos(): Promise<Array<{ repo: string; head: string
     if (!repos.pageInfo.hasNextPage) break;
     after = repos.pageInfo.endCursor;
   }
-  return out;
+  return scanned();
 }
 
 export type Chat = { id: string; title: string; updatedAt: number; projectId?: string; projectName?: string };

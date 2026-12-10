@@ -3,7 +3,7 @@ import { exportLibrarySlice } from "./library";
 import { privacyVault } from "./privacy";
 import { hideThreadForSync } from "./redact";
 import { pushStatus } from "./deskSync";
-import { buildStatus, nextWriteIn, pruneRuns, repoOfRemote, stepLabel, type AgentInfo, type AgentRun } from "./pureFeatures";
+import { buildStatus, nextWriteIn, pruneRuns, repoOfRemote, statusProjects, stepLabel, type AgentInfo, type AgentRun } from "./pureFeatures";
 import os from "node:os";
 
 // Keeps a list of this desk's agents from the chat events and has deskSync push it (see docs/MOBILE.md → The status branch).
@@ -39,7 +39,8 @@ async function write() {
         pinned,
       );
     };
-    const status = buildStatus(os.hostname().replace(/[^\w.-]/g, "_"), Date.now(), runs, info);
+    const projects = statusProjects(slice.projects).map((p) => hideThreadForSync(p, pinned));
+    const status = buildStatus(os.hostname().replace(/[^\w.-]/g, "_"), Date.now(), runs, info, projects);
     status.agents.forEach((a) => (a.step = hideThreadForSync(a.step, pinned)));
     dirtySince = null;
     await pushStatus(JSON.stringify(status, null, 1));

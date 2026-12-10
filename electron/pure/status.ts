@@ -24,13 +24,26 @@ export function repoOfRemote(remote: string | undefined): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-export function buildStatus(computer: string, now: number, runs: Map<string, AgentRun>, info: (chatId: string) => AgentInfo) {
+export type StatusProject = { id: string; name: string; repo: string };
+
+// Every project with a GitHub remote, once per repo; a project with no remote is never listed (the phone must not see it).
+export function statusProjects(projects: Array<{ id: string; name: string; remotes: string[] }>): StatusProject[] {
+  const seen = new Set<string>();
+  const out: StatusProject[] = [];
+  for (const p of projects) {
+    const repo = repoOfRemote(p.remotes.at(-1));
+    if (repo && !seen.has(repo)) (seen.add(repo), out.push({ id: p.id, name: p.name, repo }));
+  }
+  return out;
+}
+
+export function buildStatus(computer: string, now: number, runs: Map<string, AgentRun>, info: (chatId: string) => AgentInfo, projects: StatusProject[] = []) {
   const agents = [];
   for (const [chatId, r] of runs) {
     if (r.state === "finished" && now - (r.endedAt ?? 0) > STATUS_KEEP_MS) continue;
     agents.push({ chatId, ...info(chatId), state: r.state, step: r.state === "finished" ? "" : r.step, startedAt: new Date(r.startedAt).toISOString(), endedAt: r.endedAt ? new Date(r.endedAt).toISOString() : null });
   }
-  return { computer, heartbeat: new Date(now).toISOString(), agents };
+  return { computer, heartbeat: new Date(now).toISOString(), projects, agents };
 }
 
 export function pruneRuns(now: number, runs: Map<string, AgentRun>) {

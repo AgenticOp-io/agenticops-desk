@@ -4,7 +4,7 @@ import { groupDesks, mergeRepos, parseStatus, sortStarred, type StatusAgent, typ
 
 const now = Date.parse("2026-12-09T10:00:00Z");
 const ag = (chatId: string, state: StatusAgent["state"], startedAt: string, extra: Partial<StatusAgent> = {}): StatusAgent => ({ chatId, title: chatId, projectId: "p1", project: "App", repo: "o/app", model: "m", state, step: "", managerId: null, startedAt, endedAt: null, ...extra });
-const file = (heartbeat: string, agents: StatusAgent[]): StatusFile => ({ computer: "PC", heartbeat, agents });
+const file = (heartbeat: string, agents: StatusAgent[], projects: StatusFile["projects"] = []): StatusFile => ({ computer: "PC", heartbeat, projects, agents });
 
 test("running first, workers under their manager", () => {
   const f = file("2026-12-09T09:59:00Z", [
@@ -33,6 +33,13 @@ test("parseStatus rejects junk and drops malformed agents", () => {
 test("mergeRepos keeps paired, adds desk repos, drops junk and duplicates", () => {
   const f = file("2026-12-09T09:59:00Z", [ag("a", "running", "2026-12-09T09:00:00Z", { repo: "o/new" }), ag("b", "running", "2026-12-09T09:00:00Z", { repo: "o/app" }), ag("c", "running", "2026-12-09T09:00:00Z", { repo: null }), ag("d", "running", "2026-12-09T09:00:00Z", { repo: "../x" })]);
   assert.deepEqual(mergeRepos(["o/app", "", "bad"], [f]), ["o/app", "o/new"]);
+});
+
+test("mergeRepos lists idle desk projects, and parseStatus tolerates old files without them", () => {
+  const f = file("2026-12-09T09:59:00Z", [], [{ id: "1", name: "Idle", repo: "o/idle" }, { id: "2", name: "Bad", repo: "../x" }]);
+  assert.deepEqual(mergeRepos(["o/app"], [f]), ["o/app", "o/idle"]);
+  assert.deepEqual(parseStatus('{"computer":"x","heartbeat":"2026-12-09T10:00:00Z","agents":[]}')?.projects, []);
+  assert.equal(parseStatus(JSON.stringify({ ...f, projects: [...f.projects, { id: 3 }] }))?.projects.length, 2);
 });
 
 test("sortStarred puts stars first and keeps the rest in order", () => {

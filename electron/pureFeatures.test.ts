@@ -1329,6 +1329,15 @@ test("status feed: safe steps, pruning, write timing", async () => {
   const s = buildStatus("pc", now, runs, () => ({ title: "t", projectId: "p", project: "P", repo: null, model: "m", managerId: null }));
   assert.deepEqual(s.agents.map((x) => x.chatId), ["a", "new"]);
   assert.equal(s.agents[1].step, "");
+  const { statusProjects } = await import("./pureFeatures.ts");
+  const sp = statusProjects([
+    { id: "1", name: "A", remotes: ["https://github.com/me/a.git"] },
+    { id: "2", name: "Local", remotes: [] },
+    { id: "3", name: "Other host", remotes: ["https://gitlab.com/me/x.git"] },
+    { id: "4", name: "A again", remotes: ["git@github.com:me/a.git"] },
+  ]);
+  assert.deepEqual(sp, [{ id: "1", name: "A", repo: "me/a" }]);
+  assert.deepEqual(buildStatus("pc", now, new Map(), () => ({ title: "", projectId: null, project: "", repo: null, model: "", managerId: null }), sp).projects, sp);
   assert.equal(nextWriteIn(now, null, now, false), null);
   assert.equal(nextWriteIn(now, now - 3000, now - 1000, true), 7000);
   assert.equal(nextWriteIn(now, null, now - 1000, true), 119_000);
