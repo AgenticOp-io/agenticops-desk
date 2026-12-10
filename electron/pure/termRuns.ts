@@ -56,11 +56,16 @@ export function termResult(chatId: string, id: string, content: unknown, isError
 
 /** Wrap a foreground command so its output is also appended to `file`. What the agent receives is unchanged. */
 export function teeCommand(shell: "Bash" | "PowerShell", command: string, file: string): string | null {
-  if (shell === "Bash") return `exec > >(tee -a '${file.replace(/\\/g, "/").replace(/'/g, "'\\''")}') 2>&1\n${command}`;
+  if (shell === "Bash") {
+    const f = `'${file.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`;
+    // stderr gets its own tee that writes back to stderr, so the two streams stay separate for the agent.
+    return `exec > >(tee -a ${f}) 2> >(tee -a ${f} >&2)\n${command}`;
+  }
   // These must stay first in a script, so a script block would break them.
   if (/^\s*(using\s|#requires|\[cmdletbinding|param\s*\()/im.test(command)) return null;
   // shortcut: only the success stream is logged (not errors or warnings); dot-sourcing keeps cwd, variables and $LASTEXITCODE.
-  return `. {\n${command}\n} | Tee-Object -FilePath '${file.replace(/'/g, "''")}' -Append`;
+  // No newline after the brace: PowerShell prints errors on line 1 in a short form, so line numbers must not shift.
+  return `. { ${command}\n} | Tee-Object -FilePath '${file.replace(/'/g, "''")}' -Append`;
 }
 
 /** Direct engine: output arrives straight from the child process. */

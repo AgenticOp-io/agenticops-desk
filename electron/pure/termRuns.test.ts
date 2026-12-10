@@ -26,9 +26,12 @@ test("background run stays running and finds its output file", () => {
 test("teeCommand keeps the command intact and quotes the log path", () => {
   const S = String.fromCharCode(92); // a backslash
   const b = teeCommand("Bash", "echo hi", `C:${S}d${S}it's.log`)!;
-  assert.equal(b, `exec > >(tee -a 'C:/d/it'${S}''s.log') 2>&1\necho hi`);
+  const f = `'C:/d/it'${S}''s.log'`;
+  // stderr has its own tee back to stderr, so it never merges into stdout
+  assert.equal(b, `exec > >(tee -a ${f}) 2> >(tee -a ${f} >&2)\necho hi`);
   const p = teeCommand("PowerShell", "Get-Date", "C:/d/it's.log")!;
-  assert.equal(p, ". {\nGet-Date\n} | Tee-Object -FilePath 'C:/d/it''s.log' -Append");
+  // the command stays on line 1 so PowerShell's error text is unchanged
+  assert.equal(p, ". { Get-Date\n} | Tee-Object -FilePath 'C:/d/it''s.log' -Append");
   assert.equal(teeCommand("PowerShell", "param($x)\n$x", "f"), null);
 });
 
