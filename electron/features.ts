@@ -6,7 +6,9 @@ import path from "node:path";
 import { app } from "electron";
 import { recordActivity } from "./activityLog";
 import { realStorePwsh } from "./claude";
+import { logCrash } from "./crashLog";
 import { gitEnvFor } from "./gitLogins";
+import { DETACH, killTree as killTreeHard } from "./killTree";
 import { quietThreads } from "./resourceGuard";
 import { cliPromptEnv, commandDetachedForGui, isNewerVersion, isReleaseTag, newestTag, newPairCode, parsePorcelain, remoteWeb, sealPairing } from "./pureFeatures";
 
@@ -20,15 +22,24 @@ export function run(
   extraEnv?: Record<string, string>,
 ): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    execFile(
+    // execFile's own timeout kills only the child; a git-remote-https grandchild stuck on a socket that died in
+    // sleep keeps the pipes open, so the callback never fires and every await behind it (oneAtATime sync) hangs.
+    // So: kill the whole tree and resolve ourselves.
+    const child = execFile(
       cmd,
       args,
-      { cwd, windowsHide: true, timeout, maxBuffer: 2_000_000, env: { ...process.env, ...cliPromptEnv(), ...extraEnv } },
+      { cwd, windowsHide: true, maxBuffer: 2_000_000, env: { ...process.env, ...cliPromptEnv(), ...extraEnv }, ...DETACH },
       (err, stdout, stderr) => {
+        clearTimeout(timer);
         const output = `${stdout ?? ""}${stderr ?? ""}`.trim();
         resolve({ ok: !err, output: output || (err ? String(err.message) : "") });
       },
     );
+    const timer = setTimeout(() => {
+      killTreeHard(child);
+      logCrash("command timed out", `${cmd} ${args.slice(0, 2).join(" ")}`); // name and first args only: later args can carry URLs with tokens
+      resolve({ ok: false, output: `${cmd} timed out after ${Math.round(timeout / 1000)} s` });
+    }, timeout);
   });
 }
 
