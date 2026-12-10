@@ -9,6 +9,7 @@ import { askClaudeCode } from "./quickEdit";
 import { askDirect } from "./review";
 import {
   applyVerdict,
+  isPinnedPick,
   lessonVerdict,
   modelTier,
   nextTier,
@@ -85,7 +86,7 @@ export async function chooseLearned(chatId: string, prompt: string, requested: s
   const row = all[chatId];
   const asked = requested.trim();
   // A manager's pick is final: no tier guess, which would swap it for a Claude tier on a chat with no row yet.
-  if (pin && asked && asked !== "default" && asked !== "auto") {
+  if (isPinnedPick(asked, pin)) {
     all[chatId] = { ...(row ?? blank()), assigned: asked, lastCost: row?.lastCost };
     save(all);
     return { model: asked, label: tierLabel(asked) };

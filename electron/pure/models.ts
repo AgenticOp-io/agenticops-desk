@@ -18,6 +18,12 @@ export function modelTier(model: string): ModelTier {
   return 1;
 }
 
+// A manager's explicit pick is final: it skips the learned tier guess (which can swap Opus for Sonnet).
+export function isPinnedPick(asked: string, pin: boolean): boolean {
+  const a = asked.trim();
+  return pin && a !== "" && a !== "default" && a !== "auto";
+}
+
 export function tierFromWord(text: string): ModelTier | null {
   const word = text.trim().toLowerCase().split(/\s+/)[0]?.replace(/[^a-z]/g, "") ?? "";
   if (word === "local" || word === "cheap" || word === "haiku") return 0;

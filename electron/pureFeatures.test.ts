@@ -1371,3 +1371,10 @@ test("cloud jobs become safe agent entries", async () => {
   assert.equal(a[3].title, "Cloud job (failed)");
   assert.equal(buildStatus("pc", now, new Map(), () => { throw new Error("none"); }, [], a).agents.length, 4);
 });
+
+test("a manager's model pick is pinned unless it is empty, default or auto", async () => {
+  const { isPinnedPick } = await import("./pureFeatures.ts");
+  assert.equal(isPinnedPick("claude-opus-5-5", true), true);
+  assert.equal(isPinnedPick("claude-opus-5-5", false), false);
+  for (const m of ["", " ", "default", "auto"]) assert.equal(isPinnedPick(m, true), false);
+});
