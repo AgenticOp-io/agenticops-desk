@@ -14,6 +14,8 @@ import { pendingSetupFile, setupLocalModel } from "../localModel";
 import { stopPythons, watchPythons } from "../resourceGuard";
 import { windowTitle } from "../buildInfo";
 import { closeMcp } from "../directMcp";
+import { startStatusFeed } from "../statusFeed";
+import { teamView } from "../team";
 import { noteJobEvent, onPhoneMessage, setApprovalSource, refreshProjectRemotes, scheduleDeskSync, SYNC_BATCH_MS, syncApplying, syncNow, watchPhoneInbox } from "../deskSync";
 import { closeAllShells } from "../features";
 import { loadSettings, patchSettings } from "../settings";
@@ -102,6 +104,7 @@ export function registerLifecycle() {
   app.whenReady().then(async () => {
     void startFleetOnLaunch().catch((e) => console.error("cloud agents server:", e));
     onChatEvent((e) => noteJobEvent(e.chatId, e.kind, e.running));
+    startStatusFeed((id) => teamView().workers[id]);
     // A message from the phone runs like a manager's order to a worker: the window sends it in that chat.
     setApprovalSource(phoneApprovals);
     onPhoneMessage((o) => {

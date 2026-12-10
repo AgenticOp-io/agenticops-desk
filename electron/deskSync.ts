@@ -544,6 +544,29 @@ export function noteJobEvent(chatId: string | undefined, kind: string, isRunning
 
 const hostName = () => os.hostname().replace(/[^\w.-]/g, "_");
 
+// status/<computer> branch: one commit holding status.json, replaced by force each time, written only by this desk.
+// It has its own clone, so it never touches the sync clone's checkout. Does nothing when Sync is off or the sync repo is not here yet.
+export async function pushStatus(json: string): Promise<void> {
+  const url = await config();
+  if (!url || !existsSync(syncDir())) return;
+  const dir = path.join(app.getPath("userData"), "status-sync");
+  await fs.mkdir(dir, { recursive: true });
+  const git = async (args: string[]) => {
+    const r = await runGit(dir, args, 60_000, url);
+    if (!r.ok) throw new Error(r.output.split("\n").pop() || `git ${args[0]} failed`);
+  };
+  if (!existsSync(path.join(dir, ".git"))) {
+    await git(["init"]);
+    await git(["remote", "add", "origin", url]);
+  }
+  await fs.writeFile(path.join(dir, "status.json"), json);
+  await git(["add", "status.json"]);
+  const who = ["-c", "user.name=AgenticOps Desk", "-c", "user.email=desk@localhost", "commit", "-q", "-m", "status"];
+  const hasHead = (await runGit(dir, ["rev-parse", "--verify", "HEAD"], 60_000, url)).ok;
+  await git(hasHead ? [...who, "--amend"] : who);
+  await git(["push", "--force", "origin", `HEAD:refs/heads/status/${hostName()}`]);
+}
+
 async function flushJobs(projectId: string, dir: string) {
   const pending = path.join(app.getPath("userData"), "project-sync", `${projectId}.jobs.jsonl`);
   const lines = await fs.readFile(pending, "utf8").catch(() => "");
