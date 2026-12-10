@@ -13,8 +13,7 @@ import { noteCloudSubmit } from "./statusFeed";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { generateLocally } from "./localModel";
-import { USAGE_LIMIT_NOTE, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady, workerBudget } from "./pureFeatures";
-import { worstWindow } from "./usageLog";
+import { USAGE_LIMIT_NOTE, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady } from "./pureFeatures";
 import { saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
@@ -237,7 +236,7 @@ export function initTeam(window: () => BrowserWindow | null) {
     }
     if (!t.managers.includes(managerId)) return null;
     const { tool, createSdkMcpServer } = await loadAgentSdk();
-    const maxRunning = async () => workerBudget((await loadSettings()).maxWorkers, worstWindow()?.percent ?? null);
+    const maxRunning = async () => (await loadSettings()).maxWorkers;
     const mine = (id: string) => t.workers[id] === managerId;
     const busy = (id: string) => !ended(id);
     // Retire finished-and-collected workers before each tool call, so the roster only ever holds live work.
@@ -276,7 +275,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       await prune();
       const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
       const limit = await maxRunning();
-      if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit} (the Settings cap, lowered while the usage allowance is nearly used). Call wait_for first.`);
+      if (running >= limit) return fail(`${running} of your workers are still running and the limit is ${limit} (the Settings cap). Call wait_for first.`);
       // shortcut: the plan's content comes from the model reading the repo's plan files; code only enforces that a plan exists.
       if (!t.plans[managerId]?.length) return fail("No plan is set. Read the repo's plan files, then call set_plan with their open items before starting a worker.");
       const me = await manager();
