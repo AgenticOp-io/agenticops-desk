@@ -13,7 +13,7 @@ import { noteCloudSubmit } from "./statusFeed";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
@@ -41,6 +41,8 @@ const WAIT_MS = 20 * 60_000;
 const TEXT_KEEP = 3000;
 // The window creates a worker's chat after start_chat returns; if no run shows up in this long, it never started.
 const START_MS = 60_000;
+// How long ask_manager blocks a worker before it carries on without an answer.
+const ASK_MS = 15 * 60_000;
 
 // Runs a project command (npx and npm are .cmd files on Windows, hence the shell) and keeps its exit code.
 const check = (cmd: string, args: string[], cwd: string, timeout: number) =>
@@ -105,6 +107,7 @@ async function retireWorker(managerId: string, id: string, t: Team): Promise<str
   delete t.workers[id];
   save();
   runs.delete(id);
+  persist();
   const mine = (await rememberedChats()).find((c) => c.id === managerId);
   if (mine?.projectPath) removeWorkerOpenWork(mine.projectPath, id);
   const w = getWindow?.();
@@ -168,6 +171,7 @@ function resume(id: string, model?: string) {
   parked.delete(id);
   void saveParked(id, null);
   runs.set(id, newRun(model ?? runs.get(id)?.requested, runs.get(id)?.pinned));
+  persist();
   w.webContents.send("team:send", { id, text: CONTINUE_MESSAGE, model });
 }
 
@@ -181,6 +185,30 @@ function park(id: string, until: number, model?: string) {
 const inbox = new Map<string, string[]>();
 // send_to_chat messages waiting for a worker's current run to end.
 const queued = new Map<string, QueuedMessage[]>();
+// Workers blocked in ask_manager: the question, and how to hand them the manager's reply.
+const asks = new Map<string, { question: string; reply: (text: string) => void }>();
+// runs, inbox and queued, mirrored here so a restart doesn't lose track of workers (written shortly after each change).
+const stateFile = () => path.join(app.getPath("userData"), "team-state.json");
+let persistTimer: NodeJS.Timeout | undefined;
+function persist() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try {
+      writeJsonAtomicSync(stateFile(), packTeamState(runs, inbox, queued));
+    } catch {
+      // best effort: the in-memory state is still right for this session
+    }
+  }, 500);
+}
+// Sends the next queued send_to_chat message to an idle worker; the run that just ended is not the one the manager waits for.
+function sendNext(id: string): boolean {
+  const next = dequeueMessage(queued, id);
+  if (!next) return false;
+  runs.set(id, newRun(next.model ?? runs.get(id)?.requested));
+  persist();
+  setTimeout(() => getWindow?.()?.webContents.send("team:send", { id, text: next.text, model: next.model }), 500);
+  return true;
+}
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (text: string) => ({ ...ok(text), isError: true });
@@ -189,6 +217,36 @@ let getWindow: (() => BrowserWindow | null) | undefined;
 export function initTeam(window: () => BrowserWindow | null) {
   getWindow = window;
   setManagerLookup((id) => load().workers[id]);
+  try {
+    const saved = unpackTeamState(JSON.parse(readFileSync(stateFile(), "utf8")), (id) => Boolean(load().workers[id]));
+    for (const [id, r] of Object.entries(saved.runs)) runs.set(id, { ...r, text: "" });
+    for (const [id, m] of Object.entries(saved.inbox)) inbox.set(id, m);
+    for (const [id, q] of Object.entries(saved.queued)) queued.set(id, q);
+    // Their runs ended with the old process, so no "done" will send these; send each once the window is up.
+    const flush = (id: string) => {
+      if (!queued.has(id)) return;
+      const w = getWindow?.();
+      if (!w || w.isDestroyed() || w.webContents.isLoading() || chatState(id).running) return void setTimeout(() => flush(id), 10_000);
+      sendNext(id);
+    };
+    for (const id of queued.keys()) setTimeout(() => flush(id), 10_000);
+  } catch {
+    // no saved state yet
+  }
+  // Drop roster entries whose chat was deleted, unless their worktree still holds unmerged work.
+  void rememberedChats().then(async (chats) => {
+    const t = load();
+    for (const id of staleWorkers(t.workers, new Set(chats.map((c) => c.id)))) {
+      if (!(await removeWorktree(id, false)).ok) continue;
+      const boss = chats.find((c) => c.id === t.workers[id]);
+      delete t.workers[id];
+      runs.delete(id);
+      queued.delete(id);
+      if (boss?.projectPath) removeWorkerOpenWork(boss.projectPath, id);
+    }
+    save();
+    persist();
+  }).catch(() => {});
   void loadParked().then((all) => {
     for (const [id, p] of Object.entries(all)) if (load().workers[id]) park(id, p.until, p.model);
   });
@@ -227,14 +285,7 @@ export function initTeam(window: () => BrowserWindow | null) {
     }
     if (event.chatId && event.kind === "done" && load().managers.includes(event.chatId)) void wrapUp(event.chatId);
     if (event.chatId && event.kind === "done") {
-      const id = event.chatId;
-      const next = dequeueMessage(queued, id);
-      if (next) {
-        // The run that just ended is not the result the manager is waiting for: start a fresh one for the queued message.
-        runs.set(id, newRun(next.model ?? runs.get(id)?.requested));
-        setTimeout(() => getWindow?.()?.webContents.send("team:send", { id, text: next.text, model: next.model }), 500);
-        return;
-      }
+      if (sendNext(event.chatId)) return;
     }
     const run = event.chatId ? runs.get(event.chatId) : undefined;
     if (!run) return;
@@ -255,6 +306,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           run.done = true;
           const boss = load().workers[id];
           if (boss) inbox.set(boss, [...(inbox.get(boss) ?? []), `${id}: hit a usage limit again after ${used} automatic continues, so it is stopped. Decide whether to resume it (send_to_chat) or reassign.`]);
+          persist();
           for (const fn of settled) fn();
           return;
         }
@@ -264,6 +316,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           if (!w || w.isDestroyed()) return park(id, Date.now() + RETRY_UNKNOWN_MS);
           parked.delete(id);
           runs.set(id, newRun(plan.model, false));
+          persist();
           w.webContents.send("team:send", { id, text: CONTINUE_MESSAGE, model: plan.model });
         } else if (plan) park(id, plan.until);
         else parked.delete(id);
@@ -272,6 +325,7 @@ export function initTeam(window: () => BrowserWindow | null) {
     }
     if (event.kind === "done") {
       run.done = true;
+      persist();
       for (const fn of settled) fn();
     }
   });
@@ -287,11 +341,36 @@ export function initTeam(window: () => BrowserWindow | null) {
         { message: z.string().min(1) },
         async (args) => {
           inbox.set(boss, [...(inbox.get(boss) ?? []), `${managerId}: ${args.message}`]);
+          persist();
           for (const fn of settled) fn();
           return ok("The manager has been told.");
         },
       );
-      return { servers: { desk: createSdkMcpServer({ name: "desk", version: "1.0.0", tools: [tell] }) }, allowed: ["mcp__desk__tell_manager"] };
+      const ask = tool(
+        "ask_manager",
+        "Ask the manager that started you a question and wait for its answer (up to 15 minutes). Use it when you can't go on without a decision; for news that needs no answer, use tell_manager.",
+        { question: z.string().min(1) },
+        async (args) => {
+          const id = managerId; // this worker's own chat id
+          inbox.set(boss, [...(inbox.get(boss) ?? []), `${id} asks (it is waiting; answer with send_to_chat): ${args.question}`]);
+          persist();
+          const answer = await new Promise<string>((resolve) => {
+            const finish = (text: string) => {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", stop);
+              if (asks.get(id)?.reply === finish) asks.delete(id);
+              resolve(text);
+            };
+            const stop = () => finish("Stopped before the manager answered.");
+            const timer = setTimeout(() => finish("No reply from the manager in 15 minutes. Use your best judgment and continue."), ASK_MS);
+            asks.set(id, { question: args.question, reply: finish });
+            signal.addEventListener("abort", stop);
+            for (const fn of settled) fn();
+          });
+          return ok(answer);
+        },
+      );
+      return { servers: { desk: createSdkMcpServer({ name: "desk", version: "1.0.0", tools: [tell, ask] }) }, allowed: ["mcp__desk__tell_manager", "mcp__desk__ask_manager"] };
     }
     if (!t.managers.includes(managerId)) return null;
     const { tool, createSdkMcpServer } = await loadAgentSdk();
@@ -365,12 +444,14 @@ export function initTeam(window: () => BrowserWindow | null) {
       save();
       continues.delete(id);
       runs.set(id, { ...newRun(useModel, Boolean(model)), folder, title });
+      persist();
       const order = {
         id, managerId, title, prompt: boardPreamble(folder, prompt) + prompt, model: useModel,
         ...(folder === me.projectPath ? {} : { folder, projectId: project?.id, projectName: project?.name ?? path.basename(folder), slug: project?.slug }),
       };
       if (!post("team:start", order)) {
         runs.delete(id);
+        persist();
         delete t.workers[id];
         save();
         return fail("The app window is closed, so no chat could start.");
@@ -469,7 +550,8 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "send_to_chat",
-        "Send a follow-up message to one of your workers. If it is still running, the message waits until that run ends, then runs next (it does not cut the run off). " +
+        "Send a follow-up message to one of your workers. If it is waiting on your answer (ask_manager), the message is that answer and reaches it at once. " +
+          "Otherwise, if it is still running, the message waits until that run ends, then runs next (it does not cut the run off). " +
           "The worker keeps its conversation, so this beats starting a new worker. Set model to switch it: move up a tier " +
           "when its result is wrong, incomplete, or it is stuck; move down for easy leftover work; move to another provider " +
           "when one hits a usage limit.",
@@ -481,13 +563,20 @@ export function initTeam(window: () => BrowserWindow | null) {
         async (args) => {
           if (!mine(args.chat_id)) return fail("You can only message workers you started.");
           if (args.model && !models.some((m) => m.value === args.model)) return fail(`Unknown model "${args.model}". Choose one of: ${menu}`);
+          const asked = asks.get(args.chat_id);
+          if (asked) {
+            asked.reply(`The manager answers: ${args.message}`);
+            return ok(`Delivered at once as the answer to its question ("${asked.question.slice(0, 200)}"); it keeps going on its current model.${args.model ? " The model switch was not applied: send again after this run to switch." : ""} Call wait_for to follow it.`);
+          }
           // A running worker is not interrupted: the message waits for the current run to end (see onChatEvent).
           if (busy(args.chat_id)) {
             enqueueMessage(queued, args.chat_id, { text: args.message, model: args.model });
+            persist();
             return ok(`Queued: it runs when the worker's current run ends${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
           }
           continues.delete(args.chat_id);
           runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested, Boolean(args.model) || runs.get(args.chat_id)?.pinned));
+          persist();
           if (!post("team:send", { id: args.chat_id, text: args.message, model: args.model })) return fail("The app window is closed.");
           return ok(`Sent${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
         },
@@ -577,6 +666,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             cancelAuto(id);
             stopClaude(getWindow?.() ?? null, id);
             runs.set(id, { ...(runs.get(id) ?? newRun()), done: true, collected: true });
+            persist();
             const note = await retireWorker(managerId, id, t);
             if (note) notes.push(`${id}: ${note}`);
           }
@@ -606,7 +696,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "wait_for",
-        "Wait until the FIRST of these happens, then report: a worker finishes, a worker uses tell_manager, or a worker needs the user's approval. Waits up to 20 minutes per call; the reply lists which workers are still running, so call again for them. Approvals go to the user, not you.",
+        "Wait until the FIRST of these happens, then report: a worker finishes, a worker uses tell_manager or ask_manager, or a worker needs the user's approval. Waits up to 20 minutes per call; the reply lists which workers are still running, so call again for them. Approvals go to the user, not you.",
         { chat_ids: z.array(z.string()).min(1).max(10) },
         async (args) => {
           const ids = args.chat_ids.filter(mine);
@@ -639,8 +729,9 @@ export function initTeam(window: () => BrowserWindow | null) {
           // While we have it, file a board entry: what it touched and a short summary, so later workers
           // and managers can read that instead of this worker's full answer.
           for (const id of ids) {
-            const run = runs.get(id);
-            if (run && finished(id)) {
+            // A worker with no record (lost before runs were saved) that has ended is collectable like any other.
+            const run = finished(id) ? runs.get(id) ?? runs.set(id, { ...newRun(), done: true }).get(id)! : undefined;
+            if (run) {
               run.collected = true;
               if (run.folder) {
                 const title = known.get(id)?.title ?? run.title ?? id;
@@ -655,13 +746,16 @@ export function initTeam(window: () => BrowserWindow | null) {
           }
           const told = inbox.get(managerId) ?? [];
           inbox.delete(managerId);
+          persist();
           const reports = await Promise.all(
             ids.map(async (id) => {
               const s = chatState(id);
               const run = runs.get(id);
               const over = finished(id);
-              const state = parked.has(id) ? `still running (${parkedNote(id)} after a usage limit; it continues by itself)` : over ? (run && !run.started && !run.done ? "finished (it never started)" : "finished") : s.waiting ? "still running, waiting on the user's approval" : "still running";
-              const answer = (lastAnswer(id) || runs.get(id)?.text || "").slice(-TEXT_KEEP).trim();
+              const asked = asks.get(id);
+              const state = parked.has(id) ? `still running (${parkedNote(id)} after a usage limit; it continues by itself)` : over ? (run && !run.started && !run.done ? "finished (it never started)" : "finished") : asked ? `still running, waiting on your answer (reply with send_to_chat): ${asked.question}` : s.waiting ? "still running, waiting on the user's approval" : "still running";
+              // A running worker shows only the tail of its current output, so the manager sees progress, not an old answer.
+              const answer = over ? (lastAnswer(id) || run?.text || "").slice(-TEXT_KEEP).trim() : run?.text.trim() ? `Latest output: ...${run.text.trim().slice(-400)}` : "";
               // A finished worker's text is condensed by the local model; off or empty, the raw text stays.
               const short = over && answer ? await generateLocally(statusPrompt(answer), 200, 20_000).catch(() => null) : null;
               const verified = capsulesBrief(id).slice(-1500).trim();

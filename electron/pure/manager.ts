@@ -51,6 +51,44 @@ export function dequeueMessage(q: Map<string, QueuedMessage[]>, id: string): Que
   return first;
 }
 
+// The per-worker run facts, tell_manager inbox and send_to_chat queue that must survive an app restart.
+export type PersistedRun = { done: boolean; started?: boolean; at: number; collected?: boolean; requested?: string; pinned?: boolean; folder?: string; title?: string };
+export type TeamState = { runs: Record<string, PersistedRun>; inbox: Record<string, string[]>; queued: Record<string, QueuedMessage[]> };
+export function packTeamState(runs: Map<string, PersistedRun>, inbox: Map<string, string[]>, queued: Map<string, QueuedMessage[]>): TeamState {
+  const pick = ({ done, started, at, collected, requested, pinned, folder, title }: PersistedRun): PersistedRun => ({ done, started, at, collected, requested, pinned, folder, title });
+  return {
+    runs: Object.fromEntries([...runs].map(([id, r]) => [id, pick(r)])),
+    inbox: Object.fromEntries(inbox),
+    queued: Object.fromEntries(queued),
+  };
+}
+// Reads a saved TeamState back, dropping anything malformed and anything for a chat no longer on the roster.
+export function unpackTeamState(raw: unknown, keep: (id: string) => boolean): TeamState {
+  const out: TeamState = { runs: {}, inbox: {}, queued: {} };
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, Record<string, unknown> | undefined>;
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  for (const [id, v] of Object.entries(r.runs ?? {})) {
+    if (!keep(id) || !v || typeof v !== "object") continue;
+    const x = v as Record<string, unknown>;
+    out.runs[id] = { done: Boolean(x.done), started: Boolean(x.started), at: typeof x.at === "number" ? x.at : 0, collected: Boolean(x.collected), requested: str(x.requested), pinned: Boolean(x.pinned), folder: str(x.folder), title: str(x.title) };
+  }
+  for (const [id, v] of Object.entries(r.inbox ?? {})) {
+    const msgs = Array.isArray(v) ? v.filter((m): m is string => typeof m === "string") : [];
+    if (msgs.length) out.inbox[id] = msgs; // keyed by manager, which may no longer be on the roster's worker side
+  }
+  for (const [id, v] of Object.entries(r.queued ?? {})) {
+    if (!keep(id) || !Array.isArray(v)) continue;
+    const msgs = v.filter((m) => m && typeof m.text === "string").map((m) => ({ text: m.text as string, model: str(m.model) }));
+    if (msgs.length) out.queued[id] = msgs;
+  }
+  return out;
+}
+
+// Roster entries whose chat is gone. An empty chat list means the library didn't load, so nothing is called stale.
+export function staleWorkers(workers: Record<string, string>, known: Set<string>): string[] {
+  return known.size ? Object.keys(workers).filter((id) => !known.has(id)) : [];
+}
+
 // wait_for returns on the first event: a worker finished, a worker wrote to the manager, or one newly needs the user's approval.
 export function waitReady(ids: string[], ended: (id: string) => boolean, waiting: (id: string) => boolean, waitingAtStart: Set<string>, inbox: number): boolean {
   return inbox > 0 || ids.some((id) => ended(id) || (waiting(id) && !waitingAtStart.has(id)));
