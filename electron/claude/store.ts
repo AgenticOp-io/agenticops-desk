@@ -94,6 +94,13 @@ export function sessionFor(chatId: string): Session {
   return session;
 }
 
+// The engine of a run still going for this chat. A message must reach that engine, whatever the model menu says now:
+// sent to the other one, it would stop the run instead of guiding it.
+export function liveEngine(chatId: string): "claude" | "direct" | undefined {
+  const s = sessions.get(chatId);
+  return s && !s.stopping && (s.abort || s.inbox || s.query || s.child) ? s.engine : undefined;
+}
+
 export function guidingRun(chatId: string): boolean {
   const s = sessions.get(chatId);
   if (!s || s.stopping) return false;

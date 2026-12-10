@@ -32,7 +32,7 @@ import { listModels, toOptions, modelCache, setModelCache } from "./claude/model
 import { HistoryMsg, rememberedSession, withHistory, withBrief } from "./claude/history";
 import { chosenPermissionMode, gitBashPath, realStorePwsh, storePwshAliasOnly } from "./claude/runEnv";
 export type { ApprovalQuestion, ApprovalRequest, ApprovalDecision, ClaudeEvent, UsageInfo, ModelOption, ImageAttachment, RunPhase } from "./claude/types";
-export { adoptClaudeSession, sessionFor, guidingRun, clearClaudeSession } from "./claude/store";
+export { adoptClaudeSession, sessionFor, guidingRun, liveEngine, clearClaudeSession } from "./claude/store";
 export { onNotificationClick, send, setSendFilter, noteHandOff, onChatEvent } from "./claude/events";
 export { setManagerLookup, setPlanAuthority, askPermission, answerApproval, phoneApprovals, answerPhoneApproval, dropApprovals } from "./claude/approvals";
 export type { PhoneApproval } from "./claude/approvals";

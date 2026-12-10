@@ -6,12 +6,12 @@ import path from "node:path";
 import { initTeam, setManager, setPlan, teamView } from "../team";
 import { initOpsTools } from "../opsTools";
 import { AUTO, autoStatus, cancelAuto, CLAUDE_DEFAULT, forgetAuto, initAuto, runAuto, wakeAuto, type AutoPayload } from "../autoRoute";
-import { deleteDirectHistory, runDirect } from "../direct";
+import { deleteDirectHistory, guideDirect, runDirect } from "../direct";
 import { completeAt, quickEdit, type QuickEditRequest } from "../quickEdit";
 import { addMarketplace, installPlugin, listMarketplaces, listPlugins, pluginCommands, pluginDetails, removeMarketplace, setPluginEnabled, uninstallPlugin, updateMarketplace, updatePlugin } from "../plugins";
 import { apiModelFor, claudeCodeOff, parseDirectModel } from "../providers";
 import { chooseLearned } from "../modelLearn";
-import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude } from "../claude";
+import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude } from "../claude";
 import { deleteChat, patchChat, searchMessages } from "../library";
 import { ensureClaudeBinary } from "../claudeBinary";
 import { createWorktree, mergeWorktree, removeWorktree, worktreeFor } from "../worktrees";
@@ -25,6 +25,10 @@ export function onPath(cmd: string) {
 
 // Starts one run on one model: "direct:<provider>:<model>" goes to the Direct engine, anything else to Claude Code.
 export function startRun(model: string, run: AutoPayload) {
+  // A message during a run goes to the engine running it. The menu model may name the other engine by now.
+  const live = liveEngine(run.chatId);
+  if (live === "claude") return runClaude({ win: state.win, ...run });
+  if (live === "direct" && guideDirect(state.win, run.chatId, run.prompt)) return;
   const direct = parseDirectModel(claudeCodeOff() && !parseDirectModel(model) ? apiModelFor(model) : model);
   if (direct) {
     runDirect({ win: state.win, ...run, provider: direct.provider, model: direct.model });
