@@ -27,7 +27,7 @@ mkdirSync(out, { recursive: true });
 // The app runs a setup only if its hash is in this signed manifest.
 const installers = {};
 for (const name of readdirSync(out)) {
-  if (/^AgenticOps-Desk-.+-win-(x64|arm64)-setup\.exe$/.test(name)) installers[name] = sha256(readFileSync(path.join(out, name)));
+  if (/^AgenticOps-Desk-.+-win-((x64|arm64)-)?setup\.exe$/.test(name)) installers[name] = sha256(readFileSync(path.join(out, name)));
 }
 const tar = path.join(out, "patch.tar.gz");
 execFileSync("tar", ["-czf", path.relative(root, tar).replaceAll("\\", "/"), "dist", "dist-electron"], { cwd: root });

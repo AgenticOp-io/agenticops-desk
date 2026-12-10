@@ -74,7 +74,7 @@
       "signAndEditExecutable": false
     },
     "portable": {
-      "artifactName": "AgenticOps-Desk-${version}-win-${arch}-portable.${ext}"
+      "artifactName": "AgenticOps-Desk-${version}-win-portable.${ext}"
     },
     "artifactName": "AgenticOps-Desk-${version}-${os}-${arch}.${ext}",
     "nsis": {
@@ -83,7 +83,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "include": "build/installer.nsh",
-      "artifactName": "AgenticOps-Desk-${version}-win-${arch}-setup.${ext}"
+      "artifactName": "AgenticOps-Desk-${version}-win-setup.${ext}"
     },
     "mac": {
       "target": [

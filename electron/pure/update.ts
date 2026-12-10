@@ -56,7 +56,8 @@ export type PatchManifest = {
 // The setup for this chip in a signed manifest for tag, or a reason it can't be used.
 export function installerFor(manifest: PatchManifest, tag: string, arch: string): { name: string; sha256: string } | string {
   if (`v${manifest.version}` !== tag || !isReleaseTag(tag)) return "The update's manifest is for another version.";
-  const name = `AgenticOps-Desk-${manifest.version}-win-${arch}-setup.exe`;
+  // Combined setup first; releases before the combined-only change list per-arch setups only.
+  const name = [`win-setup.exe`, `win-${arch}-setup.exe`].map((s) => `AgenticOps-Desk-${manifest.version}-${s}`).find((n) => manifest.installers?.[n]) ?? "";
   const sha256 = manifest.installers?.[name];
   if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256)) return `${tag} has no installer for this computer. Download it from the release page.`;
   return { name, sha256 };

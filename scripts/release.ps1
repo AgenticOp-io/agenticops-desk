@@ -13,13 +13,13 @@ Step 'typecheck' { npx tsc --noEmit }
 Step 'tests' { npm test }
 Step 'build windows' { npm run build }
 
-# Windows ships the combined installer and portable plus per-arch ones; in-app updates download the per-arch setups.
-$expected = 'win-setup.exe','win-portable.exe','win-x64-setup.exe','win-x64-portable.exe','win-arm64-setup.exe','win-arm64-portable.exe',
+# Windows ships only the combined (x64 + ARM64) installer and portable; in-app updates download the combined setup.
+$expected = 'win-setup.exe','win-portable.exe',
   'linux-x86_64.AppImage','linux-amd64.deb','linux-arm64.AppImage','linux-arm64.deb' |
   ForEach-Object { "AgenticOps-Desk-$v-$_" }
 $missing = $expected | Where-Object { -not (Test-Path "release/$_") }
 if ($missing) { throw "Missing installers:`n$($missing -join "`n")" }
-Write-Host "All 10 installers for $v present."
+Write-Host "All 6 installers for $v present."
 
 if ($Upload) {
   # In-app updates read these; without them installed apps never see the release.
