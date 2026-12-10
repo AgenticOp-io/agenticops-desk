@@ -67,7 +67,7 @@ Desk side:
 | Path | Role |
 |---|---|
 | `electron/features.ts` `phonePairQr` | Builds the pairing QR |
-| `electron/pureFeatures.ts` `sealPairing`, `newPairCode`, `openPhoneEnvelope`, `parsePhoneMessage` | QR encryption, the 8-digit code, opening a sealed phone message, and validation of its contents |
+| `electron/pure/totp.ts` TOTP and lockout; `electron/pureFeatures.ts` `sealPairing`, `newPairCode`, `openPhoneEnvelope`, `parsePhoneMessage` | QR encryption, the 8-digit code, opening a sealed phone message, and validation of its contents |
 | `electron/deskSync.ts` `phoneKey`, `syncProjectBranches`, `takeInbox`, `watchPhoneInbox`, `flushJobs`, `flushApprovals`, `noteJobEvent`, `phoneRepoList`, `setPhoneRepo` | The `desk-chats` branch, the inbox, the job log, prompts, and which repos the phone shows |
 | `electron/claude.ts` `phoneApprovals`, `answerPhoneApproval` | Which prompts go to the phone, and answering one |
 | `electron/pool.ts` `phoneCloudLogin`, `electron/fleet.ts` `fleetPhoneLogin` | The cloud login put in the QR |
@@ -89,7 +89,7 @@ Only projects whose `origin` is a **private** GitHub repository get a `desk-chat
 
 ### With the desk's QR (the normal way)
 
-1. On the desk: Settings → Sync → Phone → **Show pairing code**. The desk needs the GitHub CLI signed in.
+1. On the desk: Settings → Sync → Phone → **Show pairing code**. The first time, the desk shows an authenticator QR/text (`electron/pure/totp.ts`, secret in `phone-totp.json`, never synced); add it to an authenticator app. Each time, type the current 6-digit code on the desk to get the QR; the phone asks for the 8 digits shown on the desk and then that same 6-digit code, and uses both as the QR key. The desk needs the GitHub CLI signed in.
 2. `phonePairQr` reads the GitHub CLI token (`gh auth token`) and the account's login and numeric ID, and makes an 8-digit code (`newPairCode`).
 3. It builds the setup: `sign` (the desk's phone key, see [Sealed messages](#sealed-messages)), `ai` (the desk's saved Claude API key, if any) and `cloud` (`{url, token, pin, key, cert}` from `phoneCloudLogin`, the last two the phone's client certificate as base64 DER, if cloud agents are on or this desk joined a pool).
 4. `sealPairing` encrypts `token\n<repos>\n<setup JSON>` with AES-256-GCM under a key from PBKDF2-SHA256(code, random salt, 300,000 rounds). `<repos>` is `phoneRepos()`: the `owner/name` of every desk project on GitHub that is ticked under Settings → Sync → Phone (at most 40), plus repos added there by hand.

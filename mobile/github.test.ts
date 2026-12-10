@@ -19,6 +19,9 @@ test("desk-sealed pairing QR opens only with the right code", async () => {
   assert.ok(p);
   assert.equal(p.login, "some-user");
   assert.equal(await openPairCode(p, "12345678"), token);
+  const withOtp = parsePairCode(sealPairing("u", "1", token, "12345678" + "287082"))!;
+  assert.equal(await openPairCode(withOtp, "12345678287082"), token);
+  await assert.rejects(openPairCode(withOtp, "12345678"), /Wrong code/);
   await assert.rejects(openPairCode(p, "00000000"), /Wrong code/);
   assert.equal(parsePairCode(`ADPAIR1 some-user 12345 ${token}`), null);
   assert.equal(parsePairCode("https://example.com"), null);

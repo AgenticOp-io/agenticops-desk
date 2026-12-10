@@ -12,7 +12,7 @@ import { buildHunkPatch, parseFileDiff } from "./pure/hunkPatch";
 import { createRequest, listRequest, mapList, mapPr, parsePrRepo } from "./pure/prHosts";
 import { DETACH, killTree as killTreeHard } from "./killTree";
 import { quietThreads } from "./resourceGuard";
-import { cliPromptEnv, commandDetachedForGui, isNewerVersion, isReleaseTag, newestTag, newPairCode, parsePorcelain, remoteWeb, sealPairing } from "./pureFeatures";
+import { cliPromptEnv, commandDetachedForGui, isNewerVersion, isReleaseTag, makeLimiter, newestTag, newPairCode, otpauthUri, parsePorcelain, remoteWeb, sealPairing, verifyTotp } from "./pureFeatures";
 
 const DOCS = new Set(["CLAUDE.md", "AGENTS.md", ".mcp.json"]);
 
@@ -443,13 +443,29 @@ async function githubToken(): Promise<string> {
 
 // Pairs the phone app without an OAuth app: a QR code carrying this computer's GitHub CLI sign-in, which the phone scans.
 // Only the image reaches the renderer, never the token text. The token is encrypted under a one-time code shown beside the QR (sealPairing).
-export async function phonePairQr(): Promise<{ ok: boolean; image?: string; login?: string; code?: string; error?: string }> {
+const pairLimiter = makeLimiter();
+export type PhonePair = { ok: boolean; image?: string; login?: string; code?: string; error?: string; enroll?: { image: string; text: string }; needTotp?: boolean };
+// totp: the 6-digit code from the user's authenticator app. Without it nothing is sealed; before the first confirmed code the reply carries the enrollment QR/text.
+export async function phonePairQr(totpCode?: string): Promise<PhonePair> {
+  const sync0 = await import("./deskSync");
+  const t = await sync0.phoneTotp(true).catch((e: Error) => e);
+  if (t instanceof Error || !t) return { ok: false, error: t instanceof Error ? t.message : "No pairing secret." };
+  if (!totpCode) {
+    if (t.confirmed) return { ok: false, needTotp: true };
+    const text = otpauthUri(t.secret, "phone pairing");
+    return { ok: false, needTotp: true, enroll: { image: await (await import("qrcode")).toDataURL(text, { errorCorrectionLevel: "M", margin: 2, width: 240 }), text } };
+  }
+  const now = Date.now();
+  if (pairLimiter.blocked(now)) return { ok: false, needTotp: true, error: "Too many wrong codes. Wait 5 minutes." };
+  if (!verifyTotp(t.secret, totpCode.trim(), now)) return pairLimiter.fail(now), { ok: false, needTotp: true, error: "That code is wrong or expired." };
+  pairLimiter.ok();
+  await sync0.confirmPhoneTotp();
   const token = await githubToken();
   const me = token ? await run("gh", ["api", "user", "--jq", `.login + " " + (.id|tostring)`], app.getPath("home"), 20_000) : null;
   const [login, id] = me?.ok ? me.output.trim().split(" ") : [];
   if (!token || !login || !id) return { ok: false, error: "Sign in to GitHub on this computer first (Settings → Accounts)." };
   const QR = await import("qrcode");
-  const code = newPairCode();
+  const code = newPairCode() + totpCode.trim(); // the phone asks for both: 8 digits from this screen, 6 from the authenticator
   // The phone's whole setup comes from here: the API key for its AI chat and a cloud-agent login, when the desk has them.
   const ai = (await import("./providers")).providerKey("anthropic");
   const login2 = await (await import("./pool")).phoneCloudLogin().catch(() => undefined);
@@ -462,7 +478,7 @@ export async function phonePairQr(): Promise<{ ok: boolean; image?: string; logi
   if (sign instanceof Error) return { ok: false, error: sign.message };
   const setup = { sign: sign!.toString("base64url"), ...(ai ? { ai } : {}), ...(cloud ? { cloud } : {}) };
   const image = await QR.toDataURL(sealPairing(login, id, token, code, await sync.phoneRepos(), setup), { errorCorrectionLevel: "L", margin: 2, width: 480 });
-  return { ok: true, image, login, code };
+  return { ok: true, image, login, code: code.slice(0, 8) };
 }
 
 function authHeaders(token: string, accept = "application/vnd.github+json"): Record<string, string> {

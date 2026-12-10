@@ -55,7 +55,7 @@ export function registerGitIpc() {
   ipcMain.handle("logins:pin", (_e, remote: string, id: string) => pinRemote(String(remote ?? ""), String(id ?? "")));
   ipcMain.handle("sync:cursor", (_e, mode: string) => setCursorIntegration(String(mode ?? "")));
   ipcMain.handle("sync:now", () => syncNow());
-  ipcMain.handle("sync:phone-qr", () => phonePairQr());
+  ipcMain.handle("sync:phone-qr", (_e, totp?: string) => phonePairQr(typeof totp === "string" ? totp : undefined));
 
   ipcMain.handle("sync:phone-repos", () => phoneRepoList());
   ipcMain.handle("sync:phone-repo-set", (_e, repo: string, action: "on" | "off" | "add" | "remove") =>

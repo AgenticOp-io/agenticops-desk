@@ -385,7 +385,7 @@ declare global {
       cloneMissingRepos: () => Promise<{ ok: boolean; output: string }>;
       phoneRepos: () => Promise<Array<{ repo: string; on: boolean; added: boolean }>>;
       setPhoneRepo: (repo: string, action: "on" | "off" | "add" | "remove") => Promise<Array<{ repo: string; on: boolean; added: boolean }>>;
-      phonePairQr: () => Promise<{ ok: boolean; image?: string; login?: string; code?: string; error?: string }>;
+      phonePairQr: (totp?: string) => Promise<{ ok: boolean; image?: string; login?: string; code?: string; error?: string; enroll?: { image: string; text: string }; needTotp?: boolean }>;
       findLocalRepos: () => Promise<{ ok: boolean; output: string }>;
       trainState: () => Promise<import("../electron/trainModel").TrainState>;
       trainSetup: (patch: { host?: string; leaveOut?: string[] }) => Promise<import("../electron/trainModel").TrainState>;

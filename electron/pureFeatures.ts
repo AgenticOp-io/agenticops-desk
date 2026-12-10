@@ -10,6 +10,7 @@ export * from "./pure/models.ts";
 export * from "./pure/parking.ts";
 export * from "./pure/paths.ts";
 export * from "./pure/phone.ts";
+export * from "./pure/totp.ts";
 export * from "./pure/process.ts";
 export * from "./pure/sessions.ts";
 export * from "./pure/sync.ts";

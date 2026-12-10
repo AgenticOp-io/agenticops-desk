@@ -304,7 +304,7 @@ contextBridge.exposeInMainWorld("desk", {
   phoneRepos: () => ipcRenderer.invoke("sync:phone-repos") as Promise<Array<{ repo: string; on: boolean; added: boolean }>>,
   setPhoneRepo: (repo: string, action: "on" | "off" | "add" | "remove") =>
     ipcRenderer.invoke("sync:phone-repo-set", repo, action) as Promise<Array<{ repo: string; on: boolean; added: boolean }>>,
-  phonePairQr: () => ipcRenderer.invoke("sync:phone-qr") as Promise<{ ok: boolean; image?: string; login?: string; code?: string; error?: string }>,
+  phonePairQr: (totp?: string) => ipcRenderer.invoke("sync:phone-qr", totp) as Promise<{ ok: boolean; image?: string; login?: string; code?: string; error?: string; enroll?: { image: string; text: string }; needTotp?: boolean }>,
   findLocalRepos: () => ipcRenderer.invoke("sync:find-repos") as Promise<{ ok: boolean; output: string }>,
   trainState: () => ipcRenderer.invoke("train:state"),
   trainSetup: (patch: { host?: string; leaveOut?: string[] }) => ipcRenderer.invoke("train:setup", patch),

@@ -150,6 +150,7 @@ function SignIn({ done, cancel }: { done: () => void; cancel?: () => void }) {
   const [scan, setScan] = useState(!!cancel);
   const [pair, setPair] = useState<PairCode | null>(null);
   const [pin, setPin] = useState("");
+  const [otp, setOtp] = useState("");
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
   const scanned = useCallback(
@@ -162,7 +163,7 @@ function SignIn({ done, cancel }: { done: () => void; cancel?: () => void }) {
     [],
   );
   const unlock = () =>
-    signInWithPairCode(pair!, pin).then(done, (e: Error) => (setErr(e.message), setPin("")));
+    signInWithPairCode(pair!, pin + otp).then(done, (e: Error) => (setErr(e.message), setPin(""), setOtp("")));
   useEffect(() => {
     if (!code) return;
     let off = false;
@@ -183,10 +184,12 @@ function SignIn({ done, cancel }: { done: () => void; cancel?: () => void }) {
         <>
           <p>Enter the 8 digits shown beside the code on your desk:</p>
           <input inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
-          <button className="m-primary" disabled={pin.length !== 8} onClick={unlock}>
+          <p>Then the 6-digit code from your authenticator app (the same one you typed on the desk):</p>
+          <input inputMode="numeric" autoComplete="off" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/D/g, ""))} />
+          <button className="m-primary" disabled={pin.length !== 8 || otp.length !== 6} onClick={unlock}>
             Sign in
           </button>
-          <button className="ghost" onClick={() => (setPair(null), setPin(""))}>
+          <button className="ghost" onClick={() => (setPair(null), setPin(""), setOtp(""))}>
             Cancel
           </button>
         </>
