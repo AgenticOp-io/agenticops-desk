@@ -39,13 +39,15 @@ export function openPhoneEnvelope(id: string, raw: unknown, key: Buffer, now = D
 // malformed is refused. No chat = start a new chat with that title. host = the computer it is meant for; empty = any.
 // Also: approve = answer a permission prompt the desk published; stop = stop that chat's run; image = a photo (JPEG data URL).
 // answers = the picks for a question card (question text -> chosen labels, ", "-joined, as the desk's own card sends them).
-export type PhoneMessage = { chat?: string; title?: string; text: string; host?: string; approve?: { request: string; allow: boolean; answers?: Record<string, string> }; stop?: boolean; image?: string };
+export type PhoneMessage = { chat?: string; title?: string; text: string; host?: string; project?: string; approve?: { request: string; allow: boolean; answers?: Record<string, string> }; stop?: boolean; image?: string };
 export function parsePhoneMessage(value: unknown): PhoneMessage | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
   const chat = typeof v.chat === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/.test(v.chat) ? v.chat : undefined;
   if (v.chat !== undefined && !chat) return null;
   const host = typeof v.host === "string" && /^[\w.-]{1,100}$/.test(v.host) ? v.host : undefined;
+  // A new chat sent through desk-sync (shared by every public project) names its project; the desk matches it to its own list.
+  const project = typeof v.project === "string" && /^[\w-]{1,80}$/.test(v.project) ? v.project : undefined;
   // Actions on an existing chat carry no text.
   const a = v.approve as { request?: unknown; allow?: unknown; answers?: unknown } | undefined;
   if (a && chat && typeof a.request === "string" && /^[\w.-]{1,120}$/.test(a.request) && typeof a.allow === "boolean") {
@@ -59,7 +61,7 @@ export function parsePhoneMessage(value: unknown): PhoneMessage | null {
   if (!text || text.length > 50_000) return null;
   const title = typeof v.title === "string" ? v.title.trim().slice(0, 80) || undefined : undefined;
   const image = typeof v.image === "string" && v.image.length < 3_000_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v.image) ? v.image : undefined;
-  return { chat, title, text, host, ...(image ? { image } : {}) };
+  return { chat, title, text, host, ...(project ? { project } : {}), ...(image ? { image } : {}) };
 }
 
 // Phone pairing second factor: the QR holds the token encrypted under a one-time 8-digit code that only the desk screen shows,

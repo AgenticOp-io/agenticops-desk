@@ -535,7 +535,7 @@ function ChatView({ project, chat, pending, send, refresh, act, stop }: { projec
   const stick = useRef(true);
   const running = isRunning(project.jobs, chat.id);
   const load = useCallback(() => {
-    loadThread(project.repo, chat.id).then(
+    loadThread(project, chat.id).then(
       (m) => {
         setMsgs(m);
         setErr("");
@@ -543,7 +543,7 @@ function ChatView({ project, chat, pending, send, refresh, act, stop }: { projec
       },
       (e: Error) => setErr(e.message),
     );
-  }, [project.repo, chat.id]);
+  }, [project.repo, project.store, chat.id]);
   useEffect(load, [load, project.head]);
   useLayoutEffect(() => {
     if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -611,7 +611,7 @@ function App() {
       .then(async (repos) => {
         const old = cache.get();
         const next: Record<string, Project> = {};
-        for (const { repo, head } of repos) next[repo] = old[repo]?.head === head ? old[repo] : await loadProject(repo, head);
+        for (const { repo, head, store } of repos) next[repo] = old[repo]?.head === head && !!old[repo].store === !!store ? old[repo] : await loadProject(repo, head, store);
         cache.set(next);
         // Tell the user about new questions from the desk and chats that just finished.
         const seen = new Set(JSON.parse(localStorage.getItem("seen.approvals") ?? "[]") as string[]);
@@ -655,7 +655,7 @@ function App() {
     const p = projects[repo];
     // Sent to the computer that last ran this chat (or this project), so two desks don't both run it.
     const host = (msg.chat ? p?.jobs.find((j) => j.chat === msg.chat) : p?.jobs[0])?.host;
-    const id = await sendMessage(repo, { ...msg, host });
+    const id = await sendMessage(p ?? { repo }, { ...msg, host, ...(!msg.chat && p?.store?.projectId ? { project: p.store.projectId } : {}) });
     if (!msg.text) return; // an answer or a stop has nothing to wait for in the thread
     const next = [...cache.pending(), { id, repo, chat: msg.chat, text: msg.image ? `${msg.text} (photo)` : msg.text, at: Date.now() }];
     cache.setPending(next);

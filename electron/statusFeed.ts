@@ -2,7 +2,7 @@ import { onChatEvent } from "./claude";
 import { exportLibrarySlice } from "./library";
 import { privacyVault } from "./privacy";
 import { hideThreadForSync } from "./redact";
-import { pushStatus } from "./deskSync";
+import { deskSyncProjects, pushStatus } from "./deskSync";
 import { cloudPool } from "./pool";
 import { buildStatus, cloudAgents, nextWriteIn, pruneRuns, repoOfRemote, statusProjects, stepLabel, type AgentInfo, type AgentRun } from "./pureFeatures";
 import os from "node:os";
@@ -65,7 +65,7 @@ async function write() {
         pinned,
       );
     };
-    const projects = statusProjects(slice.projects).map((p) => hideThreadForSync(p, pinned));
+    const projects = statusProjects(slice.projects, await deskSyncProjects(slice.projects)).map((p) => hideThreadForSync(p, pinned));
     const cloud = cloudAgents(cloudJobs, Date.now(), (id) => submittedBy.get(cloudJobs.find((j) => j.id === id)?.prompt?.slice(0, 20_000) ?? "") ?? null, cloudSeen);
     const status = buildStatus(os.hostname().replace(/[^\w.-]/g, "_"), Date.now(), runs, info, projects, cloud);
     status.agents.forEach((a) => (a.step = hideThreadForSync(a.step, pinned)));
