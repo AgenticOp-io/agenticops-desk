@@ -1100,6 +1100,9 @@ session.finalText = "";
       turnStream = next.stream;
       session.inbox = next.inbox;
       next.inbox.push(userTurn(packet));
+      // Guides sent while the packet was being built found no inbox and were held; deliver them now, not after the run.
+      for (const e of session.early ?? []) next.inbox.push(userTurn(guidePrompt(e.prompt), e.images, "next"));
+      session.early = undefined;
       }
     } catch (err) {
       // A newer run owns the session now (or this one was stopped): its state is not ours to touch.
