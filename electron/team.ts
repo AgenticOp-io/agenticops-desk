@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { z } from "zod";
-import { autoLive, cancelAuto } from "./autoRoute";
+import { alternativesAfterLimit, autoLive, cancelAuto } from "./autoRoute";
 import { boardFor, boardPreamble, claimFiles, fiveLineSummary, filesTouched, overlapsFor, recordEntry } from "./board";
 import { capsulesBrief, capsulesOf } from "./capsules";
 import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers, stopClaude } from "./claude";
@@ -11,9 +11,9 @@ import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { noteCloudSubmit } from "./statusFeed";
 import { writeJsonAtomicSync } from "./jsonStore";
-import { listLibraryProjects, rememberedChats } from "./library";
+import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { USAGE_LIMIT_NOTE, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
@@ -137,11 +137,12 @@ export function setManager(chatId: string, on: boolean, repos: string[] = []): T
 // Each worker's run since the manager last started or messaged it. `collected` is set once the manager
 // has read the result through wait_for, which makes the worker eligible for cleanup (its worktree and
 // roster entry are released — the chat itself is left for review).
-const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string; folder?: string; title?: string; requested?: string }>();
-const newRun = (requested?: string) => ({ done: false, at: Date.now(), text: "", requested });
+const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string; folder?: string; title?: string; requested?: string; pinned?: boolean }>();
+const newRun = (requested?: string, pinned?: boolean) => ({ done: false, at: Date.now(), text: "", requested, pinned });
 // Over when the run said "done", or it ran and stopped without one (stopped or failed). Not over while the
 // window has yet to start it: chatState is idle in that gap, which must not read as finished.
 function ended(id: string): boolean {
+  if (parked.has(id)) return false; // waiting for a usage limit to reset, then it continues
   // Auto swallows a failed AI's "done" and hands over to the next one; idle in between is not finished.
   if (autoLive(id)) return false;
   if (queued.has(id)) return false; // a queued message is still to run
@@ -153,6 +154,27 @@ function ended(id: string): boolean {
   return !running && (Boolean(run.started) || Date.now() - run.at > START_MS);
 }
 const settled = new Set<() => void>();
+// Workers stopped by a usage limit, until the time shown. Mirrored in library.json so a restart still resumes them.
+const parked = new Map<string, { until: number; model?: string }>();
+const parkedNote = (id: string) => `parked until ${new Date(parked.get(id)!.until).toLocaleString()}`;
+const timers = new Map<string, NodeJS.Timeout>();
+
+function resume(id: string, model?: string) {
+  timers.delete(id);
+  const w = getWindow?.();
+  if (!w || w.isDestroyed()) return park(id, Date.now() + RETRY_UNKNOWN_MS, model); // window closed: try again later
+  parked.delete(id);
+  void saveParked(id, null);
+  runs.set(id, newRun(model ?? runs.get(id)?.requested, runs.get(id)?.pinned));
+  w.webContents.send("team:send", { id, text: CONTINUE_MESSAGE, model });
+}
+
+function park(id: string, until: number, model?: string) {
+  parked.set(id, { until, model });
+  void saveParked(id, { until, model });
+  clearTimeout(timers.get(id));
+  timers.set(id, setTimeout(() => resume(id, model), Math.min(Math.max(until - Date.now(), 5000), 2 ** 31 - 1)));
+}
 // What workers told their manager (tell_manager), until the manager's next wait_for hands it over.
 const inbox = new Map<string, string[]>();
 // send_to_chat messages waiting for a worker's current run to end.
@@ -165,6 +187,9 @@ let getWindow: (() => BrowserWindow | null) | undefined;
 export function initTeam(window: () => BrowserWindow | null) {
   getWindow = window;
   setManagerLookup((id) => load().workers[id]);
+  void loadParked().then((all) => {
+    for (const [id, p] of Object.entries(all)) if (load().workers[id]) park(id, p.until, p.model);
+  });
   setPlanAuthority((id) => {
     const t = load();
     return Boolean(t.plans[t.workers[id] ?? id]?.some((s) => !s.done));
@@ -213,6 +238,24 @@ export function initTeam(window: () => BrowserWindow | null) {
     if (!run) return;
     run.started = true;
     if (event.kind === "line" || event.kind === "error") run.text = `${run.text}${event.kind === "error" ? "\nError: " : ""}${event.text ?? ""}`.slice(-TEXT_KEEP);
+    if (event.kind === "done" && load().workers[event.chatId!] && usageLimitHit(run.text.slice(-600))) {
+      const id = event.chatId!;
+      parked.set(id, { until: Infinity }); // provisional: not finished while we decide
+      void (async () => {
+        const model = (await rememberedChats()).find((c) => c.id === id)?.model || run.requested || "default";
+        const text = run.text.slice(-600);
+        const plan = parkPlan({ text, now: Date.now(), pinned: Boolean(run.pinned), alternatives: await alternativesAfterLimit(model, text).catch(() => []) });
+        if (plan?.kind === "switch") {
+          const w = getWindow?.();
+          if (!w || w.isDestroyed()) return park(id, Date.now() + RETRY_UNKNOWN_MS);
+          parked.delete(id);
+          runs.set(id, newRun(plan.model, false));
+          w.webContents.send("team:send", { id, text: CONTINUE_MESSAGE, model: plan.model });
+        } else if (plan) park(id, plan.until);
+        else parked.delete(id);
+      })();
+      return;
+    }
     if (event.kind === "done") {
       run.done = true;
       for (const fn of settled) fn();
@@ -306,7 +349,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       if (clash.length) warn += ` WARNING: overlaps running work: ${clash.map((o) => `${o.id} (${o.files.join(", ")})`).join("; ")}. Expect merge conflicts or tell one to wait.`;
       t.workers[id] = managerId;
       save();
-      runs.set(id, { ...newRun(useModel), folder, title });
+      runs.set(id, { ...newRun(useModel, Boolean(model)), folder, title });
       const order = {
         id, managerId, title, prompt: boardPreamble(folder, prompt) + prompt, model: useModel,
         ...(folder === me.projectPath ? {} : { folder, projectId: project?.id, projectName: project?.name ?? path.basename(folder), slug: project?.slug }),
@@ -379,7 +422,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             chats
               .map((c) => {
                 const s = chatState(c.id);
-                return `${c.id} · ${c.title} · ${s.waiting ? "waiting on the user" : s.running ? "running" : "idle"}${mine(c.id) ? " · your worker" : ""}`;
+                return `${c.id} · ${c.title} · ${parked.has(c.id) ? parkedNote(c.id) : s.waiting ? "waiting on the user" : s.running ? "running" : "idle"}${mine(c.id) ? " · your worker" : ""}`;
               })
               .join("\n"),
           );
@@ -428,7 +471,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             enqueueMessage(queued, args.chat_id, { text: args.message, model: args.model });
             return ok(`Queued: it runs when the worker's current run ends${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
           }
-          runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested));
+          runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested, Boolean(args.model) || runs.get(args.chat_id)?.pinned));
           if (!post("team:send", { id: args.chat_id, text: args.message, model: args.model })) return fail("The app window is closed.");
           return ok(`Sent${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
         },
@@ -601,7 +644,7 @@ export function initTeam(window: () => BrowserWindow | null) {
               const s = chatState(id);
               const run = runs.get(id);
               const over = finished(id);
-              const state = over ? (run && !run.started && !run.done ? "finished (it never started)" : "finished") : s.waiting ? "still running, waiting on the user's approval" : "still running";
+              const state = parked.has(id) ? `still running (${parkedNote(id)} after a usage limit; it continues by itself)` : over ? (run && !run.started && !run.done ? "finished (it never started)" : "finished") : s.waiting ? "still running, waiting on the user's approval" : "still running";
               const answer = (lastAnswer(id) || runs.get(id)?.text || "").slice(-TEXT_KEEP).trim();
               // A finished worker's text is condensed by the local model; off or empty, the raw text stays.
               const short = over && answer ? await generateLocally(statusPrompt(answer), 200, 20_000).catch(() => null) : null;

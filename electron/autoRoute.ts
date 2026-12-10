@@ -139,6 +139,15 @@ export async function autoStatus(): Promise<AutoStatus> {
   return { order, chats };
 }
 
+// A worker on `model` hit its usage limit. Rest that model (claude sign-in models share one limit) and
+// return the models still free, best first, for continuing the work elsewhere.
+export async function alternativesAfterLimit(model: string, text: string): Promise<string[]> {
+  const shared = (m: string) => !parseDirectModel(m);
+  const limited = shared(model) ? CLAUDE_DEFAULT : model;
+  resting[limited] = { until: restUntil(text, Date.now()), reason: "usage limit (worker)" };
+  return (await currentOrder()).filter((m) => (shared(model) ? !shared(m) : m !== model));
+}
+
 // Lets a resting AI (or all of them) be tried again at once, e.g. after topping up credit.
 export function wakeAuto(model?: string) {
   if (model) delete resting[model];

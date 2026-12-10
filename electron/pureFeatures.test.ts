@@ -1391,3 +1391,14 @@ test("a guide never uses the priority that cuts a running tool", async () => {
   const { GUIDE_PRIORITY } = await import("./pureFeatures.ts");
   assert.equal(GUIDE_PRIORITY, "next");
 });
+
+test("parkPlan: switch to a free model, else park until the reset or 30 minutes", async () => {
+  const { parkPlan } = await import("./pureFeatures.ts");
+  const now = 1_800_000_000_000;
+  const sec = now / 1000 + 3600;
+  const limit = `Claude AI usage limit reached|${sec}`;
+  assert.equal(parkPlan({ text: "all done", now, pinned: false, alternatives: ["m"] }), null);
+  assert.deepEqual(parkPlan({ text: limit, now, pinned: false, alternatives: ["m", "n"] }), { kind: "switch", model: "m" });
+  assert.deepEqual(parkPlan({ text: limit, now, pinned: true, alternatives: ["m"] }), { kind: "park", until: sec * 1000 });
+  assert.deepEqual(parkPlan({ text: "You've hit your 5-hour limit", now, pinned: false, alternatives: [] }), { kind: "park", until: now + 30 * 60_000 });
+});
