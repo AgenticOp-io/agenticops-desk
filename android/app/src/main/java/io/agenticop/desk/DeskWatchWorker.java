@@ -29,8 +29,8 @@ public class DeskWatchWorker extends Worker {
     static final String PREFS = "deskwatch";
     private static final String API = "https://api.github.com";
     private static final String CHANNEL = "desk";
-    private static final String SAFE_REPO = "^[\w.-]+/[\w.-]+$";
-    private static final String SAFE_LOGIN = "^[\w.-]+$";
+    private static final String SAFE_REPO = "^[\\w.-]+/[\\w.-]+$";
+    private static final String SAFE_LOGIN = "^[\\w.-]+$";
 
     public DeskWatchWorker(@NonNull Context ctx, @NonNull WorkerParameters params) {
         super(ctx, params);
@@ -68,7 +68,7 @@ public class DeskWatchWorker extends Worker {
             JSONArray list = new JSONArray(refsBody);
             for (int i = 0; i < list.length(); i++) {
                 String branch = list.getJSONObject(i).getString("ref").substring("refs/heads/".length());
-                if (!branch.matches("^status/[\w.-]+$")) continue;
+                if (!branch.matches("^status/[\\w.-]+$")) continue;
                 Http f = get(token, "/repos/" + repo + "/contents/status.json?ref=" + branch, true, useTags ? prefs.getString("etag:" + branch, "") : "");
                 if (f.code != 200) continue; // 304: nothing changed on this desk
                 JSONArray agents = new JSONObject(f.body).getJSONArray("agents");
