@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 // Native side: android/.../DeskWatchPlugin.java and ios/App/App/DeskWatch.swift. Alerts while the app is closed, the system
 // browser, and the vault (Android Keystore / iOS keychain).
 export const DeskWatch = registerPlugin<{
-  setup(o: { token: string; repos: string }): Promise<void>;
+  setup(o: { token: string; login: string; stars: string }): Promise<void>;
   stop(): Promise<void>;
   ask(): Promise<void>;
   open(o: { url: string }): Promise<void>;

@@ -44,7 +44,6 @@ public class DeskWatchPlugin extends Plugin {
     @PluginMethod
     public void setup(PluginCall call) {
         Context ctx = getContext();
-        boolean fresh = !ctx.getSharedPreferences(DeskWatchWorker.PREFS, Context.MODE_PRIVATE).contains("token");
         String sealed;
         try {
             sealed = Vault.seal(call.getString("token", ""));
@@ -54,8 +53,8 @@ public class DeskWatchPlugin extends Plugin {
         }
         android.content.SharedPreferences.Editor e = ctx.getSharedPreferences(DeskWatchWorker.PREFS, Context.MODE_PRIVATE).edit()
             .putString("token", sealed)
-            .putString("repos", call.getString("repos", ""));
-        if (fresh) e.putLong("since", System.currentTimeMillis()); // no alerts for chats that ended before the watch began
+            .putString("login", call.getString("login", ""))
+            .putString("stars", call.getString("stars", "")); // space-separated owner/name; empty = every project
         e.apply();
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP,
             new PeriodicWorkRequest.Builder(DeskWatchWorker.class, 15, TimeUnit.MINUTES)

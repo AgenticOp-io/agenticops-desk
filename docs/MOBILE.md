@@ -249,16 +249,17 @@ Shown when the QR carried an API key. `runAgent` in `mobile/agent.ts` calls the 
 
 Neither phone's WebView can post notifications, so alerts come from native code.
 
-**iPhone:** `setup` stores the token in the keychain and asks iOS for a background refresh (`BGAppRefreshTask` `io.agenticop.desk.watch`) no sooner than 15 minutes ahead. The check (`DeskWatch.check`) reads the same files as the Android worker and posts the same two alerts. Alerts start from when the app leaves the screen. **Turn on notifications** asks for permission.
+Both phones read only the desks' status branches (`status/<computer>` in `<login>/desk-sync`, one `status.json` each, the same files `loadStatuses` reads), not every project's `desk-chats`. The branch list and each `status.json` are fetched with `If-None-Match`, so an unchanged desk costs one `304`. The phone alerts when an agent is `waiting` ("Needs your answer", agent title) or `finished` ("Chat finished"). Tapping opens the app, as before.
 
-**Android:**
+- **What was alerted** is stored per desk as `chat|state|startedAt` keys of the agents that are still waiting or finished, so an alert never repeats; a chat that runs again alerts again. A desk's first read, and any read while the app is on screen, mark agents as alerted without notifying.
+- **Stars:** when `starredProjects()` isn't empty, only agents whose `repo` is starred alert. The app passes them as a space-separated `stars` string in `DeskWatch.setup({token, login, stars})`, on each refresh and whenever a star is toggled. A changed star set drops the cached ETags so the next check re-reads every desk.
+- A `401` deletes the token and stops checks until the app signs in again. Other errors retry later.
+- **Turn on notifications** in Settings asks for permission (`POST_NOTIFICATIONS` on Android 13 and later).
 
-- On each refresh, the app calls `DeskWatch.setup({token, repos})`. The plugin seals the token with the vault and schedules `DeskWatchWorker` as unique periodic work every 15 minutes, only with a network.
-- The worker, for each repo: read the `desk-chats` head. If unchanged, skip. Otherwise read the tree, and post a notification for each prompt in `approvals/*.json` it hasn't seen ("Needs your answer"), and for each `end` line in `jobs/*.jsonl` newer than its last check ("Chat finished", with the chat title from `chats.json`).
-- It does nothing while the app is on screen (`MainActivity.visible`), since the app shows its own cards.
-- A `401` deletes the token and stops checks until the app signs in again. Other errors retry later, keeping the repos it already read so their alerts don't repeat.
-- A fresh setup starts from "now", so chats that ended before the watch began don't alert.
-- **Turn on notifications** in Settings asks for `POST_NOTIFICATIONS` on Android 13 and later.
+**iPhone:** `setup` stores the token in the keychain and asks iOS for a background refresh (`BGAppRefreshTask` `io.agenticop.desk.watch`) no sooner than 15 minutes ahead; the check is `DeskWatch.check`. iOS decides when it runs, and never after a force-quit.
+
+**Android:** `setup` seals the token with the vault and schedules `DeskWatchWorker` as unique periodic work every 15 minutes, only with a network. It does nothing but record state while the app is on screen (`MainActivity.visible`).
+
 
 Battery saver and Doze can delay checks past 15 minutes. That is Android's WorkManager, not something the app controls.
 
