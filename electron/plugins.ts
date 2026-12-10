@@ -1,7 +1,5 @@
 import { execFile } from "node:child_process";
-import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { ensureClaudeBinary } from "./claudeBinary";
 import { quietThreads } from "./resourceGuard";
@@ -121,18 +119,29 @@ export async function setPluginEnabled(id: string, on: boolean): Promise<PluginR
   return done(await claude(["plugin", on ? "enable" : "disable", id]));
 }
 
-// Sign-in (OAuth) only runs in an interactive Claude Code session, so this opens one in its own terminal
-// window. Claude Code then opens the browser sign-in itself when the user runs /mcp there.
+// `claude mcp login` opens the browser sign-in and waits for its localhost callback, with no terminal and
+// no folder-trust prompt. Plugin servers are named plugin:<plugin>:<server>.
 export async function signInPlugin(id: string): Promise<PluginResult> {
   if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
   const p = (await listPlugins()).installed.find((x) => x.id === id);
-  if (!p?.mcp) return { ok: false, output: "This plugin has no MCP server to sign in to." };
-  if (process.platform !== "win32") return { ok: false, output: "Open a terminal, run claude, then type /mcp and choose Authorize for this plugin." };
-  const exe = await ensureClaudeBinary();
-  // `start` opens a new console window; the quoted empty title is required because the path has spaces.
-  const child = spawn("cmd.exe", ["/c", "start", '""', "cmd.exe", "/k", `"${exe}"`], { cwd: homedir(), windowsVerbatimArguments: true, detached: true, stdio: "ignore" });
-  child.unref();
-  return { ok: true, output: "A terminal window opened. Type /mcp there, choose this plugin's server, then Authorize. Your browser opens the sign-in page." };
+  if (!p?.mcp || !p.installPath) return { ok: false, output: "This plugin has no MCP server to sign in to." };
+  let servers: string[] = [];
+  try {
+    const cfg = JSON.parse(readText(path.join(p.installPath, ".mcp.json"))) as Record<string, unknown>;
+    servers = Object.keys((cfg.mcpServers as object | undefined) ?? cfg);
+  } catch {
+    return { ok: false, output: "Could not read this plugin's MCP server list." };
+  }
+  const plugin = id.split("@")[0];
+  const out: string[] = [];
+  let ok = true;
+  for (const s of servers) {
+    // Five minutes for the user to finish signing in on the browser page.
+    const r = await claude(["mcp", "login", `plugin:${plugin}:${s}`], 300_000);
+    ok &&= r.ok;
+    out.push(r.ok ? `${s}: signed in.` : `${s}: sign-in did not finish.\n${r.out.slice(-1000)}`);
+  }
+  return { ok, output: out.join("\n") || "This plugin has no MCP server to sign in to." };
 }
 
 // What a plugin adds (commands, skills, agents, hooks, MCP servers). Claude Code describes installed

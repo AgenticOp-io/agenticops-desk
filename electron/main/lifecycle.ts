@@ -72,7 +72,8 @@ export function registerLifecycle() {
   });
 
   app.on("second-instance", () => {
-    if (!state.win || state.win.isDestroyed()) return;
+    // No window left (closed or crashed renderer): open one, or the new launch quits and nothing ever appears.
+    if (!state.win || state.win.isDestroyed()) return createWindow();
     if (state.win.isMinimized()) state.win.restore();
     state.win.show();
     state.win.focus();
