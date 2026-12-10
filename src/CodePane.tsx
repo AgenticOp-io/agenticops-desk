@@ -2,11 +2,12 @@ import Editor, { DiffEditor, type OnMount } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { OriginLine } from "./Extras";
+import { HunkStager } from "./HunkStager";
 import { languageForPath } from "./monaco";
 
 type FileTab = { path: string; name: string; contents: string; dirty: boolean };
 // labels: a git diff says "Working tree changes" / Stage / Discard instead of the agent's Keep / Undo.
-export type DiffView = { path: string; before: string; after: string; created: boolean; labels?: { title: string; keep: string; undo: string } };
+export type DiffView = { path: string; before: string; after: string; created: boolean; labels?: { title: string; keep: string; undo: string }; git?: { rel: string; staged: boolean } };
 
 // A Cursor-style editor group: tabs, breadcrumb, then Monaco. Files are editable and save with Ctrl+S;
 // reply code blocks no longer open here.
@@ -18,6 +19,7 @@ export function CodePane({
   onDiffKeep,
   onDiffUndo,
   onDiffClose,
+  onHunkApplied,
   onSelectFile,
   onCloseFile,
   onChangeFile,
@@ -33,6 +35,7 @@ export function CodePane({
   onDiffKeep: (path: string) => void;
   onDiffUndo: (path: string) => void;
   onDiffClose: () => void;
+  onHunkApplied?: () => void;
   onSelectFile: (path: string) => void;
   onCloseFile: (path: string) => void;
   onChangeFile: (path: string, contents: string) => void;
@@ -155,6 +158,9 @@ export function CodePane({
   }, [autocomplete]);
 
   // The diff editor keeps its models on unmount (disposing them first throws), so release them here.
+  // A git diff can switch to a hunk list for staging part of the file.
+  const [hunkMode, setHunkMode] = useState(false);
+  useEffect(() => setHunkMode(false), [diff?.path, diff?.git?.staged]);
   const diffKey = diff ? `${diff.path}\n${diff.before.length}\n${diff.after.length}` : "";
   useEffect(() => {
     return () => {
@@ -230,6 +236,7 @@ export function CodePane({
             {diff.labels?.title ?? (diff.created ? "New file from the agent" : "Changes by the agent")} · <strong>{crumbsFor(diff.path, workspace).join(" › ")}</strong>
           </span>
           <span className="grow" />
+          {diff.git && <button type="button" className="btn" title="Stage or unstage single hunks or lines" onClick={() => setHunkMode((m) => !m)}>{hunkMode ? "Full diff" : "Hunks"}</button>}
           <button type="button" className="btn danger" onClick={() => onDiffUndo(diff.path)}>
             {diff.labels?.undo ?? (diff.created ? "Delete file" : "Undo changes")}
           </button>
@@ -281,7 +288,9 @@ export function CodePane({
             )}
           </div>
         )}
-        {diff ? (
+        {diff && hunkMode && diff.git ? (
+          <HunkStager workspace={workspace} file={diff.git.rel} staged={diff.git.staged} onChanged={() => onHunkApplied?.()} />
+        ) : diff ? (
           <DiffEditor
             theme="vs-dark"
             original={diff.before}

@@ -1,7 +1,7 @@
 import { BrowserWindow, dialog, ipcMain } from "electron";
 import { cloneMissingRepos, cloneSyncedProject, linkLocalRepos, setCursorIntegration, setSyncUrl, createSyncRepo, syncNow, syncStatus, phoneRepoList, setPhoneRepo } from "../deskSync";
 import { addTokenLogin, listRepos, pinRemote, publicLogins, removeLogin } from "../gitLogins";
-import { phonePairQr, gitCheckout, gitCommit, gitFetch, gitHistory, gitPull, gitPullRequest, gitPush, gitStatus, gitBranches, gitChanges, gitCommitWith, gitDiscard, gitResolve, gitLog, gitNewBranch, gitPrCheckout, gitPublish, gitPullRequests, gitShowHead, gitStage, gitUnstage, githubRepos } from "../features";
+import { phonePairQr, gitCheckout, gitCommit, gitFetch, gitHistory, gitPull, gitPullRequest, gitPush, gitStatus, gitBranches, gitChanges, gitCommitWith, gitDiscard, gitResolve, gitLog, gitNewBranch, gitApplyHunk, gitHunks, gitPrCheckout, gitPublish, gitPullRequests, gitShowHead, gitStage, gitUnstage, githubRepos } from "../features";
 import { setWorkspace, pickFolder, locateAndCarry, realDir } from "./workspace";
 import { state } from "./state";
 
@@ -17,6 +17,8 @@ export function registerGitIpc() {
   ipcMain.handle("git:changes", (_e, cwd: string) => gitChanges(realDir(cwd)));
   ipcMain.handle("git:stage", (_e, cwd: string, paths: unknown) => gitStage(realDir(cwd), paths));
   ipcMain.handle("git:unstage", (_e, cwd: string, paths: unknown) => gitUnstage(realDir(cwd), paths));
+  ipcMain.handle("git:hunks", (_e, cwd: string, file: unknown, staged: unknown) => gitHunks(realDir(cwd), file, staged));
+  ipcMain.handle("git:apply-hunk", (_e, cwd: string, file: unknown, staged: unknown, hunk: unknown, lines: unknown) => gitApplyHunk(realDir(cwd), file, staged, hunk, lines));
   ipcMain.handle("git:resolve", (_e, cwd: string, paths: unknown, side: unknown) => gitResolve(realDir(cwd), paths, side));
   ipcMain.handle("git:discard", (_e, cwd: string, paths: unknown, untracked: unknown) => gitDiscard(realDir(cwd), paths, untracked));
   ipcMain.handle("git:show-head", (_e, cwd: string, file: unknown) => gitShowHead(realDir(cwd), file));

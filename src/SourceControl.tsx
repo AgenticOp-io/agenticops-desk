@@ -18,12 +18,14 @@ export function SourceControl({
   refreshKey,
   activeFile,
   onDiff,
+  onConflict,
   onOpen,
 }: {
   workspace: string;
   refreshKey: number;
   activeFile: string | null;
   onDiff: (d: DiffView) => void;
+  onConflict: (absPath: string, rel: string) => void;
   onOpen: (path: string) => void;
 }) {
   const [info, setInfo] = useState<Changes | null>(null);
@@ -68,13 +70,13 @@ export function SourceControl({
     return f.toLowerCase().startsWith(`${r}/`) ? f.slice(r.length + 1) : null;
   };
 
-  const showDiff = async (f: GitFile) => {
+  const showDiff = async (f: GitFile, isStaged: boolean) => {
     const path = abs(f.path);
     const [before, after] = await Promise.all([
       f.staged === "A" || f.unstaged === "?" ? Promise.resolve("") : window.desk.gitShowHead(workspace, f.path),
       f.unstaged === "D" || f.staged === "D" ? Promise.resolve("") : window.desk.readFile(path).catch(() => ""),
     ]);
-    onDiff({ path, before, after, created: !before, labels: { title: "Changes since the last commit", keep: "Stage", undo: "Discard" } });
+    onDiff({ path, before, after, created: !before, labels: { title: "Changes since the last commit", keep: "Stage", undo: "Discard" }, git: { rel: f.path, staged: isStaged } });
   };
 
   const discard = (files: GitFile[]) => {
@@ -125,6 +127,15 @@ export function SourceControl({
   };
 
   const web = (p: WebPage) => remote && void window.desk.openExternal(link(remote, p));
+  const newPr = () => {
+    const title = window.prompt("Pull request title");
+    if (title) void act("Pull request", async () => {
+      const r = await window.desk.gitPullRequest(workspace, title, "");
+      // On success the output is the new pull request's address.
+      if (r.ok && /^https?:\/\//.test(r.output.trim())) void window.desk.openExternal(r.output.trim());
+      return r;
+    });
+  };
   const loadPrs = async () => {
     if (!remote) return;
     setBusy("Pull requests");
@@ -151,7 +162,7 @@ export function SourceControl({
     const name = f.path.split("/").pop() ?? f.path;
     const dir = f.path.slice(0, -name.length).replace(/\/$/, "");
     return (
-      <div key={`${isStaged}-${f.path}`} className="scm-file" title={`${f.path}${f.from ? ` (from ${f.from})` : ""}`} onClick={() => void showDiff(f)}>
+      <div key={`${isStaged}-${f.path}`} className="scm-file" title={`${f.path}${f.from ? ` (from ${f.from})` : ""}`} onClick={() => (letter === "U" ? onConflict(abs(f.path), f.path) : void showDiff(f, isStaged))}>
         <span className="scm-name">{name}</span>
         <span className="scm-dir">{dir}</span>
         <span className="scm-actions" onClick={(e) => e.stopPropagation()}>
@@ -160,6 +171,7 @@ export function SourceControl({
           )}
           {letter === "U" && (
             <>
+              <button type="button" className="ghost" title="Resolve block by block" onClick={() => onConflict(abs(f.path), f.path)}>Resolve</button>
               <button type="button" className="ghost" title="Keep my version (ours) and stage" onClick={() => void act("Resolve", () => window.desk.gitResolve(workspace, [f.path], "ours"))}>Mine</button>
               <button type="button" className="ghost" title="Take their version and stage" onClick={() => void act("Resolve", () => window.desk.gitResolve(workspace, [f.path], "theirs"))}>Theirs</button>
             </>
@@ -251,7 +263,10 @@ export function SourceControl({
               </>
             )}
           </div>
-          {(remote.kind === "github" || remote.kind === "gitlab" || remote.kind === "azure") && (
+          {(remote.kind === "bitbucket" || remote.kind === "azure") && branch && (
+            <button type="button" className="ghost" disabled={!info?.upstream} title={info?.upstream ? "Needs a saved login for this host (Settings → Git logins)" : "Publish the branch first"} onClick={newPr}>Create pull request here</button>
+          )}
+          {(remote.kind === "github" || remote.kind === "gitlab" || remote.kind === "azure" || remote.kind === "bitbucket") && (
             prs === null ? (
               <button type="button" className="ghost" onClick={() => void loadPrs()}>Show open pull requests</button>
             ) : (

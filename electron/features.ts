@@ -7,7 +7,9 @@ import { app } from "electron";
 import { recordActivity } from "./activityLog";
 import { realStorePwsh } from "./claude";
 import { logCrash } from "./crashLog";
-import { gitEnvFor } from "./gitLogins";
+import { gitEnvFor, hostRequest } from "./gitLogins";
+import { buildHunkPatch, parseFileDiff } from "./pure/hunkPatch";
+import { createRequest, listRequest, mapList, mapPr, parsePrRepo } from "./pure/prHosts";
 import { DETACH, killTree as killTreeHard } from "./killTree";
 import { quietThreads } from "./resourceGuard";
 import { cliPromptEnv, commandDetachedForGui, isNewerVersion, isReleaseTag, newestTag, newPairCode, parsePorcelain, remoteWeb, sealPairing } from "./pureFeatures";
@@ -113,10 +115,49 @@ export function gitCheckout(cwd: string, branch: string) {
   return runGit(cwd, ["checkout", name]).then((r) => gitActivity("checkout", r));
 }
 
-export function gitPullRequest(cwd: string, title: string, body: string) {
+export async function gitPullRequest(cwd: string, title: string, body: string) {
   const heading = title.trim();
-  if (!heading) return Promise.resolve({ ok: false, output: "Write a pull request title first." });
+  if (!heading) return { ok: false, output: "Write a pull request title first." };
+  const remote = ((await gitOut(cwd, ["remote", "get-url", "origin"])) ?? "").trim();
+  // Bitbucket and Azure DevOps: the REST API with the saved login (gh only knows GitHub).
+  if (parsePrRepo(remote)) {
+    const source = ((await gitOut(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])) ?? "").trim();
+    const target = ((await gitOut(cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])) ?? "").trim().replace(/^origin\//, "");
+    if (!source || source === "HEAD") return { ok: false, output: "Check out a branch first." };
+    const r = await hostRequest(remote, (repo) => createRequest(repo, { title: heading, body: body.trim() || heading, source, target }));
+    if (!r.login) return { ok: false, output: "No login is saved for this host. Add one in Settings → Git logins, or use New pull request to open it on the web." };
+    if (!r.ok || !r.repo) return { ok: false, output: `The host refused the pull request (HTTP ${r.status}). ${r.json?.error?.message ?? r.json?.message ?? ""}`.trim() };
+    return gitActivity("pull-request", { ok: true, output: mapPr(r.repo, r.json).url });
+  }
   return run("gh", ["pr", "create", "--title", heading, "--body", body.trim() || heading], cwd).then((r) => gitActivity("pull-request", r));
+}
+
+// One file's changes as hunks, for staging part of a file. staged: the diff of the index against HEAD, otherwise the working tree against the index.
+async function fileDiff(cwd: string, file: unknown, staged: boolean) {
+  const rel = relPaths([file]);
+  if (!rel) return null;
+  return parseFileDiff((await gitOut(cwd, ["diff", ...(staged ? ["--cached"] : []), "--no-color", "--no-ext-diff", "-U3", "--", rel[0]])) ?? "");
+}
+
+export async function gitHunks(cwd: string, file: unknown, staged: unknown) {
+  const p = await fileDiff(cwd, file, staged === true);
+  return p ? { ok: !p.refuse, output: p.refuse, hunks: p.hunks.map((h) => ({ header: h.header, lines: h.lines })) } : { ok: false, output: badPaths.output, hunks: [] };
+}
+
+// Stage (or, with staged, unstage) one hunk or some of its lines by feeding a patch to git apply --cached.
+export async function gitApplyHunk(cwd: string, file: unknown, staged: unknown, hunk: unknown, lines: unknown) {
+  const isStaged = staged === true;
+  const p = await fileDiff(cwd, file, isStaged);
+  if (!p) return badPaths;
+  const picked = Array.isArray(lines) && lines.every((n) => Number.isInteger(n)) ? (lines as number[]) : undefined;
+  const { patch, error } = buildHunkPatch(p, Number(hunk), { lines: picked, reverse: isStaged });
+  if (error) return { ok: false, output: error };
+  return new Promise<{ ok: boolean; output: string }>((resolve) => {
+    const child = execFile("git", ["apply", "--cached", "--recount", ...(isStaged ? ["--reverse"] : []), "-"], { cwd, windowsHide: true, timeout: 30_000 }, (err, _out, stderr) =>
+      resolve({ ok: !err, output: err ? (stderr || err.message).trim() : "" }),
+    );
+    child.stdin?.end(patch);
+  });
 }
 
 // Source control for the Code window. Paths arrive from the window, so each must stay inside the repo.
@@ -244,12 +285,18 @@ export async function gitPullRequests(cwd: string, kind: string) {
     const { rows, error } = await cliJson<Row>("glab", ["mr", "list", "-F", "json"], cwd);
     return { ok: !!rows, output: error, prs: (rows ?? []).map((p) => ({ number: p.iid, title: p.title, branch: p.source_branch, author: p.author?.username ?? "", url: p.web_url })) };
   }
+  if (kind === "bitbucket" || kind === "azure") {
+    const remote = ((await gitOut(cwd, ["remote", "get-url", "origin"])) ?? "").trim();
+    const r = await hostRequest(remote, listRequest);
+    if (r.login) return { ok: r.ok, output: r.ok ? "" : `The host did not list pull requests (HTTP ${r.status}).`, prs: r.ok && r.repo ? mapList(r.repo, r.json) : [] };
+    if (kind === "bitbucket") return { ok: false, output: "No Bitbucket login is saved. Add one in Settings → Git logins to list pull requests here, or open the list on the web.", prs: [] };
+  }
   if (kind === "azure") {
     type Row = { pullRequestId: number; title: string; sourceRefName: string; createdBy?: { uniqueName?: string }; repository?: { webUrl?: string } };
     const { rows, error } = await cliJson<Row>("az", ["repos", "pr", "list", "--output", "json"], cwd);
     return { ok: !!rows, output: error, prs: (rows ?? []).map((p) => ({ number: p.pullRequestId, title: p.title, branch: p.sourceRefName.replace(/^refs\/heads\//, ""), author: p.createdBy?.uniqueName ?? "", url: `${p.repository?.webUrl ?? ""}/pullrequest/${p.pullRequestId}` })) };
   }
-  return { ok: false, output: "Bitbucket has no command-line tool for this; open the list on the web.", prs: [] };
+  return { ok: false, output: "Open the list on the web.", prs: [] };
 }
 
 export function gitPrCheckout(cwd: string, kind: string, num: unknown) {

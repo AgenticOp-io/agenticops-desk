@@ -6,6 +6,7 @@ import { run } from "./features";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { api, hostOfRemote, loginEnv, loginForRemote, loginId, pickOwners, remoteKey, tokenOwner, type GitLogin } from "./loginSelect";
 import { parseGhAccounts } from "./pureFeatures";
+import { basicAuth, parsePrRepo, type PrRequest } from "./pure/prHosts";
 
 // Any number of git logins, kept apart. GitHub (and Enterprise) comes from the GitHub CLI, GitLab from glab, and either
 // can also be a personal access token pasted in Settings. A pasted token is encrypted here (safeStorage, like providers.json)
@@ -78,21 +79,61 @@ async function tokenOf(l: GitLogin): Promise<string> {
 }
 
 const HOST = /^[a-z0-9.-]+(:\d+)?$/i;
+function storeToken(kind: GitLogin["kind"], host: string, user: string, secret: string) {
+  const s = load();
+  s.tokens = s.tokens.filter((x) => loginId(x.host, x.user) !== loginId(host, user));
+  s.tokens.push({ kind, host, user, enc: safeStorage.encryptString(secret).toString("base64") });
+  save();
+  seen = null;
+  ownersSeen = null;
+  envMemo.clear();
+}
+
+// Bitbucket Cloud: "username:app password" (needs the Account: Read scope to be checked). Azure DevOps: a personal access token.
+async function addHostLogin(kind: "bitbucket" | "azure", t: string): Promise<{ ok: boolean; note: string }> {
+  const host = kind === "bitbucket" ? "bitbucket.org" : "dev.azure.com";
+  const i = t.indexOf(":");
+  if (kind === "bitbucket" && i < 1) return { ok: false, note: "For Bitbucket, paste username:app-password." };
+  const secret = kind === "bitbucket" ? t.slice(i + 1) : t;
+  const given = kind === "bitbucket" ? t.slice(0, i) : "";
+  const url = kind === "bitbucket" ? "https://api.bitbucket.org/2.0/user" : "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1";
+  const res = await fetchJson({ method: "GET", url }, basicAuth(kind, given, secret));
+  const user = kind === "bitbucket" ? (res.json?.username ?? res.json?.nickname ?? "") : (res.json?.emailAddress ?? res.json?.displayName ?? "");
+  if (!res.ok || typeof user !== "string" || !user) return { ok: false, note: `${host} did not accept that sign-in${res.status ? ` (HTTP ${res.status})` : ", or could not be reached"}.` };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, note: "This computer could not encrypt the token, so it was not saved." };
+  storeToken(kind, host, user, secret);
+  return { ok: true, note: `Signed in to ${host} as ${user}.` };
+}
+
+async function fetchJson(req: PrRequest, auth: string): Promise<{ ok: boolean; status: number; json: any }> {
+  try {
+    const res = await fetch(req.url, { method: req.method, headers: { Authorization: auth, Accept: "application/json", ...(req.body ? { "Content-Type": "application/json" } : {}) }, body: req.body ? JSON.stringify(req.body) : undefined, signal: AbortSignal.timeout(30_000) });
+    return { ok: res.ok, status: res.status, json: await res.json().catch(() => null) };
+  } catch {
+    return { ok: false, status: 0, json: null };
+  }
+}
+
+// One Bitbucket or Azure DevOps REST call as the login saved for this remote. The token is read and used here only.
+// login:false means no login is saved for that host, so the caller keeps its "open on the web" fallback.
+export async function hostRequest(remote: string, build: (r: NonNullable<ReturnType<typeof parsePrRepo>>) => PrRequest): Promise<{ login: boolean; ok: boolean; status: number; json: any; repo: ReturnType<typeof parsePrRepo> }> {
+  const repo = parsePrRepo(remote);
+  const l = repo ? await loginOfRemote(remote) : null;
+  const token = l && l.kind === repo!.kind ? await tokenOf(l) : "";
+  if (!repo || !l || !token) return { login: false, ok: false, status: 0, json: null, repo };
+  return { login: true, repo, ...(await fetchJson(build(repo), basicAuth(repo.kind, l.user, token))) };
+}
+
 // Checks the token with the host and learns whose it is, so the user cannot file it under a wrong name.
 export async function addTokenLogin(kind: string, hostRaw: string, token: string): Promise<{ ok: boolean; note: string }> {
+  if (kind === "bitbucket" || kind === "azure") return addHostLogin(kind, token.trim());
   const host = hostRaw.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase() || (kind === "gitlab" ? "gitlab.com" : "github.com");
   const t = token.trim();
   if ((kind !== "github" && kind !== "gitlab") || !HOST.test(host) || !t) return { ok: false, note: "Choose GitHub or GitLab, give the host name (like gitlab.example.com), and paste the token." };
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, note: "This computer could not encrypt the token, so it was not saved." };
   const { user, status } = await tokenOwner(kind, host, t);
   if (!user) return { ok: false, note: `${host} did not accept that token${status ? ` (HTTP ${status})` : ", or could not be reached"}.` };
-  const s = load();
-  s.tokens = s.tokens.filter((x) => loginId(x.host, x.user) !== loginId(host, user));
-  s.tokens.push({ kind, host, user, enc: safeStorage.encryptString(t).toString("base64") });
-  save();
-  seen = null;
-  ownersSeen = null;
-  envMemo.clear();
+  storeToken(kind, host, user, t);
   return { ok: true, note: `Signed in to ${host} as ${user}.` };
 }
 
@@ -124,6 +165,7 @@ export async function pinRemote(remote: string, id: string): Promise<void> {
 export async function listRepos(id: string): Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string; visibility: string }> }> {
   const l = await findLogin(id);
   const token = l && (await tokenOf(l));
+  if (l && (l.kind === "bitbucket" || l.kind === "azure")) return { ok: false, note: "Listing repositories is not supported for this host.", repos: [] };
   if (!l || !token) return { ok: false, note: "No token available for that login. For a GitLab sign-in through glab, paste a token instead.", repos: [] };
   const route = (p: number) => (l.kind === "gitlab" ? `/projects?membership=true&per_page=100&order_by=last_activity_at&page=${p}` : `/user/repos?per_page=100&sort=pushed&page=${p}`);
   const repos: Array<{ name: string; url: string; visibility: string }> = [];
@@ -143,13 +185,14 @@ export async function listRepos(id: string): Promise<{ ok: boolean; note: string
 export async function repoIsPrivateAs(remote: string, l: GitLogin | null): Promise<boolean> {
   const token = l && (await tokenOf(l));
   const m = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?[^/:]+[:/](.+?)(?:\.git)?\/?$/i.exec(remote.trim());
-  if (!l || !token || !m) return false;
+  if (!l || !token || !m || l.kind === "bitbucket" || l.kind === "azure") return false;
   const res = await api(l, token, l.kind === "gitlab" ? `/projects/${encodeURIComponent(m[1])}` : `/repos/${m[1]}`);
   return res.ok && (l.kind === "gitlab" ? res.json?.visibility === "private" : res.json?.private === true);
 }
 
 // A new private repository on that login, or the one that is already there.
 export async function createPrivateRepo(l: GitLogin, name: string, description: string): Promise<{ ok: boolean; url: string; note: string }> {
+  if (l.kind === "bitbucket" || l.kind === "azure") return { ok: false, url: "", note: "Creating repositories is not supported for this host." };
   const token = await tokenOf(l);
   if (!token) return { ok: false, url: "", note: `No token available for ${l.user} on ${l.host}.` };
   const res = await api(l, token, l.kind === "gitlab" ? "/projects" : "/user/repos", l.kind === "gitlab" ? { name, description, visibility: "private" } : { name, description, private: true });
