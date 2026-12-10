@@ -62,7 +62,7 @@ There is no status bar. Sign-in state and the agent engine's state are in **Sett
 | **Privacy & logins** | Privacy Mode, Always hide these values, Saved logins |
 | **Sync** | The sync repository, and what Cursor chats do |
 | **Chats & projects** | Hidden items, Project cleanup, Where chats live, Import from other tools, Older chats, and Cursor folders in Git mode |
-| **Engine & sign-in** | Claude Code status, Sign in, Check, and **Don't use Claude Code** (every run goes to the Claude API with the saved key) |
+| **Engine & sign-in** | Claude Code status, your Claude accounts (Default plus named ones, each showing its email and organization, with Sign in, Check, Remove and Add), Sign in, Check, and **Don't use Claude Code** (every run goes to the Claude API with the saved key) |
 
 | **AI models** | Direct AI providers, Second opinion, Editor autocomplete, Summaries and the local model, Spending cap, Auto model |
 | **Manager chats** | Worker limit, Vibe mode |
@@ -474,3 +474,7 @@ The command palette (**Ctrl+Shift+P**) lists the same actions as the `/` command
 ## License
 
 AgenticOps Desk is licensed under the Apache License 2.0 ([LICENSE](../LICENSE)). You may use, change and share it, including in closed products, as long as you keep the license and copyright notices. Anthropic's agent SDK and engine keep Anthropic's own terms and are not in the installer ([NOTICE](../NOTICE)).
+
+## Several Claude accounts
+
+**Settings → Engine & sign-in** lists the Default account (`~/.claude`) and any you add, such as `work` and `personal`, each with the email and organization it is signed in as. Pick one: every Claude Code run on this computer uses it, and nothing needs a browser sign-in after the first one. **Add and sign in** gives the account its own folder under the app's data (`claude-accounts/<name>`) and opens that account's sign-in; the login stays in that folder and is never copied or synced. Each account folder links its `projects` folder to `~/.claude/projects`, so chats, resume and memory work the same whichever account is active. **Remove** deletes the account's login folder, not the shared chats. The choice is per computer, not per chat.

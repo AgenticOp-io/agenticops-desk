@@ -4,6 +4,7 @@ import path from "node:path";
 import { serialized, writeJsonAtomic } from "./jsonStore";
 import { DEFAULT_LOCAL_MODEL, normalizeLocalModel } from "./localChoices";
 import { chatStorage, cursorMode } from "./pureFeatures";
+import { validAccountName } from "./pure/accounts";
 
 export type UiPrefs = {
   windowFont: number;
@@ -63,6 +64,10 @@ export type UiPrefs = {
   claudeCodeOff?: boolean;
   /** Don't copy this computer's crash log into the sync repository. Per computer. */
   crashLogsOff?: boolean;
+  /** Extra named Claude Code logins, each with its own config dir. Per computer. */
+  claudeAccounts?: string[];
+  /** The one runs use: "" is the default (~/.claude), else a name from claudeAccounts. */
+  claudeAccount?: string;
 };
 
 const PANEL_KEYS = ["chats", "files", "inbox", "status", "help", "settings"] as const;
@@ -177,6 +182,8 @@ function normalize(raw: Partial<UiPrefs> | null | undefined): UiPrefs {
     minimap: r.minimap === true,
     claudeCodeOff: r.claudeCodeOff === true,
     crashLogsOff: r.crashLogsOff === true,
+    claudeAccounts: Array.isArray(r.claudeAccounts) ? r.claudeAccounts.filter(validAccountName) : [],
+    claudeAccount: validAccountName(r.claudeAccount) && Array.isArray(r.claudeAccounts) && r.claudeAccounts.includes(r.claudeAccount) ? r.claudeAccount : "",
   };
 }
 

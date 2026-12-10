@@ -17,6 +17,7 @@ import { worstWindow } from "./usageLog";
 import { ordersPrompt, protectedBy, runChecks, runOrders } from "./orders";
 import { secondOpinion } from "./review";
 import { loadSettings } from "./settings";
+import { accountEnv } from "./claudeAccounts";
 import { LOCAL_ONLY_MESSAGE, privacyMode, privacyVault, privateAppend, protecting, scrubOutgoing } from "./privacy";
 import { commandTouchesSecretFile, isSecretFile, mapStrings, wrapCommand } from "./redact";
 import { gitIdentityEnv, loadGitIdentity } from "./gitIdentity";
@@ -778,7 +779,7 @@ session.finalText = "";
       // Frozen per chat: a changed memory index would rewrite the cached prompt prefix on every resume.
       const frozenKey = `${chatId}\0${cwd}`;
       await loadGitIdentity();
-      Object.assign(env, gitIdentityEnv());
+      Object.assign(env, gitIdentityEnv(), await accountEnv());
       const memory = frozenMemory.get(frozenKey) ?? prepareMemory(cwd);
       frozenMemory.set(frozenKey, memory);
       const orders = runOrders(cwd);
