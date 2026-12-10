@@ -7,6 +7,7 @@ import { generateImage } from "./imageGen";
 import { showCanvas } from "./canvas";
 import { recall, startRecall } from "./recall";
 import { startMemoryBrain } from "./memoryBrain";
+import { startLearner } from "./trainModel";
 
 // The ops desk tool, available to every chat. It runs ONE read-only git or gh status command and hands the
 // output to the local Ollama model for a short triage summary, so busywork (build status, repo state) is
@@ -19,6 +20,7 @@ export function initOpsTools() {
   started = true;
   startRecall();
   startMemoryBrain();
+  startLearner();
   setToolServers(async (chatId, _signal, cwd) => {
     const { tool, createSdkMcpServer } = await loadAgentSdk();
     const op = tool(

@@ -1,4 +1,4 @@
-# QLoRA fine-tune on chats.jsonl (from chats.mjs). Runs on the GPU VM: python train.py <data.jsonl> <base dir> <out dir>
+# QLoRA fine-tune on chats.jsonl (from chats.mjs). Runs on the GPU VM: python train.py <data.jsonl> <base dir> <out dir> [previous adapter dir to continue from]
 # Resumes from the last checkpoint in <out dir>, so a spot preemption only loses the steps since the last save.
 import glob, sys
 import torch
@@ -8,6 +8,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 from trl import SFTConfig, SFTTrainer
 
 data, base, out = sys.argv[1:4]
+prev = sys.argv[4] if len(sys.argv) > 4 else None
 tok = AutoTokenizer.from_pretrained(base)
 model = AutoModelForCausalLM.from_pretrained(
     base,
@@ -15,6 +16,10 @@ model = AutoModelForCausalLM.from_pretrained(
     torch_dtype=torch.bfloat16,
     device_map="auto",
 )
+if prev:  # continue training the earlier adapter rather than a fresh one
+    from peft import PeftModel
+    model.enable_input_require_grads()  # needed with gradient checkpointing on a 4-bit base
+    model = PeftModel.from_pretrained(model, prev, is_trainable=True)
 ds = load_dataset("json", data_files=data, split="train").remove_columns(["src"]).shuffle(seed=0)
 split = ds.train_test_split(test_size=0.02, seed=0)  # a small held-out slice so eval loss shows overfitting
 
@@ -23,7 +28,7 @@ trainer = SFTTrainer(
     processing_class=tok,
     train_dataset=split["train"],
     eval_dataset=split["test"],
-    peft_config=LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, target_modules="all-linear", task_type="CAUSAL_LM"),
+    peft_config=None if prev else LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, target_modules="all-linear", task_type="CAUSAL_LM"),
     args=SFTConfig(
         output_dir=out,
         max_length=4096,  # chats.mjs caps examples at 14k chars, about 4k tokens

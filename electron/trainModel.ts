@@ -4,13 +4,16 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { app } from "electron";
+import { app, powerMonitor } from "electron";
 import GPU_TRAIN_SH from "../scripts/eval/gpu-train.sh?raw";
 import TRAIN_PY from "../scripts/eval/train.py?raw";
+import { logCrash } from "./crashLog";
 import { writeJsonAtomicSync } from "./jsonStore";
+import { type LearnerRun, hashRows, learnerDue, learnerSkip, nextLearnerRun } from "./pure/learner";
+import { loadSettings } from "./settings";
 import { DETACH, killTree } from "./killTree";
 import { privacyMode } from "./privacy";
-import { collectChats } from "./trainData";
+import { collectChats, scrub } from "./trainData";
 
 type Saved = { host: string; leaveOut: string[] };
 export type TrainState = Saved & {
@@ -18,6 +21,7 @@ export type TrainState = Saved & {
   examples?: { rows: number; chats: number; leftOut: number; bytes: number };
   remote?: { running: boolean; stage: string; line: string };
   error?: string;
+  learner?: { last: LearnerRun | null; next: number; note: string };
 };
 
 const deskDir = () => app.getPath("userData");
@@ -58,7 +62,7 @@ const ssh = (command: string, timeout?: number) => run("ssh", [...sshArgs, state
 
 export function trainState(): TrainState {
   load();
-  return { ...state };
+  return { ...state, learner: { last: lastRun, next: nextLearnerRun(lastRun), note: learnerNote } };
 }
 
 export function trainSetup(patch: { host?: string; leaveOut?: string[] }): TrainState {
@@ -90,8 +94,9 @@ async function busy(what: string, work: () => Promise<void>): Promise<TrainState
 }
 
 // Collects and writes the examples on this computer only, so the user sees the count before anything is sent.
-const collect = async () => {
+const collect = async (extra: string[] = []) => {
   const set = await collectChats({ deskDir: deskDir(), leaveOut: state.leaveOut });
+  set.rows.push(...extra);
   const dir = path.join(deskDir(), "train");
   mkdirSync(dir, { recursive: true });
   const body = set.rows.join("\n") + "\n";
@@ -117,17 +122,21 @@ export const trainStart = () =>
     state.busy = "Reading your chats";
     const dir = await collect();
     if (!state.examples?.rows) throw new Error("No chats to learn from yet.");
-    // Unix line endings: a Windows checkout may hand these over with CRLF, which bash rejects.
-    writeFileSync(path.join(dir, "gpu-train.sh"), GPU_TRAIN_SH.replace(/\r\n/g, "\n"));
-    writeFileSync(path.join(dir, "train.py"), TRAIN_PY.replace(/\r\n/g, "\n"));
-    state.busy = "Sending examples to " + state.host;
-    await ssh("mkdir -p ~/train");
-    // Relative names with cwd: scp would read a drive letter such as C: as a host name.
-    await run("scp", ["-B", "-q", ...sshArgs, "chats.jsonl", "train.py", "gpu-train.sh", `${state.host}:train/`], dir, 15 * 60_000);
-    state.busy = "Starting the training";
-    await ssh("bash ~/train/gpu-train.sh all");
-    await remote();
+    await upload(dir);
   });
+
+async function upload(dir: string) {
+  // Unix line endings: a Windows checkout may hand these over with CRLF, which bash rejects.
+  writeFileSync(path.join(dir, "gpu-train.sh"), GPU_TRAIN_SH.replace(/\r\n/g, "\n"));
+  writeFileSync(path.join(dir, "train.py"), TRAIN_PY.replace(/\r\n/g, "\n"));
+  state.busy = "Sending examples to " + state.host;
+  await ssh("mkdir -p ~/train");
+  // Relative names with cwd: scp would read a drive letter such as C: as a host name.
+  await run("scp", ["-B", "-q", ...sshArgs, "chats.jsonl", "train.py", "gpu-train.sh", `${state.host}:train/`], dir, 15 * 60_000);
+  state.busy = "Starting the training";
+  await ssh("bash ~/train/gpu-train.sh all");
+  await remote();
+}
 
 async function remote() {
   if (!state.host) throw new Error("Enter the GPU machine's SSH host first.");
@@ -136,3 +145,80 @@ async function remote() {
 }
 
 export const trainCheck = () => busy("Checking the GPU machine", remote);
+
+// ---- The daily Learner: retrains on new chats and kept memory decisions, once per 24 h while the app is idle.
+const learnerFile = () => path.join(deskDir(), "learner.json");
+let lastRun: LearnerRun | null = null;
+let learnerNote = "";
+let learnerLoaded = false;
+
+// What the user kept or edited in the memory brain becomes "given this chat, write this note" examples.
+function decisionRows(): string[] {
+  let text = "";
+  try {
+    text = readFileSync(path.join(deskDir(), "memory-brain-decisions.jsonl"), "utf8");
+  } catch {
+    return [];
+  }
+  const rows: string[] = [];
+  for (const l of text.split("\n")) {
+    try {
+      const d = JSON.parse(l);
+      if (d.verdict === "skipped" || !d.suggestion) continue;
+      const { op, scope, name, title, description, why, evidence } = d.suggestion;
+      const note = { op, scope, name, title, description, body: d.body ?? d.suggestion.body, why };
+      const messages = [
+        { role: "user", content: scrub(`Chat excerpt:\n${evidence}\n\nWhich note, if any, is worth remembering?`) },
+        { role: "assistant", content: scrub(JSON.stringify(note)) },
+      ];
+      rows.push(JSON.stringify({ src: "claude", messages }));
+    } catch {
+      /* a torn line */
+    }
+  }
+  return rows;
+}
+
+const setNote = (note: string, run?: Partial<LearnerRun>) => {
+  learnerNote = note;
+  lastRun = { ...(lastRun ?? { hash: "", count: 0 }), at: Date.now(), result: note, ...run };
+  writeJsonAtomicSync(learnerFile(), lastRun);
+};
+
+export async function learnerTick(): Promise<void> {
+  load();
+  if (!learnerLoaded) {
+    learnerLoaded = true;
+    try {
+      lastRun = JSON.parse(readFileSync(learnerFile(), "utf8"));
+    } catch {
+      /* never run */
+    }
+  }
+  if (!(await loadSettings()).memoryLearner) return void (learnerNote = "Off: turn on Learn from my work in Settings.");
+  if (!state.host) return void (learnerNote = "Needs a GPU machine: enter its SSH host above.");
+  if (privacyMode() === "local") return void (learnerNote = "Paused: Local only mode is on.");
+  if (state.busy || !learnerDue(Date.now(), lastRun) || powerMonitor.getSystemIdleTime() < 300) return;
+  await busy("Reading your chats", async () => {
+    try {
+      await remote();
+      if (state.remote?.running) return; // yesterday's run is still going; ask again next tick
+      const dir = await collect(decisionRows());
+      const rows = readFileSync(path.join(dir, "chats.jsonl"), "utf8").split("\n").filter(Boolean);
+      const hash = hashRows(rows);
+      const why = learnerSkip(lastRun, hash, rows.length);
+      if (why) return setNote(why); // checked again tomorrow
+      await upload(dir);
+      setNote("Training started on " + state.host, { hash, count: rows.length });
+    } catch (e) {
+      logCrash("learner", e);
+      setNote("Failed: " + (e instanceof Error ? e.message : String(e)));
+      throw e;
+    }
+  });
+}
+
+export function startLearner() {
+  setTimeout(() => void learnerTick(), 10 * 60_000);
+  setInterval(() => void learnerTick(), 30 * 60_000);
+}
