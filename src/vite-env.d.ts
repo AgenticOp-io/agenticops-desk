@@ -326,6 +326,8 @@ declare global {
       gitCommitWith: (cwd: string, message: string, opts: { all?: boolean; amend?: boolean }) => Promise<{ ok: boolean; output: string }>;
       gitPublish: (cwd: string) => Promise<{ ok: boolean; output: string }>;
       gitNewBranch: (cwd: string, name: string) => Promise<{ ok: boolean; output: string }>;
+      gitHunks: (cwd: string, file: string, staged: boolean) => Promise<{ ok: boolean; output: string; hunks: { header: string; lines: string[] }[] }>;
+      gitApplyHunk: (cwd: string, file: string, staged: boolean, hunk: number, lines?: number[]) => Promise<{ ok: boolean; output: string }>;
       gitPrs: (cwd: string, kind: string) => Promise<{ ok: boolean; output: string; prs: { number: number; title: string; branch: string; author: string; url: string }[] }>;
       gitPrCheckout: (cwd: string, kind: string, num: number) => Promise<{ ok: boolean; output: string }>;
       gitRepos: () => Promise<{ nameWithOwner: string; url: string; description: string }[]>;
@@ -344,7 +346,7 @@ declare global {
         cursor: "off" | "partial" | "full";
         projects: Array<{ id: string; remote: string; name: string; local: string | null }>;
       }>;
-      gitLogins: () => Promise<{ logins: Array<{ id: string; kind: "github" | "gitlab"; host: string; user: string; source: "gh" | "glab" | "token" }>; pins: Record<string, string>; owners: Record<string, string> }>;
+      gitLogins: () => Promise<{ logins: Array<{ id: string; kind: "github" | "gitlab" | "bitbucket" | "azure"; host: string; user: string; source: "gh" | "glab" | "token" }>; pins: Record<string, string>; owners: Record<string, string> }>;
       loginRepos: (id: string) => Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string }> }>;
       addLogin: (kind: string, host: string, token: string) => Promise<{ ok: boolean; note: string }>;
       removeLogin: (id: string) => Promise<{ ok: boolean; note: string }>;

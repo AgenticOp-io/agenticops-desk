@@ -1739,3 +1739,13 @@ button.team-chip { cursor: pointer; }
 .scm-clone { display: flex; flex-direction: column; gap: 4px; }
 
 .brand-mark { width: 20px; height: 20px; margin: 0 auto 6px; display: block; opacity: 0.9; }
+
+/* Hunk staging and merge-conflict blocks in the Code window */
+.hunks { height: 100%; overflow: auto; padding: 8px 12px; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }
+.hunk { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 10px; overflow: hidden; }
+.hunk-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg-2); }
+.hunk-line { display: flex; align-items: flex-start; gap: 6px; padding: 0 8px; }
+.hunk-line pre { margin: 0; white-space: pre-wrap; }
+.hunk-line.add { background: rgba(70, 160, 90, 0.15); }
+.hunk-line.del { background: rgba(200, 70, 70, 0.15); }
+.conflict-text { margin: 0 0 8px; color: var(--muted); white-space: pre-wrap; }

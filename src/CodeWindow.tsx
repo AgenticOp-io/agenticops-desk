@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { SourceControl } from "./SourceControl";
 import { Explorer } from "./Explorer";
+import { ConflictView } from "./ConflictView";
 import type { DiffView } from "./CodePane";
 
 const CodePane = lazy(() => import("./CodePane").then((m) => ({ default: m.CodePane })));
@@ -19,6 +20,8 @@ export function CodeWindow() {
   // A git diff opened from Source Control; it shows over the agent's diff until closed.
   const [gitDiff, setGitDiff] = useState<DiffView | null>(null);
   const [gitKey, setGitKey] = useState(0);
+  // A file in merge conflict opened from Source Control; it shows over the editor until resolved or closed.
+  const [conflict, setConflict] = useState<{ path: string; rel: string } | null>(null);
   const [roots, setRoots] = useState<{ name: string; path: string; isDir: boolean }[]>([]);
   useEffect(() => {
     if (workspace) void window.desk.listDir(workspace).then(setRoots).catch(() => setRoots([]));
@@ -116,7 +119,7 @@ export function CodeWindow() {
             <button type="button" className={side === "git" ? "btn primary" : "btn"} onClick={() => setSide("git")}>Source control</button>
           </div>
           {side === "git" ? (
-            <SourceControl workspace={workspace} refreshKey={gitKey} activeFile={active} onDiff={setGitDiff} onOpen={(p) => { setGitDiff(null); void open(p); }} />
+            <SourceControl workspace={workspace} refreshKey={gitKey} activeFile={active} onDiff={setGitDiff} onConflict={(path, rel) => { setGitDiff(null); setConflict({ path, rel }); }} onOpen={(p) => { setGitDiff(null); void open(p); }} />
           ) : (
           <Explorer
             root={workspace}
@@ -143,6 +146,9 @@ export function CodeWindow() {
       </aside>
       <section className="agent with-code">
         <Suspense fallback={<div className="editor-wait">Opening the editor…</div>}>
+          {conflict ? (
+            <ConflictView path={conflict.path} rel={conflict.rel} workspace={workspace} onEdit={() => { const p = conflict.path; setConflict(null); void open(p); }} onDone={() => { setConflict(null); setGitKey((n) => n + 1); }} />
+          ) : (
           <CodePane
             files={tabs}
             activePath={active}
@@ -152,12 +158,14 @@ export function CodeWindow() {
             onDiffKeep={(p) => (gitDiff ? gitAct("stage", p) : window.desk.codeAct({ kind: "keep", path: p }))}
             onDiffUndo={(p) => (gitDiff ? gitAct("discard", p) : window.desk.codeAct({ kind: "undo", path: p }))}
             onDiffClose={() => (gitDiff ? setGitDiff(null) : window.desk.codeAct({ kind: "closeDiff" }))}
+            onHunkApplied={() => setGitKey((n) => n + 1)}
             onSelectFile={(p) => { setActive(p); setGitDiff(null); if (shared.diff) window.desk.codeAct({ kind: "closeDiff" }); }}
             onCloseFile={close}
             onChangeFile={(p, contents) => setTabs((all) => all.map((t) => (t.path === p ? { ...t, contents, dirty: true } : t)))}
             onSaveFile={(p) => void save(p)}
             onHide={() => window.close()}
           />
+          )}
         </Suspense>
       </section>
     </div>

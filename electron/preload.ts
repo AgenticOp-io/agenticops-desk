@@ -244,6 +244,8 @@ contextBridge.exposeInMainWorld("desk", {
   gitCommitWith: (cwd: string, message: string, opts: { all?: boolean; amend?: boolean }) => ipcRenderer.invoke("git:commit-with", cwd, message, opts),
   gitPublish: (cwd: string) => ipcRenderer.invoke("git:publish", cwd),
   gitNewBranch: (cwd: string, name: string) => ipcRenderer.invoke("git:new-branch", cwd, name),
+  gitHunks: (cwd: string, file: string, staged: boolean) => ipcRenderer.invoke("git:hunks", cwd, file, staged),
+  gitApplyHunk: (cwd: string, file: string, staged: boolean, hunk: number, lines?: number[]) => ipcRenderer.invoke("git:apply-hunk", cwd, file, staged, hunk, lines),
   gitPrs: (cwd: string, kind: string) => ipcRenderer.invoke("git:prs", cwd, kind),
   gitPrCheckout: (cwd: string, kind: string, num: number) => ipcRenderer.invoke("git:pr-checkout", cwd, kind, num),
   gitRepos: () => ipcRenderer.invoke("git:repos"),

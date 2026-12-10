@@ -3,7 +3,7 @@
 
 export type GitLogin = {
   id: string; // `${host}|${user}`
-  kind: "github" | "gitlab";
+  kind: "github" | "gitlab" | "bitbucket" | "azure";
   host: string;
   user: string;
   source: "gh" | "glab" | "token";
@@ -84,7 +84,7 @@ export function loginForRemote(remote: string, logins: GitLogin[], pins: Record<
 export function loginEnv(login: GitLogin, token: string, askpass: string): Record<string, string> {
   return {
     GIT_ASKPASS: askpass,
-    DESK_ASKPASS_USER: login.kind === "gitlab" ? "oauth2" : "x-access-token",
+    DESK_ASKPASS_USER: login.kind === "gitlab" ? "oauth2" : login.kind === "bitbucket" ? login.user : login.kind === "azure" ? "pat" : "x-access-token",
     DESK_ASKPASS_SECRET: token,
     GIT_TERMINAL_PROMPT: "0",
     GIT_CONFIG_COUNT: "1",
