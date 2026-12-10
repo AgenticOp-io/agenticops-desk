@@ -1391,3 +1391,27 @@ test("a guide never uses the priority that cuts a running tool", async () => {
   const { GUIDE_PRIORITY } = await import("./pureFeatures.ts");
   assert.equal(GUIDE_PRIORITY, "next");
 });
+
+test("parkPlan: switch to a free model, else park until the reset or 30 minutes", async () => {
+  const { parkPlan } = await import("./pureFeatures.ts");
+  const now = 1_800_000_000_000;
+  const sec = now / 1000 + 3600;
+  const limit = `Claude AI usage limit reached|${sec}`;
+  assert.equal(parkPlan({ text: "all done", now, pinned: false, alternatives: ["m"] }), null);
+  assert.deepEqual(parkPlan({ text: limit, now, pinned: false, alternatives: ["m", "n"] }), { kind: "switch", model: "m" });
+  assert.deepEqual(parkPlan({ text: limit, now, pinned: true, alternatives: ["m"] }), { kind: "park", until: sec * 1000 });
+  assert.deepEqual(parkPlan({ text: "You've hit your 5-hour limit", now, pinned: false, alternatives: [] }), { kind: "park", until: now + 30 * 60_000 });
+});
+
+test("limitError: only an engine error event is a limit stop, never the assistant's prose", async () => {
+  const { limitError, parkPlan } = await import("./pureFeatures.ts");
+  const prose = "I fixed the usage limit handling; the 5-hour limit message is now parsed.";
+  assert.equal(limitError("line", prose), null);
+  assert.equal(limitError("error", "Something else broke"), null);
+  assert.equal(limitError("error", "You've hit your 5-hour limit"), "You've hit your 5-hour limit");
+  // A finished run has no limit error, so there is nothing to plan from.
+  assert.equal(limitError("done", prose), null);
+  const now = 1_800_000_000_000;
+  assert.equal(parkPlan({ text: "You've hit your 5-hour limit", now, pinned: false, alternatives: ["m"], used: 3 })?.kind, "stop");
+  assert.equal(parkPlan({ text: "You've hit your 5-hour limit", now, pinned: false, alternatives: ["m"], used: 2 })?.kind, "switch");
+});

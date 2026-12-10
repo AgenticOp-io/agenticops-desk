@@ -380,6 +380,8 @@ Right-click a chat and choose **Make manager**. A manager can start worker chats
 
 **Models.** The manager picks each worker's model to fit its task, from every AI that is ready in your model menu: the default engine's models and each Direct provider you've added a key for. Cheap, fast models get simple mechanical work, mid models ordinary coding, and the strongest hard design and debugging. With a follow-up it can move a finished worker to another model and keep its conversation: up a tier when the result is wrong or stuck, down for easy leftovers, or to another provider when one hits a usage limit. The worker's model menu shows the choice, and you can change it.
 
+**Usage limits.** A worker stopped by a usage limit continues by itself with "Continue where you left off." If another model is free (the Auto failover order) it continues there at once, unless the manager pinned a model for it. Otherwise it is parked: `wait_for` and `list_chats` show "parked until <time>" and count it as still running. It resumes when the limit resets (30-minute retries when no reset time is given). Parked workers are stored in `library.json`, so a restart still resumes them.
+
 **Watching.** The chat header shows **Manager · n running** on a manager and **Worker of …** on a worker, which opens its manager. Each running worker has a bubble next to the manager label: click it to watch that worker live in its own window, with its commands, their output and its replies as they arrive. Click **Manager · n running** to pick any of its workers, finished ones too. **Open chat** in that window opens the worker in the main window so you can reply.
 
 ## Cloud agents

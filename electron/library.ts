@@ -36,6 +36,8 @@ type Library = {
   merged: Record<string, string>;
   // The record of every change to a chat's project.
   moves: MoveEntry[];
+  // Worker chats parked on a usage limit: when to continue them. Survives a restart.
+  parked: Record<string, { until: number; model?: string }>;
 };
 
 const MAX_MOVES = 2000;
@@ -49,6 +51,7 @@ const empty = (): Library => ({
   deleted: {},
   merged: {},
   moves: [],
+  parked: {},
 });
 
 function keyOf(p: string) {
@@ -428,6 +431,7 @@ async function load(): Promise<Library> {
           deleted: asDeleted(raw.deleted),
           merged: raw.merged && typeof raw.merged === "object" ? raw.merged : {},
           moves: Array.isArray(raw.moves) ? raw.moves : [],
+          parked: raw.parked && typeof raw.parked === "object" ? raw.parked : {},
         }
       : empty();
   const before = JSON.stringify(lib);
@@ -439,6 +443,18 @@ async function load(): Promise<Library> {
     await flushLibrary();
   }
   return lib;
+}
+
+export function loadParked() {
+  return withLibrary((lib) => ({ ...lib.parked }));
+}
+
+export function saveParked(id: string, entry: { until: number; model?: string } | null) {
+  return withLibrary((lib) => {
+    if (entry) lib.parked[id] = entry;
+    else delete lib.parked[id];
+    remember(lib);
+  });
 }
 
 export function touchProject(dir: string) {
