@@ -134,7 +134,7 @@ In `claude.ts`, under `hooks`:
 
 ### Steering a Direct run
 
-A message sent while a Direct run is going sets `session.guide`. For DeepSeek it also aborts `session.steer`, which cancels the HTTP call and any `run_command`, `web_fetch` or check in flight (`stopSignal`). The loop then adds the guide as the next user message. Only that abort is treated as a steer. Any other error from the call ends the run with the error. `session.abort` still stops the whole run.
+A message sent while a Direct run is going sets `session.guide`. Nothing is aborted: the loop adds the guide as a user message before its next model call, after the reply and tool calls in progress finish. `session.abort` still stops the whole run.
 
 ### Own worktree
 

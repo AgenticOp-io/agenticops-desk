@@ -791,7 +791,6 @@ async function runOpenAI(ctx: Ctx, provider: ProviderId, model: string, system: 
     const onStop = () => turnAbort.abort();
     ctx.signal.addEventListener("abort", onStop);
     let text = "";
-    let steered = false;
     const calls: Array<{ id: string; name: string; args: string; extra?: { google: { thought_signature: string } } }> = [];
     try {
       const stream = await retryWhileLoading(() => client.chat.completions.create(
@@ -807,11 +806,6 @@ async function runOpenAI(ctx: Ctx, provider: ProviderId, model: string, system: 
         { signal: turnAbort.signal },
       ), turnAbort.signal);
       for await (const chunk of stream) {
-        if (provider === "deepseek" && ctx.session.guide) {
-          steered = true;
-          turnAbort.abort();
-          break;
-        }
         const delta = chunk.choices[0]?.delta;
         const thought = delta ? reasoningText(delta) : "";
         if (thought) send(ctx.win, { kind: "thinking", text: thought, phase: "thinking", chatId: ctx.chatId, running: true });
@@ -845,15 +839,12 @@ async function runOpenAI(ctx: Ctx, provider: ProviderId, model: string, system: 
         }
       }
     } catch (err) {
-      // A new command aborts this call on purpose. A rejected key, a rate limit, or a dropped connection still fails the run.
-      steered = provider === "deepseek" && turnAbort.signal.aborted && Boolean(ctx.session.guide) && !ctx.signal.aborted;
-      if (!steered) throw err;
+      throw err;
     } finally {
       ctx.signal.removeEventListener("abort", onStop);
     }
     if (ctx.signal.aborted) return;
-    if (provider === "deepseek" && ctx.session.guide) steered = true;
-    const live = steered ? [] : calls.filter(Boolean);
+    const live = calls.filter(Boolean);
     if (text || live.length) {
       messages.push({
         role: "assistant",
@@ -870,13 +861,12 @@ async function runOpenAI(ctx: Ctx, provider: ProviderId, model: string, system: 
           : {}),
       });
     }
-    if (steered) continue;
     if (!text && !live.length) throw new Error("The model returned no output");
     if (!live.length) {
-      if (provider === "deepseek" && ctx.session.guide) continue;
+      if (ctx.session.guide) continue;
       const feedback = await orderFeedback(ctx);
       if (ctx.signal.aborted) return;
-      if (provider === "deepseek" && ctx.session.guide) continue;
+      if (ctx.session.guide) continue;
       if (feedback) {
         messages.push({ role: "user", content: feedback });
         continue;
@@ -885,10 +875,6 @@ async function runOpenAI(ctx: Ctx, provider: ProviderId, model: string, system: 
     }
     for (const [i, c] of live.entries()) {
       const id = c.id || `call_${turn}_${i}`;
-      if (provider === "deepseek" && ctx.session.guide) {
-        messages.push({ role: "tool", tool_call_id: id, content: "Stopped. A new instruction arrived." });
-        continue;
-      }
       let input: Record<string, unknown> = {};
       let bad = "";
       try {
@@ -938,7 +924,7 @@ export function runDirect(opts: {
   }
   if (session.engine === "direct" && session.abort && !session.query && !session.child && !session.stopping) {
     session.guide = [session.guide, guidePrompt(scrubOutgoing(opts.prompt).text)].filter(Boolean).join("\n\n");
-    session.steer?.abort();
+    // Queued only: the loop adds it before its next model call. Never abort the reply or a running command.
     send(win, { kind: "status", running: true, phase: "thinking", text: "Following your instruction…", chatId });
     return;
   }

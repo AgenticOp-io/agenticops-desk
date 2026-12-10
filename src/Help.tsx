@@ -153,7 +153,7 @@ const SECTIONS: Section[] = [
     body: [
       "The words next to the chat title are the current step: getting ready, thinking, reading or editing a file, searching, running a command, writing the reply, or pushing to main. The list shows one word for the kind of work.",
       "Each message you send starts a round. While it works, that round lists what it is doing. The list stays open for the round in progress and closes when the reply is in, so the answer is what you read. Open it again to see the steps. When the model reasons, that text streams in the same round under Thinking, then folds away. Open Thought to read it. A long chat shows the latest rounds. Earlier rounds open from the top.",
-      "You can type another instruction and press Enter while it is still working. That guides the run in progress. The added line shows in the same round. It does not wait for the run to finish, and it does not throw away the steps already done. With some Direct providers it also stops the reply and any command still running, so your instruction is taken up at once.",
+      "You can type another instruction and press Enter while it is still working. That guides the run in progress. The added line shows in the same round. It does not wait for the run to finish, and it does not throw away the steps already done. It is read after the step in progress finishes; nothing running is cut off.",
       "When the agent edits files, a small bar lists them. The changes are already kept: review a diff or undo a file if you want, or just keep working. Sending your next message clears the bar.",
     ],
   },
