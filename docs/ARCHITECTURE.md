@@ -57,6 +57,7 @@ Nothing is written into a project folder by the app itself. Chats, transcripts a
 | `jsonStore.ts` | `writeJsonAtomic`, serialized writes |
 | `settings.ts` | `settings.json`, normalized on load |
 | `memory.ts`, `memoryPath.ts` | Memory folders and the system-prompt addendum |
+| `crashLog.ts`, `crashLogCore.ts` | Crash log: `logCrash` (Electron wiring) calls `appendCrash` in the core, which writes `crash-log.jsonl` in userData (secrets masked, home as `~`, 100 entries / 30 days); `exportCrashLog` copies it to `logs/<host>/crash.jsonl` in the sync repo during `doSync` unless `crashLogsOff`; `readCrashLogs` feeds Settings → Sync |
 | `deskSync.ts` | Sync, repository creation, linking and cloning repos |
 | `cursor.ts`, `cursorConvert.ts`, `cursorLink.ts`, `cursor-plugin/` | Cursor import, conversion, and archive integration |
 | `ideImport.ts` | Claude Code terminal sessions and VS Code chats into the library |

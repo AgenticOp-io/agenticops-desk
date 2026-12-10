@@ -41,6 +41,13 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
     window.desk.phoneRepos().then(setRepos).catch(fail);
   }, []);
 
+  const [crashes, setCrashes] = useState<Awaited<ReturnType<typeof window.desk.crashLogs>>>([]);
+  const [crashOff, setCrashOff] = useState(false);
+  useEffect(() => {
+    void window.desk.crashLogs().then(setCrashes);
+    void window.desk.getSettings().then((p) => setCrashOff(p.crashLogsOff === true));
+  }, []);
+
   useEffect(() => {
     void window.desk.syncStatus().then((status) => {
       setView(status);
@@ -169,6 +176,33 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
           </div>
         </>
       )}
+      <div className="settings-label">Crash logs from your computers</div>
+      <p className="settings-hint">
+        Each computer copies its crash and error log into the sync repository, with secrets hidden and your home folder shown as ~, so a
+        crash on one computer can be read from another. Chat text is never included.
+      </p>
+      <label className="provider-line">
+        <input
+          type="checkbox"
+          checked={!crashOff}
+          onChange={(e) => {
+            setCrashOff(!e.target.checked);
+            void window.desk.saveSettings({ crashLogsOff: !e.target.checked });
+          }}
+        />{" "}
+        Share this computer's crash log
+      </label>
+      {crashes.length === 0 && <p className="settings-hint">No crashes recorded yet.</p>}
+      {crashes.slice(0, 20).map((c) => (
+        <details key={`${c.device}${c.at}${c.reason}`}>
+          <summary>
+            {new Date(c.at).toLocaleString()} · {c.device} · {c.process} · {c.reason.slice(0, 120)}
+          </summary>
+          <pre style={{ whiteSpace: "pre-wrap", userSelect: "text" }}>{`${c.version} · ${c.platform}
+${c.reason}
+${c.stack ?? ""}`}</pre>
+        </details>
+      ))}
       <div className="settings-label">Phone</div>
       <p className="settings-hint">
         Open the phone app, tap Scan, and point it at this code. It carries this computer's GitHub sign-in, locked with the 8-digit code shown beside it, which the phone asks for. Keep both away from cameras. Hide it when you're done. To cut a lost phone off, revoke GitHub CLI on github.com under Settings → Applications, then sign

@@ -11,7 +11,7 @@ import { registerGitIpc } from "./main/ipcGit";
 import { registerClaudeIpc } from "./main/ipcClaude";
 
 app.setPath("userData", dataFolder());
-// A stray error in one chat or tool must not take the whole app down; each one, and every crash, goes to crash.log.
+// A stray error in one chat or tool must not take the whole app down; each one, and every crash, goes to the crash log.
 watchCrashes();
 
 function dataFolder() {

@@ -264,7 +264,7 @@ contextBridge.exposeInMainWorld("desk", {
       projects: Array<{ id: string; remote: string; name: string; local: string | null }>;
     }>,
   gitLogins: () =>
-    ipcRenderer.invoke("logins:list") as Promise<{ logins: Array<{ id: string; kind: "github" | "gitlab"; host: string; user: string; source: "gh" | "glab" | "token" }>; pins: Record<string, string> }>,
+    ipcRenderer.invoke("logins:list") as Promise<{ logins: Array<{ id: string; kind: "github" | "gitlab"; host: string; user: string; source: "gh" | "glab" | "token" }>; pins: Record<string, string>; owners: Record<string, string> }>,
   loginRepos: (id: string) => ipcRenderer.invoke("logins:repos", id) as Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string }> }>,
   addLogin: (kind: string, host: string, token: string) => ipcRenderer.invoke("logins:add", kind, host, token) as Promise<{ ok: boolean; note: string }>,
   removeLogin: (id: string) => ipcRenderer.invoke("logins:remove", id) as Promise<{ ok: boolean; note: string }>,
@@ -359,6 +359,7 @@ contextBridge.exposeInMainWorld("desk", {
       canInstall: boolean;
     }>,
   restartForUpdate: () => ipcRenderer.invoke("updates:restart") as Promise<string | null>,
+  crashLogs: () => ipcRenderer.invoke("crash:list") as Promise<Array<{ at: number; version: string; platform: string; device: string; process: string; reason: string; stack?: string }>>,
   revealCrashLog: () => ipcRenderer.invoke("crashlog:reveal") as Promise<string | null>,
   onUpdateStep: (cb: (step: string) => void) => {
     const listener = (_: unknown, step: string) => cb(step);

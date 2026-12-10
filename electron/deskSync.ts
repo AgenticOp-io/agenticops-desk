@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { CursorChat } from "./cursor";
+import { exportCrashLog } from "./crashLogCore";
 import { run, runGit as plainGit } from "./features";
 import { loadGitIdentity } from "./gitIdentity";
 import { createPrivateRepo, findLogin, gitEnvFor, listLogins, listRepos, loginOfRemote, repoIsPrivateAs } from "./gitLogins";
@@ -412,6 +413,7 @@ async function doSync(): Promise<SyncView> {
       await mergeThreadFiles(dir, shared, previous, deleted);
       await mergeMemory(slice);
       await writeSnapshot(dir, projects, shared, deleted, slice.merged);
+      if (!settings.crashLogsOff) exportCrashLog(dir, hostName(), (s) => hideForSync(s, privacyVault().pinnedValues()));
       // The phone's side of public projects: jobs, approvals and inbox, in the layout of a project's desk-chats branch.
       const inSync = await deskSyncProjects(slice.projects);
       const publicChats = slice.chats.filter((c) => c.projectId && inSync.has(c.projectId));
@@ -556,7 +558,7 @@ export function noteJobEvent(chatId: string | undefined, kind: string, isRunning
   })().catch(() => {});
 }
 
-const hostName = () => os.hostname().replace(/[^\w.-]/g, "_");
+export const hostName = () => os.hostname().replace(/[^\w.-]/g, "_");
 
 // status/<computer> branch: one commit holding status.json, replaced by force each time, written only by this desk.
 // It has its own clone, so it never touches the sync clone's checkout. Does nothing when Sync is off or the sync repo is not here yet.
@@ -1022,7 +1024,7 @@ async function findOrCreateRepo(login: GitLogin): Promise<{ ok: boolean; output:
   // Searches the login's private repositories, so a second computer joins the repository the first one made instead
   // of splitting the chats across two. Private only: chats must never land in a public repository with the same name.
   const found = await listRepos(login.id);
-  let url = found.repos.find((r) => /(^|\/)(desk-sync|desksync)$/i.test(r.name))?.url ?? "";
+  let url = found.repos.find((r) => r.visibility === "private" && /(^|\/)(desk-sync|desksync)$/i.test(r.name))?.url ?? "";
   if (!url) {
     const made = await createPrivateRepo(login, SYNC_REPO, "AgenticOps Desk sync: chats, memory and settings");
     if (!made.ok) return { ok: false, output: `Could not create a private repository. ${made.note} Or paste an address in Settings.` };

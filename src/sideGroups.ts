@@ -139,7 +139,7 @@ export function buildGroups({ projects, chats, q, bodyHits, prefs, team }: {
 export function buildSideRows({ visibleGroups, groups, gitLogins, chats, q, prefs, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat, otherOpen, archiveOpen, olderOpen, hiddenOpen, team, archivedKeys }: {
   visibleGroups: Group[];
   groups: Group[];
-  gitLogins: { logins: Login[]; pins: Record<string, string> };
+  gitLogins: { logins: Login[]; pins: Record<string, string>; owners: Record<string, string> };
   chats: CursorChat[];
   q: string;
   prefs: Pick<UiPrefs, "expanded" | "chatArchiveDays">;
@@ -199,7 +199,7 @@ export function buildSideRows({ visibleGroups, groups, gitLogins, chats, q, pref
       );
   const rest = q ? [] : visibleGroups.filter((g) => !primary.includes(g) && !archived.includes(g));
   // Several logins: projects are grouped under their login, Local last. One login or none: the list looks as before.
-  const buckets = groupByLogin(primary, (g) => bucketOfLogin(g.remote ? loginForRemote(g.remote, gitLogins.logins, gitLogins.pins) : null));
+  const buckets = groupByLogin(primary, (g) => bucketOfLogin(g.remote ? loginForRemote(g.remote, gitLogins.logins, gitLogins.pins, gitLogins.owners) : null));
   for (const b of buckets) {
     if (buckets.length > 1) rows.push({ kind: "login", id: `login:${b.key}`, label: b.label });
     for (const g of b.items) pushGroup(g);

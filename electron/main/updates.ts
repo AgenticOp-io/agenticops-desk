@@ -29,7 +29,7 @@ export function registerUpdatesIpc() {
     app.quit();
     return null;
   });
-  // Shows crash.log in Explorer; the path is returned so Settings can print it. Null when nothing was recorded.
+  // Shows the crash log in Explorer; the path is returned so Settings can print it. Null when nothing was recorded.
   ipcMain.handle("crashlog:reveal", () => {
     const file = crashLogFile();
     if (!existsSync(file)) return null;

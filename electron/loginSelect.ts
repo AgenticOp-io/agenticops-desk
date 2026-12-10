@@ -48,13 +48,34 @@ export function remoteKey(remote: string): string {
   return host ? `${host}/${rest}`.toLowerCase() : "";
 }
 
-// An explicit pick wins. Otherwise the one login on that host. Two logins on one host with no pick is ambiguous: null,
-// so the repository is never silently given to the wrong account (Settings → Sync asks).
-export function loginForRemote(remote: string, logins: GitLogin[], pins: Record<string, string> = {}): GitLogin | null {
+// host/owner (lower case) of a remote, e.g. github.com/agenticop-io.
+export const ownerKey = (remote: string) => remoteKey(remote).split("/").slice(0, 2).join("/");
+
+// Which login speaks for an owner (user or organization), from the orgs each login belongs to. An org admin beats a
+// plain member. First seen wins a tie.
+export function pickOwners(entries: Array<{ id: string; host: string; owner: string; role: string }>): Record<string, string> {
+  const best: Record<string, { id: string; admin: boolean }> = {};
+  for (const e of entries) {
+    const k = `${e.host}/${e.owner}`.toLowerCase();
+    const admin = e.role === "admin";
+    if (!best[k] || (admin && !best[k].admin)) best[k] = { id: e.id, admin };
+  }
+  return Object.fromEntries(Object.entries(best).map(([k, v]) => [k, v.id]));
+}
+
+// An explicit pick wins. Then the login named like the repository owner, then the login that administers that owner.
+// Otherwise the one login on that host. Several logins and no way to tell: null, so a repository is never silently
+// given to the wrong account (Settings → Sync asks).
+export function loginForRemote(remote: string, logins: GitLogin[], pins: Record<string, string> = {}, owners: Record<string, string> = {}): GitLogin | null {
   const pinned = logins.find((l) => l.id === pins[remoteKey(remote)]);
   if (pinned) return pinned;
   const host = hostOfRemote(remote);
   const onHost = logins.filter((l) => l.host === host);
+  const ok = ownerKey(remote);
+  const byName = onHost.filter((l) => `${host}/${l.user}`.toLowerCase() === ok);
+  if (byName.length === 1) return byName[0];
+  const byOrg = onHost.find((l) => l.id === owners[ok]);
+  if (byOrg) return byOrg;
   return onHost.length === 1 ? onHost[0] : null;
 }
 

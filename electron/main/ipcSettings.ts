@@ -1,4 +1,6 @@
-import { dialog, ipcMain } from "electron";
+import path from "node:path";
+import { app, dialog, ipcMain } from "electron";
+import { readCrashLogs } from "../crashLogCore";
 import { fleetAddAgent, fleetAddUser, fleetCancel, fleetExportCsv, fleetRemoveAgent, fleetReport, fleetSetup, fleetState, fleetSubmit, fleetUpdateUser } from "../fleet";
 import { poolJoin, poolLeave, poolState } from "../pool";
 import { addCustomProvider, setClaudeCodeOff, providerStatus, pruneDeadLocal, pullProviderModels, removeCustomProvider, setProvider } from "../providers";
@@ -23,6 +25,7 @@ import { sendLocalModel } from "./firstRun";
 import { state } from "./state";
 
 export function registerSettingsIpc() {
+  ipcMain.handle("crash:list", () => readCrashLogs(path.join(app.getPath("userData"), "desk-sync")));
   ipcMain.handle("settings:get", () => loadSettings());
   ipcMain.handle("settings:set", async (_e, prefs: Partial<UiPrefs>) => {
     const next = await patchSettings(prefs);

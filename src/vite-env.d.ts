@@ -343,7 +343,7 @@ declare global {
         cursor: "off" | "partial" | "full";
         projects: Array<{ id: string; remote: string; name: string; local: string | null }>;
       }>;
-      gitLogins: () => Promise<{ logins: Array<{ id: string; kind: "github" | "gitlab"; host: string; user: string; source: "gh" | "glab" | "token" }>; pins: Record<string, string> }>;
+      gitLogins: () => Promise<{ logins: Array<{ id: string; kind: "github" | "gitlab"; host: string; user: string; source: "gh" | "glab" | "token" }>; pins: Record<string, string>; owners: Record<string, string> }>;
       loginRepos: (id: string) => Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string }> }>;
       addLogin: (kind: string, host: string, token: string) => Promise<{ ok: boolean; note: string }>;
       removeLogin: (id: string) => Promise<{ ok: boolean; note: string }>;
@@ -417,6 +417,7 @@ declare global {
       projectCleanupPlan: () => Promise<CleanupProposal[]>;
       applyProjectCleanup: (merges: Array<{ from: string; to: string }>) => Promise<{ moved: number; backup: string }>;
       restartForUpdate: () => Promise<string | null>;
+      crashLogs: () => Promise<Array<{ at: number; version: string; platform: string; device: string; process: string; reason: string; stack?: string }>>;
       revealCrashLog: () => Promise<string | null>;
       cloneSyncedProject: (remote: string, projectId: string) => Promise<{ ok: boolean; output: string; path?: string }>;
       readProjectDoc: (cwd: string, name: string) => Promise<string>;
