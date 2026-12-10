@@ -255,6 +255,7 @@ While the app is open, it refreshes every 2 minutes when visible, and a chat vie
 
 ## Screens
 
+- **Agents** (opens first): every desk's agents from the `status/<computer>` branches of `<login>/desk-sync` (`mobile/status.ts`, `loadStatuses` in `github.ts`), grouped by project, running/waiting first, workers under their manager. Polled every 10 s while visible, with ETags. A desk silent for 5 minutes shows "desk offline" and its agents as "last seen running". Tapping one loads only that project's desk-chats, then opens the chat.
 - **Inbox:** "Needs you" (prompt cards), "Sent, waiting for the desk", "Running" (with the computer), "Finished" (last 30).
 - **Chat:** the conversation, rendered with the desk's components; prompt cards for that chat; **Stop the run** while running; a composer.
 - **Send:** target (Desk, Cloud agents, AI), project, composer, and cloud jobs or the AI chat.
