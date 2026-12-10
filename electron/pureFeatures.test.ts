@@ -1316,6 +1316,23 @@ test("wait_for is ready on the first event", async () => {
   assert.equal(waitReady(["a"], no, () => true, new Set(["a"]), 0), false); // was already waiting when the call began
 });
 
+test("team state survives a restart; stale workers", async () => {
+  const { packTeamState, unpackTeamState, staleWorkers } = await import("./pureFeatures.ts");
+  const runs = new Map([["w1", { done: true, at: 5, collected: false, requested: "sonnet", text: "long output" }], ["gone", { done: false, at: 1 }]]);
+  const packed = JSON.parse(JSON.stringify(packTeamState(runs, new Map([["m", ["w1: hi"]]]), new Map([["w1", [{ text: "next" }]]]))));
+  assert.equal(packed.runs.w1.text, undefined); // output is not saved
+  const back = unpackTeamState(packed, (id) => id === "w1");
+  assert.deepEqual(Object.keys(back.runs), ["w1"]); // off-roster runs dropped
+  assert.equal(back.runs.w1.done, true);
+  assert.equal(back.runs.w1.requested, "sonnet");
+  assert.deepEqual(back.inbox, { m: ["w1: hi"] });
+  assert.equal(back.queued.w1[0].text, "next");
+  assert.deepEqual(unpackTeamState("garbage", () => true), { runs: {}, inbox: {}, queued: {} });
+  assert.deepEqual(unpackTeamState({ runs: { w1: null }, queued: { w1: [{ x: 1 }] } }, () => true), { runs: {}, inbox: {}, queued: {} });
+  assert.deepEqual(staleWorkers({ a: "m", b: "m" }, new Set(["a", "m"])), ["b"]);
+  assert.deepEqual(staleWorkers({ a: "m" }, new Set()), []); // library not loaded: keep everyone
+});
+
 test("worker limit is not lowered by allowance; path helpers", async () => {
   const pf = await import("./pureFeatures.ts");
   const { pathsIn, claimOverlaps } = pf;
