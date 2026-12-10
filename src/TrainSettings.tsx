@@ -82,6 +82,13 @@ export function TrainSettings() {
         </button>
       </div>
 
+      {s?.learner && (
+        <p className="settings-hint">
+          Daily learning: {s.learner.note || s.learner.last?.result || "waiting for the first run"}
+          {s.learner.last && <> Last run {new Date(s.learner.last.at).toLocaleString()}.</>}
+          {s.learner.next > 0 && <> Next {new Date(s.learner.next).toLocaleString()}.</>}
+        </p>
+      )}
       {s?.busy && <p className="settings-hint">{s.busy}…</p>}
       {s?.error && <p className="settings-hint error">{s.error}</p>}
       {s?.examples && (

@@ -62,7 +62,7 @@ gguf-run)
   ;;
 all)
   # What the app's "Train your own model" runs: every step in order, in the background, into all.log.
-  # Running it again after a preemption resumes; new chats.jsonl data starts the training over.
+  # Running it again after a preemption resumes; new chats.jsonl data trains again, continuing from the previous adapter (prev/).
   if [ -f all.pid ] && kill -0 "$(cat all.pid)" 2>/dev/null; then echo "already running"; exit 0; fi
   nohup bash $0 all-run > all.log 2>&1 &
   echo $! > all.pid
@@ -73,10 +73,14 @@ all-run)
   sum=$(sha256sum chats.jsonl | cut -c1-64)
   # A finished run from the manual train step has no data record. Hours of GPU time: adopt it, don't delete it.
   [ -f out/.data ] || [ ! -d out/final ] || echo "$sum" > out/.data
-  [ "$(cat out/.data 2>/dev/null)" = "$sum" ] || rm -rf out merged
+  # New data: keep the finished adapter as prev/ so train.py continues from it instead of starting over.
+  if [ "$(cat out/.data 2>/dev/null)" != "$sum" ]; then
+    [ ! -d out/final ] || { rm -rf prev; mv out/final prev; }
+    rm -rf out merged
+  fi
   mkdir -p out && echo "$sum" > out/.data
   echo "STAGE setup"; bash $0 setup
-  echo "STAGE train"; . venv/bin/activate; [ -d out/final ] || python train.py chats.jsonl base out
+  echo "STAGE train"; . venv/bin/activate; [ -d out/final ] || python train.py chats.jsonl base out $([ -d prev ] && echo prev || true)
   echo "STAGE merge"; [ -f merged/.done ] || bash $0 merge-run
   echo "STAGE convert"; bash $0 gguf-run
   echo "STAGE done"
