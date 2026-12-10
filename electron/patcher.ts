@@ -7,7 +7,7 @@ import path from "node:path";
 import { app } from "electron";
 import { downloadReleaseAssets, run } from "./features";
 import { writeJsonAtomic } from "./jsonStore";
-import { installerFor, isNewerVersion, isReleaseTag, oneAtATime, patchRefusal, patchShell, type PatchManifest } from "./pureFeatures";
+import { installerFor, isNewerVersion, isReleaseTag, oneAtATime, patchRefusal, patchShell, runningVersion as runningPatchVersion, type PatchManifest } from "./pureFeatures";
 import { extractTarGzMember } from "./tarMember";
 
 // Code updates without a full install. A patch is built in its own folder under resources/app/patches and checked
@@ -40,6 +40,11 @@ async function readState(): Promise<PatchState> {
 // The installer's version is older once a patch is applied; update checks must compare against the patched one.
 export async function installedVersion(): Promise<string> {
   return (await readState()).version ?? app.getVersion();
+}
+
+// The version that is running now, which is not the staged one until the app restarts into it.
+export async function runningVersion(): Promise<string> {
+  return runningPatchVersion(await readState(), app.getVersion());
 }
 
 function readyNote(version: string): PatchResult {

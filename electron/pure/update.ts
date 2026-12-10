@@ -9,7 +9,19 @@ function versionParts(v: string): number[] {
 export function isNewerVersion(a: string, b: string): boolean {
   const [x, y] = [versionParts(a), versionParts(b)];
   for (let i = 0; i < 3; i += 1) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
+  return buildNumber(a) > buildNumber(b);
+}
+
+// Local patch builds are 0.1.88-6; a plain release tag counts as build 0, so a tag never looks newer than a build of itself.
+function buildNumber(v: string): number {
+  return Number(/^v?\d+\.\d+\.\d+-(\d+)$/.exec(v)?.[1] ?? 0);
+}
+
+// The version the app is running now. A patch staged for the next start has not run yet, so the one before it is still running.
+// shortcut: with no earlier patch this falls back to the base app version, which has no -N build number.
+export function runningVersion(state: { version?: string | null; previous?: string | null; trial?: boolean; tried?: boolean }, base: string): string {
+  if (state.trial && !state.tried) return state.previous ?? base;
+  return state.version ?? base;
 }
 
 // Plain v1.2.3 only: patch manifests carry a plain version. Beta is the prerelease flag on the GitHub release.

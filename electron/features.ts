@@ -474,7 +474,7 @@ export async function downloadReleaseAssets(tag: string, dir: string, names: str
 }
 
 export async function checkForUpdate(): Promise<{ current: string; latest: string | null; url: string | null; note: string }> {
-  const current = await (await import("./patcher")).installedVersion();
+  const current = await (await import("./patcher")).runningVersion();
   const note = "Installers are not code-signed. A signed setup needs a certificate, which this project does not have.";
   const token = await githubToken();
   if (token) {

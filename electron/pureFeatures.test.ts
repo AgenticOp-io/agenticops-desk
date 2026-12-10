@@ -979,8 +979,16 @@ test("a patch must be newer, match this install and stay in its folder", async (
   const { isNewerVersion, patchRefusal, patchShell } = await import("./pureFeatures.ts");
   assert.equal(isNewerVersion("v0.1.10", "0.1.9"), true);
   assert.equal(isNewerVersion("0.1.6", "0.1.6"), false);
+  assert.equal(isNewerVersion("0.1.88-6", "0.1.88-5"), true);
+  assert.equal(isNewerVersion("v0.1.88", "0.1.88-6"), false);
+  assert.equal(isNewerVersion("0.1.88-6", "0.1.88-6"), false);
   assert.equal(isNewerVersion("0.1.5", "0.2.0"), false);
   assert.equal(isNewerVersion("0.1.19-beta", "0.1.18"), true);
+  const { runningVersion } = await import("./pureFeatures.ts");
+  assert.equal(runningVersion({ version: "0.1.88-6", previous: "0.1.88-5", trial: true, tried: false }, "0.1.88"), "0.1.88-5");
+  assert.equal(runningVersion({ version: "0.1.88-6", previous: null, trial: true, tried: false }, "0.1.88"), "0.1.88");
+  assert.equal(runningVersion({ version: "0.1.88-6", previous: "0.1.88-5", trial: true, tried: true }, "0.1.88"), "0.1.88-6");
+  assert.equal(runningVersion({ version: null }, "0.1.88"), "0.1.88");
   const shell = patchShell("36.9.5", { sdk: "1" });
   const here = { current: "0.1.6", shell, bad: [] as string[] };
   const main = { path: "dist-electron/main.js", sha256: "a".repeat(64) };
