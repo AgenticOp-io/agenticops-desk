@@ -107,8 +107,9 @@ contextBridge.exposeInMainWorld("desk", {
     ipcRenderer.invoke("thread:save", chatId, messages, entered) as Promise<void>,
   probeClaude: () =>
     ipcRenderer.invoke("claude:probe") as Promise<{ found: boolean; path: string; bundled: boolean }>,
-  authStatus: () =>
-    ipcRenderer.invoke("claude:auth") as Promise<{ ok: boolean; raw: string }>,
+  authStatus: (account?: string) =>
+    ipcRenderer.invoke("claude:auth", account) as Promise<{ ok: boolean; email: string; org: string }>,
+  removeClaudeAccount: (name: string) => ipcRenderer.invoke("claude:accountRemove", name),
   runClaude: (payload: {
     prompt: string;
     resume?: boolean;
@@ -124,7 +125,7 @@ contextBridge.exposeInMainWorld("desk", {
     ipcRenderer.invoke("claude:models") as Promise<
       Array<{ value: string; displayName: string; description?: string; group?: string }>
     >,
-  signIn: () => ipcRenderer.invoke("claude:login") as Promise<boolean>,
+  signIn: (account?: string) => ipcRenderer.invoke("claude:login", account) as Promise<boolean>,
   quickEdit: (req: unknown) => ipcRenderer.invoke("edit:quick", req),
   completeAt: (req: unknown) => ipcRenderer.invoke("edit:complete", req),
   listPlugins: (refresh?: boolean) => ipcRenderer.invoke("plugins:list", refresh),

@@ -50,6 +50,8 @@ export type UiPrefs = {
   // Never start the Claude Code engine; runs go to the Claude API with the saved key.
   claudeCodeOff?: boolean;
   crashLogsOff?: boolean;
+  claudeAccounts?: string[];
+  claudeAccount?: string;
 };
 
 export type PanelKey = "chats" | "files" | "inbox" | "status" | "help" | "settings";

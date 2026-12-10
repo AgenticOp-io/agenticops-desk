@@ -14,6 +14,9 @@ import { chooseLearned } from "../modelLearn";
 import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude } from "../claude";
 import { deleteChat, patchChat, searchMessages } from "../library";
 import { ensureClaudeBinary } from "../claudeBinary";
+import { accountEnv, configInfo, removeAccountDir } from "../claudeAccounts";
+import { accountInfo, validAccountName } from "../pure/accounts";
+import { loadSettings, patchSettings } from "../settings";
 import { createWorktree, mergeWorktree, removeWorktree, worktreeFor } from "../worktrees";
 import { removeChatWatches } from "../watch";
 import { runFolder } from "./workspace";
@@ -42,6 +45,13 @@ export function startRun(model: string, run: AutoPayload) {
 }
 
 export function registerClaudeIpc() {
+  // Deletes the account's config dir (its login). Adding and picking an account go through settings.
+  ipcMain.handle("claude:accountRemove", async (_e, name: string) => {
+    const s = await loadSettings();
+    if (!validAccountName(name)) return s;
+    removeAccountDir(name);
+    return patchSettings({ claudeAccounts: (s.claudeAccounts ?? []).filter((n) => n !== name), ...(s.claudeAccount === name ? { claudeAccount: "" } : {}) });
+  });
   ipcMain.handle("claude:probe", (e) =>
     probeClaude((text) => {
       if (!e.sender.isDestroyed()) e.sender.send("claude:setup", text);
@@ -49,7 +59,8 @@ export function registerClaudeIpc() {
   );
 
   // Opens a terminal running Claude Code's own sign-in, which finishes in the browser.
-  ipcMain.handle("claude:login", async () => {
+  ipcMain.handle("claude:login", async (_e, account?: string) => {
+    const accEnv = await accountEnv(account);
     const exe = (await ensureClaudeBinary().catch(() => null)) ?? findClaudeCli();
     let cmd: string;
     let args: string[];
@@ -57,7 +68,8 @@ export function registerClaudeIpc() {
       cmd = process.env.ComSpec || "cmd.exe";
       args = ["/d", "/c", "start", "Claude sign-in", exe, "auth", "login"];
     } else if (process.platform === "darwin") {
-      const line = `'${exe.replace(/'/g, `'\\''`)}' auth login`;
+      const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+      const line = `${accEnv.CLAUDE_CONFIG_DIR ? `CLAUDE_CONFIG_DIR=${q(accEnv.CLAUDE_CONFIG_DIR)} ` : ""}${q(exe)} auth login`;
       cmd = "osascript";
       args = ["-e", `tell application "Terminal" to do script ${JSON.stringify(line)}`, "-e", 'tell application "Terminal" to activate'];
     } else {
@@ -74,19 +86,21 @@ export function registerClaudeIpc() {
       cmd = term[0];
       args = [term[1], exe, "auth", "login"];
     }
-    const child = spawn(cmd, args, { detached: true, windowsHide: false, stdio: "ignore" });
+    const child = spawn(cmd, args, { detached: true, windowsHide: false, stdio: "ignore", env: { ...process.env, ...accEnv } });
     child.on("error", () => {});
     child.unref();
     return true;
   });
 
-  ipcMain.handle("claude:auth", async () => {
+  ipcMain.handle("claude:auth", async (_e, account?: string) => {
+    const name = account ?? (await loadSettings()).claudeAccount;
+    const accEnv = await accountEnv(name);
     const cli = (await ensureClaudeBinary().catch(() => null)) ?? findClaudeCli();
     // Only a Windows .cmd shim needs cmd.exe; real binaries (claude.exe, or claude on macOS/Linux) run directly.
     const viaCmd = process.platform === "win32" && !cli.toLowerCase().endsWith(".exe");
     const cmd = viaCmd ? process.env.ComSpec || "cmd.exe" : cli;
     const args = viaCmd ? ["/d", "/s", "/c", `"${cli}" auth status`] : ["auth", "status"];
-    return await new Promise<{ ok: boolean; raw: string }>((resolve) => {
+    return await new Promise<{ ok: boolean; email: string; org: string }>((resolve) => {
       try {
         execFile(
           cmd,
@@ -95,15 +109,19 @@ export function registerClaudeIpc() {
             windowsHide: true,
             timeout: 15000,
             shell: false,
+            env: { ...process.env, ...accEnv },
             windowsVerbatimArguments: cmd.toLowerCase().endsWith("cmd.exe"),
           },
           (err, stdout, stderr) => {
             const raw = `${stdout ?? ""}${stderr ?? ""}`.trim();
-            resolve({ ok: !err && /"loggedIn"\s*:\s*true/.test(raw), raw });
+            const ok = !err && /"loggedIn"\s*:\s*true/.test(raw);
+            const a = ok ? accountInfo(raw) : { email: "", org: "" };
+            const c = ok && !a.email ? configInfo(name) : a;
+            resolve({ ok, email: a.email || c.email, org: a.org || c.org });
           },
         );
       } catch {
-        resolve({ ok: false, raw: "" });
+        resolve({ ok: false, email: "", org: "" });
       }
     });
   });

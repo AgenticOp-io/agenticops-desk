@@ -1,5 +1,6 @@
 import { PopOut, type Look } from "./PopOut";
 import { PrivacySettings } from "./PrivacySettings";
+import { ClaudeAccounts } from "./ClaudeAccounts";
 import { SavedLogins } from "./SavedLogins";
 import { SyncSettings } from "./SyncSettings";
 import { ChatStorage } from "./ChatStorage";
@@ -294,33 +295,8 @@ export function SettingsWindow({ look, popped, settingsSection, setSettingsSecti
                     {" · "}
                     {authOk === null ? "checking sign-in…" : authOk ? "signed in" : "not signed in"}
                   </span>
-                  <span className="grow" />
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      void window.desk.signIn().then((opened) =>
-                        setStatus(
-                          opened
-                            ? "Finish signing in in the window that opened, then come back here."
-                            : "No terminal app found. Run \"claude auth login\" in a terminal, then press Check.",
-                        ),
-                      );
-                    }}
-                  >
-                    {authOk ? "Sign in again" : "Sign in"}
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={() =>
-                      void window.desk.authStatus().then((a) => {
-                        setAuthOk(a.ok);
-                        setStatus(a.ok ? "Claude Code signed in" : "Not signed in yet");
-                      })
-                    }
-                  >
-                    Check
-                  </button>
                 </div>
+                <ClaudeAccounts prefs={prefs} patchPrefs={patchPrefs} setPrefs={setPrefs} setStatus={setStatus} setAuthOk={setAuthOk} />
                 <label className="settings-check">
                   <input
                     type="checkbox"

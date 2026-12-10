@@ -213,7 +213,7 @@ declare global {
       onFirstRun: (cb: (s: { text: string; failed: boolean }) => void) => () => void;
       retryFirstRun: () => Promise<void>;
       onSetup: (cb: (text: string) => void) => () => void;
-      signIn: () => Promise<boolean>;
+      signIn: (account?: string) => Promise<boolean>;
       completeAt: (req: { model: string; file: string; language: string; before: string; after: string }) => Promise<string>;
       quickEdit: (req: {
         file: string;
@@ -249,7 +249,8 @@ declare global {
       localModelStatus: () => Promise<{ running: boolean; text: string; ok?: boolean }>;
       setupLocalModel: () => Promise<{ running: boolean; text: string; ok?: boolean }>;
       onLocalModel: (cb: (s: { running: boolean; text: string; ok?: boolean }) => void) => () => void;
-      authStatus: () => Promise<{ ok: boolean; raw: string }>;
+      authStatus: (account?: string) => Promise<{ ok: boolean; email: string; org: string }>;
+      removeClaudeAccount: (name: string) => Promise<import("./prefs").UiPrefs>;
       runClaude: (payload: {
         prompt: string;
         resume?: boolean;
