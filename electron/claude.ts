@@ -12,7 +12,7 @@ import { readerContext } from "./memoryReader";
 import { imagesToText } from "./imageVision";
 import { generateLocally } from "./localModel";
 import { noteLearned } from "./modelLearn";
-import { cliPromptEnv, commandDetachedForGui, COMPACT_REREAD, contextTokens, modelTier, gateCommand, gateExit, percentUsed, RESUME_TTL_MS, shouldHandOff, shrinkGatherResult, turnIsOver } from "./pureFeatures";
+import { cliPromptEnv, GUIDE_PRIORITY, commandDetachedForGui, COMPACT_REREAD, contextTokens, modelTier, gateCommand, gateExit, percentUsed, RESUME_TTL_MS, shouldHandOff, shrinkGatherResult, turnIsOver } from "./pureFeatures";
 import { worstWindow } from "./usageLog";
 import { ordersPrompt, protectedBy, runChecks, runOrders } from "./orders";
 import { secondOpinion } from "./review";
@@ -376,7 +376,7 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
 
 
 // One user turn with images. A string prompt cannot carry images, so the SDK gets a one-message stream.
-function userTurn(text: string, images?: ImageAttachment[], priority?: "next"): SDKUserMessage {
+function userTurn(text: string, images?: ImageAttachment[], priority?: typeof GUIDE_PRIORITY): SDKUserMessage {
   const blocks = [
     ...(images ?? []).map((img) => ({
       type: "image" as const,
@@ -649,7 +649,7 @@ export function runClaude(opts: RunOptions) {
           chatId,
         });
       };
-      if (inbox && session.inbox === inbox && inbox.push(userTurn(guidePrompt(seen.prompt), seen.images, "next"))) {
+      if (inbox && session.inbox === inbox && inbox.push(userTurn(guidePrompt(seen.prompt), seen.images, GUIDE_PRIORITY))) {
         follow();
         return;
       }
@@ -742,7 +742,7 @@ session.finalText = "";
   const begin = (text: string, hidden: number, images?: ImageAttachment[]) => {
     session.inbox = inbox;
     inbox.push(userTurn(text, images));
-    for (const e of session.early ?? []) inbox.push(userTurn(guidePrompt(e.prompt), e.images, "next"));
+    for (const e of session.early ?? []) inbox.push(userTurn(guidePrompt(e.prompt), e.images, GUIDE_PRIORITY));
     session.early = undefined;
     send(opts.win, {
       kind: "status",
@@ -1101,7 +1101,7 @@ session.finalText = "";
       session.inbox = next.inbox;
       next.inbox.push(userTurn(packet));
       // Guides sent while the packet was being built found no inbox and were held; deliver them now, not after the run.
-      for (const e of session.early ?? []) next.inbox.push(userTurn(guidePrompt(e.prompt), e.images, "next"));
+      for (const e of session.early ?? []) next.inbox.push(userTurn(guidePrompt(e.prompt), e.images, GUIDE_PRIORITY));
       session.early = undefined;
       }
     } catch (err) {

@@ -1386,3 +1386,8 @@ test("a manager's model pick is pinned unless it is empty, default or auto", asy
   assert.equal(isPinnedPick("claude-opus-5-5", false), false);
   for (const m of ["", " ", "default", "auto"]) assert.equal(isPinnedPick(m, true), false);
 });
+
+test("a guide never uses the priority that cuts a running tool", async () => {
+  const { GUIDE_PRIORITY } = await import("./pureFeatures.ts");
+  assert.equal(GUIDE_PRIORITY, "next");
+});
