@@ -49,3 +49,17 @@ export function groupDesks(files: StatusFile[], now: number): Desk[] {
     })
     .sort((a, b) => Number(a.offline) - Number(b.offline) || a.computer.localeCompare(b.computer));
 }
+
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+// Paired repos first (nothing that works today drops out), then any repo a desk reports that isn't there yet.
+export function mergeRepos(paired: string[], files: StatusFile[]): string[] {
+  const seen = new Set<string>();
+  for (const r of [...paired, ...files.flatMap((f) => f.agents.map((a) => a.repo ?? ""))]) if (REPO.test(r) && !r.split("/").some((p) => /^\.+$/.test(p))) seen.add(r);
+  return [...seen];
+}
+
+// Starred first; the rest keep their order (Array.sort is stable).
+export function sortStarred<T>(items: T[], id: (t: T) => string, stars: string[]): T[] {
+  const s = new Set(stars);
+  return [...items].sort((a, b) => Number(s.has(id(b))) - Number(s.has(id(a))));
+}

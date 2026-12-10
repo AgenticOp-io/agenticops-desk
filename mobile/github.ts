@@ -1,6 +1,6 @@
 import type { TranscriptMsg } from "../src/transcript";
 import { secret } from "./secrets.ts"; // .ts so node's test runner can load it (mobile/github.test.ts)
-import { parseStatus, type StatusFile } from "./status.ts";
+import { mergeRepos, parseStatus, type StatusFile } from "./status.ts";
 
 // The phone's only link to the desk: GitHub. Sign-in is GitHub's device flow (the user approves on github.com; no token is
 // typed). Each project's desk-chats branch (written by syncProjectBranches in electron/deskSync.ts) holds chats.json,
@@ -118,7 +118,8 @@ export async function api(path: string, init: RequestInit = {}, accept = "applic
 export async function projectRepos(): Promise<Array<{ repo: string; head: string }>> {
   const out: Array<{ repo: string; head: string }> = [];
   // Paired from the desk's QR: the repos the desk works on are the list; no scan of the whole account.
-  const listed = (localStorage.getItem("gh.repos") ?? "").split(" ").filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r));
+  // Projects from the desks' status.json join the paired ones, so a new project needs no new scan.
+  const listed = mergeRepos((localStorage.getItem("gh.repos") ?? "").split(" "), await loadStatuses().catch(() => []));
   if (listed.length) {
     for (const repo of listed) {
       const res = await api(`/repos/${repo}/git/ref/heads/${BRANCH}`);
@@ -318,4 +319,20 @@ export async function loadStatuses(): Promise<StatusFile[]> {
 export async function loadOneProject(repo: string): Promise<Project> {
   const res = await api(`/repos/${repo}/git/ref/heads/${BRANCH}`);
   return loadProject(repo, res.ok ? ((await res.json()) as { object: { sha: string } }).object.sha : "");
+}
+
+// Starred project ids (repo "owner/name"), kept on the phone. The closed-app alerts read this too.
+export function starredProjects(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem("stars") ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+export function toggleStar(repo: string): string[] {
+  const s = starredProjects();
+  const next = s.includes(repo) ? s.filter((r) => r !== repo) : [...s, repo];
+  localStorage.setItem("stars", JSON.stringify(next));
+  return next;
 }

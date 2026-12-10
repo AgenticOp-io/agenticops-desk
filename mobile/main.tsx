@@ -12,7 +12,7 @@ import { Conversation } from "../src/Conversation";
 import { ChatMarkdown } from "../src/ChatMarkdown";
 import jsQR from "jsqr";
 import { DeskWatch, loadSecrets, native, secret } from "./secrets";
-import { groupDesks, type Desk } from "./status";
+import { groupDesks, sortStarred, type Desk } from "./status";
 import { credential, runAgent, type AgentMsg } from "./agent";
 import { CloudJobs, hasCloud, startCloudJob } from "./cloud";
 import {
@@ -23,6 +23,8 @@ import {
   finishSignIn,
   isRunning,
   loadOneProject,
+  starredProjects,
+  toggleStar,
   loadProject,
   loadStatuses,
   loadThread,
@@ -320,6 +322,7 @@ function SendView({ projects, send }: { projects: Project[]; send: (repo: string
   const [to, setTo] = useState<Target>((localStorage.getItem("phone.to") as Target) ?? "desk");
   const [repo, setRepo] = useState(localStorage.getItem("phone.agentRepo") ?? "");
   const [sent, setSent] = useState("");
+  const [stars, setStars] = useState(starredProjects);
   const target = targets.some(([t]) => t === to) ? to : "desk";
   const project = projects.find((p) => p.repo === repo);
   return (
@@ -335,8 +338,9 @@ function SendView({ projects, send }: { projects: Project[]; send: (repo: string
       )}
       <select className="m-search" value={repo} onChange={(e) => (setRepo(e.target.value), localStorage.setItem("phone.agentRepo", e.target.value))}>
         <option value="">{target === "cloud" ? "No project" : "Choose a project"}</option>
-        {projects.map((p) => <option key={p.repo} value={p.repo}>{p.name}</option>)}
+        {sortStarred(projects, (p) => p.repo, stars).map((p) => <option key={p.repo} value={p.repo}>{stars.includes(p.repo) ? "★ " : ""}{p.name}</option>)}
       </select>
+      {project && <button className="m-muted" aria-pressed={stars.includes(repo)} onClick={() => setStars(toggleStar(repo))}>{stars.includes(repo) ? "★ Starred" : "☆ Star this project"}</button>}
       {target === "ai" ? (
         project ? <AgentView key={repo} repo={repo} /> : <p className="m-muted m-pad">Pick a project to ask the AI about.</p>
       ) : (
