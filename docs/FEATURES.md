@@ -47,7 +47,7 @@ Stuck? **F1** opens Help, and **Ctrl+Shift+P** searches every action.
 - **Title bar:** shows the running version and the commit it was built from, for example `AgenticOps Desk v0.1.78 (94dafd4a)`, so you can tell which build is running versus what is in the repo. A build made without git shows `dev`. Agents see the same line in their system prompt.
 - **Left side:** projects and chats, or the folder tree.
 - **Right side:** the conversation and message box. **Code** (under the message box) opens the Code window.
-- **Pinned above the message box:** a **Terminal** button that lists the shell commands the agent is running in this chat (background ones included, tailed from their output file) plus the project shell. It defaults to the one running now; with none running it says so and shows the last command and its output. A foreground command's output appears when it finishes, not line by line.
+- **Pinned above the message box:** a **Terminal** button that lists the shell commands the agent is running in this chat (background ones included, tailed from their output file) plus the project shell. It defaults to the one running now; with none running it says so and shows the last command and its output. A foreground command is shown line by line while it runs (Bash and PowerShell; PowerShell logs normal output only, not errors or warnings).
 - **Under the message box:** Terminal, Git and Preview. **Canvas** opens in its own window, **Status** shows the chat briefing, and **Open work** lists what the project still has open.
 
 There is no status bar. Sign-in state and the agent engine's state are in **Settings → Engine & sign-in**. If you are signed out, sending a message shows the error in the chat.

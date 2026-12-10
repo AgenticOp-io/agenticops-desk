@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { termResult, termRuns, termStart } from "./termRuns.ts";
+import { existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { teeCommand, termAppend, termLive, termResult, termRuns, termStart } from "./termRuns.ts";
 
 test("shell tool calls become terminal entries", () => {
   termStart("c1", "a", "Bash", { command: "ping -n 20 127.0.0.1" });
@@ -18,4 +21,26 @@ test("background run stays running and finds its output file", () => {
   const r = termRuns("c2")[0];
   assert.equal(r.status, "running");
   assert.equal(r.outFile, "C:\\tmp\\tasks\\b1.output");
+});
+
+test("teeCommand keeps the command intact and quotes the log path", () => {
+  const S = String.fromCharCode(92); // a backslash
+  const b = teeCommand("Bash", "echo hi", `C:${S}d${S}it's.log`)!;
+  assert.equal(b, `exec > >(tee -a 'C:/d/it'${S}''s.log') 2>&1\necho hi`);
+  const p = teeCommand("PowerShell", "Get-Date", "C:/d/it's.log")!;
+  assert.equal(p, ". {\nGet-Date\n} | Tee-Object -FilePath 'C:/d/it''s.log' -Append");
+  assert.equal(teeCommand("PowerShell", "param($x)\n$x", "f"), null);
+});
+
+test("foreground output grows while running (Direct) and the log is removed at the end", () => {
+  const f = join(tmpdir(), "termtest.log");
+  writeFileSync(f, "x");
+  termStart("c3", "d", "Bash", { command: "loop" });
+  termLive("c3", "d", f);
+  termAppend("c3", "d", "line1\n");
+  assert.equal(termRuns("c3")[0].output, "line1\n");
+  termResult("c3", "d", "line1\nline2\n", false);
+  assert.equal(existsSync(f), false);
+  termAppend("c3", "d", "late");
+  assert.equal(termRuns("c3")[0].output, "line1\nline2\n");
 });

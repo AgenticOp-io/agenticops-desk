@@ -50,7 +50,7 @@ import { healHistory } from "./healHistory";
 import { writeJsonAtomicSync, writeTextAtomicSync } from "./jsonStore";
 import { loadSettings } from "./settings";
 import { recordUsage } from "./usageLog";
-import { termResult, termStart } from "./pure/termRuns";
+import { termAppend, termResult, termStart } from "./pure/termRuns";
 
 // The Direct engine: AgenticOps Desk's own agent loop, talking straight to a model API instead of Claude Code.
 // It reuses the chat session for approvals, folder trust, change snapshots and stop handling.
@@ -245,7 +245,7 @@ async function orderFeedback(ctx: Ctx): Promise<string | null> {
   );
 }
 
-function runShell(ctx: Ctx, command: string, timeoutSec: number): Promise<string> {
+function runShell(ctx: Ctx, command: string, timeoutSec: number, id?: string): Promise<string> {
   return new Promise((resolve) => {
     const { exe, args } = shellCommand(commandDetachedForGui("PowerShell", command) ?? command);
     const child = spawn(exe, args, {
@@ -259,7 +259,9 @@ function runShell(ctx: Ctx, command: string, timeoutSec: number): Promise<string
     });
     let out = "";
     const add = (d: Buffer) => {
-      out += d.toString("utf8");
+      const s = d.toString("utf8");
+      if (id) termAppend(ctx.chatId, id, s);
+      out += s;
       if (out.length > OUTPUT_LIMIT * 2) out = out.slice(-OUTPUT_LIMIT * 2);
     };
     child.stdout.on("data", add);
@@ -504,7 +506,7 @@ async function runTool(ctx: Ctx, name: string, input: Record<string, unknown>, i
       const refused = await approveLogins(ctx.win, ctx.chatId, ctx.session, SHELL_NAME, command, ctx.signal, id);
       if (refused) return { text: refused, error: true };
       const timeout = Math.min(600, Math.max(5, Number(input.timeout_seconds) || 120));
-      return { text: await runShell(ctx, fillCredentials(command, SHELL_NAME), timeout) };
+      return { text: await runShell(ctx, fillCredentials(command, SHELL_NAME), timeout, id) };
     }
     return { text: `Unknown tool ${name}`, error: true };
   } catch (err) {

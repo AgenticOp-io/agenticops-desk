@@ -142,8 +142,9 @@ export function registerFilesIpc() {
   ipcMain.handle("term:runs", async (_e, chatId: string) =>
     Promise.all(
       termRuns(String(chatId)).map(async (r) => {
-        if (!r.outFile) return r;
-        const tail = await fs.readFile(r.outFile, "utf8").catch(() => "");
+        const file = r.outFile ?? r.liveFile;
+        if (!file) return r;
+        const tail = await fs.readFile(file, "utf8").catch(() => "");
         return tail ? { ...r, output: tail.slice(-20_000) } : r;
       }),
     ),
