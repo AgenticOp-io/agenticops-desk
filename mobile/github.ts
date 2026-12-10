@@ -1,6 +1,6 @@
 import type { TranscriptMsg } from "../src/transcript";
 import { secret } from "./secrets.ts"; // .ts so node's test runner can load it (mobile/github.test.ts)
-import { mergeRepos, parseStatus, type StatusFile } from "./status.ts";
+import { DESK_SYNC, deskSyncProjects, deskSyncRepoOf, mergeRepos, parseStatus, scopeToProject, type StatusFile, type Store } from "./status.ts";
 
 // The phone's only link to the desk: GitHub. Sign-in is GitHub's device flow (the user approves on github.com; no token is
 // typed). Each project's desk-chats branch (written by syncProjectBranches in electron/deskSync.ts) holds chats.json,
@@ -115,12 +115,23 @@ export async function api(path: string, init: RequestInit = {}, accept = "applic
 }
 
 // Every repository the account can reach that has a desk-chats branch, with that branch's head (unchanged head = nothing new).
-export async function projectRepos(): Promise<Array<{ repo: string; head: string }>> {
-  const out: Array<{ repo: string; head: string }> = [];
+export async function projectRepos(): Promise<Array<{ repo: string; head: string; store?: Store }>> {
+  const out: Array<{ repo: string; head: string; store?: Store }> = [];
   const paired = (localStorage.getItem("gh.repos") ?? "").split(" ").filter(Boolean);
-  const listed = mergeRepos(paired, await loadStatuses().catch(() => []));
+  const statuses = await loadStatuses().catch(() => []);
+  const listed = mergeRepos(paired, statuses);
+  const inSync = deskSyncProjects(statuses);
+  let syncHead: string | undefined;
   const add = async (repos: string[]) => {
     for (const repo of repos) {
+      const projectId = inSync.get(repo);
+      if (projectId) {
+        // Public repo: its chats are in desk-sync, never on the repo's own branch.
+        const store: Store = { repo: deskSyncRepoOf(session.login()), branch: DESK_SYNC.branch, projectId };
+        syncHead ??= await refHead(store.repo, store.branch);
+        out.push({ repo, head: syncHead, store });
+        continue;
+      }
       const res = await api(`/repos/${repo}/git/ref/heads/${BRANCH}`);
       // The desk controls this list, so a repo with no desk-chats branch yet still shows (empty, head "").
       if (res.ok) out.push({ repo, head: ((await res.json()) as { object: { sha: string } }).object.sha });
@@ -165,28 +176,36 @@ export type Job = { chat: string; ev: "start" | "end"; at: number; host: string 
 export type Question = { question: string; header?: string; multiSelect?: boolean; options: Array<{ label: string; description?: string }> };
 export type Approval = { chat: string; request: string; summary: string; detail: string; host: string; tool?: string; questions?: Question[] };
 export type Answer = { request: string; allow: boolean; answers?: Record<string, string> };
-export type Project = { repo: string; head: string; name: string; projectId?: string; chats: Chat[]; jobs: Job[]; inbox: string[]; approvals: Approval[] };
+export type Project = { repo: string; head: string; name: string; projectId?: string; store?: Store; chats: Chat[]; jobs: Job[]; inbox: string[]; approvals: Approval[] };
 
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/;
 
-export async function readFile(repo: string, file: string): Promise<string | null> {
-  const res = await api(`/repos/${repo}/contents/${file}?ref=${BRANCH}`, {}, "application/vnd.github.raw+json");
+async function refHead(repo: string, branch: string): Promise<string> {
+  const res = await api(`/repos/${repo}/git/ref/heads/${branch}`);
+  return res.ok ? ((await res.json()) as { object: { sha: string } }).object.sha : "";
+}
+
+export async function readFile(repo: string, file: string, branch = BRANCH): Promise<string | null> {
+  const res = await api(`/repos/${repo}/contents/${file}?ref=${branch}`, {}, "application/vnd.github.raw+json");
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`${repo}: GitHub said ${res.status}`);
   return res.text();
 }
 
-export async function loadProject(repo: string, head: string): Promise<Project> {
-  if (!head) return { repo, head, name: repo.split("/")[1], chats: [], jobs: [], inbox: [], approvals: [] };
-  const res = await api(`/repos/${repo}/git/trees/${head}?recursive=1`);
-  if (!res.ok) throw new Error(`${repo}: GitHub said ${res.status}`);
+// repo is the project's key; when its chats live in desk-sync, store says where the files are.
+export async function loadProject(repo: string, head: string, store?: Store): Promise<Project> {
+  const src = store ?? { repo, branch: BRANCH };
+  if (!head) return { repo, head, name: repo.split("/")[1], store, chats: [], jobs: [], inbox: [], approvals: [] };
+  const res = await api(`/repos/${src.repo}/git/trees/${head}?recursive=1`);
+  if (!res.ok) throw new Error(`${src.repo}: GitHub said ${res.status}`);
   const paths = ((await res.json()) as { tree: Array<{ path: string }> }).tree.map((t) => t.path);
-  const chats = (JSON.parse((await readFile(repo, "chats.json")) ?? "[]") as Chat[]).filter((c) => SAFE.test(c.id));
+  const read = (file: string) => readFile(src.repo, file, src.branch);
+  const chats = (JSON.parse((await read("chats.json")) ?? "[]") as Chat[]).filter((c) => SAFE.test(c.id));
   const jobs: Job[] = [];
   for (const p of paths) {
     const host = /^jobs\/([\w.-]+)\.jsonl$/.exec(p)?.[1];
     if (!host) continue;
-    for (const line of ((await readFile(repo, p)) ?? "").split("\n")) {
+    for (const line of ((await read(p)) ?? "").split("\n")) {
       try {
         if (line) jobs.push({ ...(JSON.parse(line) as Job), host });
       } catch {
@@ -199,20 +218,21 @@ export async function loadProject(repo: string, head: string): Promise<Project> 
     const host = /^approvals\/([\w.-]+)\.json$/.exec(p)?.[1];
     if (!host) continue;
     try {
-      for (const a of JSON.parse((await readFile(repo, p)) ?? "[]") as Approval[]) approvals.push({ ...a, host });
+      for (const a of JSON.parse((await read(p)) ?? "[]") as Approval[]) approvals.push({ ...a, host });
     } catch {
       /* a half-written file; skip it */
     }
   }
   const inbox = paths.flatMap((p) => /^inbox\/([\w-]+)\.json$/.exec(p)?.[1] ?? []);
-  const named = chats.find((c) => c.projectName);
-  return { repo, head, name: named?.projectName || repo.split("/")[1], projectId: named?.projectId, chats, jobs: jobs.sort((a, b) => b.at - a.at), inbox, approvals };
+  const scoped = src.projectId ? scopeToProject(chats, jobs, approvals, src.projectId) : { chats, jobs, approvals };
+  const named = scoped.chats.find((c) => c.projectName);
+  return { repo, head, name: named?.projectName || repo.split("/")[1], projectId: src.projectId ?? named?.projectId, store, chats: scoped.chats, jobs: scoped.jobs.sort((a, b) => b.at - a.at), inbox, approvals: scoped.approvals };
 }
 
 export type Msg = TranscriptMsg;
 
-export async function loadThread(repo: string, chatId: string): Promise<Msg[]> {
-  const raw = await readFile(repo, `threads/${chatId}.json`);
+export async function loadThread(project: Pick<Project, "repo" | "store">, chatId: string): Promise<Msg[]> {
+  const raw = await readFile(project.store?.repo ?? project.repo, `threads/${chatId}.json`, project.store?.branch);
   const list = raw ? (JSON.parse(raw) as unknown) : [];
   return Array.isArray(list) ? (list as Msg[]) : [];
 }
@@ -232,7 +252,8 @@ export async function sealForDesk(id: string, msg: Record<string, unknown>, sign
 }
 
 // One file per message, so two phones (or a phone and the desk) never edit the same file. The desktop runs it and deletes it.
-export async function sendMessage(repo: string, msg: { chat?: string; title?: string; text?: string; host?: string; approve?: Answer; stop?: boolean; image?: string }): Promise<string> {
+export async function sendMessage(project: Pick<Project, "repo" | "store">, msg: { chat?: string; project?: string; title?: string; text?: string; host?: string; approve?: Answer; stop?: boolean; image?: string }): Promise<string> {
+  const repo = project.store?.repo ?? project.repo;
   const sign = secret.get("phone.sign");
   if (!sign) throw new Error("This phone has no key for the desk. Scan the desk's code again (Settings).");
   const id = crypto.randomUUID();
@@ -240,7 +261,7 @@ export async function sendMessage(repo: string, msg: { chat?: string; title?: st
   const body = JSON.stringify({
     message: msg.approve ? "Answer from phone" : msg.stop ? "Stop from phone" : msg.chat ? "Message from phone" : "New chat from phone",
     content: base64(await sealForDesk(id, { ...msg, at: Date.now() }, sign)),
-    branch: BRANCH,
+    branch: project.store?.branch ?? BRANCH,
     // Same naming as the desktop's commits (deviceGitIdentity in electron/pureFeatures.ts): login-mobile, GitHub no-reply email.
     author: { name: `${login}-mobile`, email: `${session.id()}+${login}@users.noreply.github.com` },
   });
@@ -325,8 +346,12 @@ export async function loadStatuses(): Promise<StatusFile[]> {
 
 // One project's desk-chats, for opening a chat from the Agents screen without loading every project.
 export async function loadOneProject(repo: string): Promise<Project> {
-  const res = await api(`/repos/${repo}/git/ref/heads/${BRANCH}`);
-  return loadProject(repo, res.ok ? ((await res.json()) as { object: { sha: string } }).object.sha : "");
+  const projectId = deskSyncProjects(await loadStatuses().catch(() => [])).get(repo);
+  if (projectId) {
+    const store: Store = { repo: deskSyncRepoOf(session.login()), branch: DESK_SYNC.branch, projectId };
+    return loadProject(repo, await refHead(store.repo, store.branch), store);
+  }
+  return loadProject(repo, await refHead(repo, BRANCH));
 }
 
 // Starred project ids (repo "owner/name"), kept on the phone. The closed-app alerts read this too.

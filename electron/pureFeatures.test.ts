@@ -1337,6 +1337,11 @@ test("status feed: safe steps, pruning, write timing", async () => {
     { id: "4", name: "A again", remotes: ["git@github.com:me/a.git"] },
   ]);
   assert.deepEqual(sp, [{ id: "1", name: "A", repo: "me/a" }]);
+  assert.deepEqual(statusProjects([{ id: "1", name: "A", remotes: ["https://github.com/me/a.git"] }], new Set(["1"])), [{ id: "1", name: "A", repo: "me/a", chatsIn: "desk-sync" }]);
+  const { chatStoreOf, parsePhoneMessage } = await import("./pureFeatures.ts");
+  assert.deepEqual([chatStoreOf(undefined, false), chatStoreOf("x", false), chatStoreOf("x", true)], [null, "desk-sync", "branch"]);
+  assert.equal(parsePhoneMessage({ text: "hi", project: "p-1" })?.project, "p-1");
+  assert.equal(parsePhoneMessage({ text: "hi", project: "../x" })?.project, undefined);
   assert.deepEqual(buildStatus("pc", now, new Map(), () => ({ title: "", projectId: null, project: "", repo: null, model: "", managerId: null }), sp).projects, sp);
   assert.equal(nextWriteIn(now, null, now, false), 30 * 60_000);
   assert.equal(nextWriteIn(now, null, now - 29 * 60_000, false), 60_000);

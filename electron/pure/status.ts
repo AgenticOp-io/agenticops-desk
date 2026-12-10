@@ -25,15 +25,24 @@ export function repoOfRemote(remote: string | undefined): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-export type StatusProject = { id: string; name: string; repo: string };
+// chatsIn "desk-sync": the repo is public, so its chats live in the account's private desk-sync repo (not on its own desk-chats branch).
+export type StatusProject = { id: string; name: string; repo: string; chatsIn?: "desk-sync" };
+
+// Where a project's chats live. "branch" = its own private repo's desk-chats branch; "desk-sync" = the shared private repo
+// (public repo, host with no login, or privacy unknown); null = no remote at all, never published.
+export type ChatStore = "branch" | "desk-sync" | null;
+export function chatStoreOf(remote: string | undefined, isPrivate: boolean): ChatStore {
+  if (!remote) return null;
+  return isPrivate ? "branch" : "desk-sync";
+}
 
 // Every project with a GitHub remote, once per repo; a project with no remote is never listed (the phone must not see it).
-export function statusProjects(projects: Array<{ id: string; name: string; remotes: string[] }>): StatusProject[] {
+export function statusProjects(projects: Array<{ id: string; name: string; remotes: string[] }>, inDeskSync: ReadonlySet<string> = new Set()): StatusProject[] {
   const seen = new Set<string>();
   const out: StatusProject[] = [];
   for (const p of projects) {
     const repo = repoOfRemote(p.remotes.at(-1));
-    if (repo && !seen.has(repo)) (seen.add(repo), out.push({ id: p.id, name: p.name, repo }));
+    if (repo && !seen.has(repo)) (seen.add(repo), out.push({ id: p.id, name: p.name, repo, ...(inDeskSync.has(p.id) ? { chatsIn: "desk-sync" as const } : {}) }));
   }
   return out;
 }

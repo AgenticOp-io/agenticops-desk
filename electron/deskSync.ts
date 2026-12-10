@@ -35,6 +35,7 @@ import {
   mergeProjects,
   mergeThreads,
   oneAtATime,
+  chatStoreOf,
   openPhoneEnvelope,
   PHONE_MSG_MAX_AGE_MS,
   portablePrefs,
@@ -411,6 +412,12 @@ async function doSync(): Promise<SyncView> {
       await mergeThreadFiles(dir, shared, previous, deleted);
       await mergeMemory(slice);
       await writeSnapshot(dir, projects, shared, deleted, slice.merged);
+      // The phone's side of public projects: jobs, approvals and inbox, in the layout of a project's desk-chats branch.
+      const inSync = await deskSyncProjects(slice.projects);
+      const publicChats = slice.chats.filter((c) => c.projectId && inSync.has(c.projectId));
+      for (const id of inSync) if (THREAD_ID.test(id)) await flushJobs(id, dir);
+      await takeInbox(dir, publicChats);
+      await flushApprovals(dir, new Set(publicChats.map((c) => c.id)));
 
       const status = await runGit(dir, ["status", "--porcelain"]);
       if (!status.ok) return { error: status.output };
@@ -485,6 +492,13 @@ async function privateProjects(projects: Array<{ id: string; remotes: string[] }
 }
 
 // Where a project's chats live: its own repo's desk-chats branch when private, else the shared desk-sync repo (null remote).
+// Projects with a remote whose chats are not on their own repo (public, no usable login): they live in desk-sync, and so do
+// their phone inbox, approvals and job log. Projects with no remote are in neither place.
+export async function deskSyncProjects(projects: Array<{ id: string; remotes: string[] }>): Promise<Set<string>> {
+  const priv = await privateProjects(projects);
+  return new Set(projects.filter((p) => chatStoreOf(p.remotes.at(-1), priv.has(p.id)) === "desk-sync").map((p) => p.id));
+}
+
 export async function chatRepoOf(projectId: string): Promise<{ remote: string; branch: string } | null> {
   const project = (await exportLibrarySlice()).projects.find((p) => p.id === projectId);
   const remote = project?.remotes.at(-1);
@@ -670,7 +684,8 @@ async function takeInbox(dir: string, known: CursorChat[]) {
       const chat = msg.chat ? known.find((c) => c.id === msg.chat) : undefined;
       // A chat not on this computer before this sync waits a round, so the window has it before the message arrives.
       if (msg.chat && !chat) continue;
-      const template = [...known].sort((a, b) => (b.lastUsedAt ?? b.updatedAt ?? 0) - (a.lastUsedAt ?? a.updatedAt ?? 0))[0];
+      const own = msg.project ? known.filter((c) => c.projectId === msg.project) : known;
+      const template = [...own].sort((a, b) => (b.lastUsedAt ?? b.updatedAt ?? 0) - (a.lastUsedAt ?? a.updatedAt ?? 0))[0];
       if (!chat && !template) continue;
       const text = msg.image ? `${msg.text}
 
@@ -888,14 +903,17 @@ export function watchPhoneInbox() {
     void (async () => {
       const root = path.join(app.getPath("userData"), "project-sync");
       const dirs = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
-      for (const d of dirs) {
-        if (!d.isDirectory() || !THREAD_ID.test(d.name)) continue;
-        const dir = path.join(root, d.name);
+      // desk-sync (the public projects' inbox) is watched too, on its main branch.
+      const watched = [
+        ...dirs.filter((d) => d.isDirectory() && THREAD_ID.test(d.name)).map((d) => ({ dir: path.join(root, d.name), branch: CHAT_BRANCH })),
+        { dir: syncDir(), branch: "main" },
+      ];
+      for (const { dir, branch } of watched) {
         if (!existsSync(path.join(dir, ".git"))) continue;
-        const remote = await runGit(dir, ["ls-remote", "origin", `refs/heads/${CHAT_BRANCH}`], 20_000);
+        const remote = await runGit(dir, ["ls-remote", "origin", `refs/heads/${branch}`], 20_000);
         const tip = remote.ok ? remote.output.trim().split(/\s+/)[0] : "";
         if (!/^[0-9a-f]{40}$/.test(tip)) continue;
-        const known = (await runGit(dir, ["rev-parse", `refs/remotes/origin/${CHAT_BRANCH}`])).output.trim();
+        const known = (await runGit(dir, ["rev-parse", `refs/remotes/origin/${branch}`])).output.trim();
         const head = (await runGit(dir, ["rev-parse", "HEAD"])).output.trim();
         if (tip !== known && tip !== head) return void (await syncNow());
       }
