@@ -1312,3 +1312,25 @@ test("worker budget drops as the allowance fills", async () => {
   assert.deepEqual(pathsIn("Edit electron\\Team.ts and docs/FEATURES.md, then board.ts"), ["electron/team.ts", "docs/features.md", "board.ts"]);
   assert.deepEqual(claimOverlaps({ a: ["x.ts", "y.ts"], b: ["z.ts"], me: ["x.ts"] }, "me", ["x.ts", "z.ts"]), [{ id: "a", files: ["x.ts"] }, { id: "b", files: ["z.ts"] }]);
 });
+
+test("status feed: safe steps, pruning, write timing", async () => {
+  const { stepLabel, buildStatus, nextWriteIn, repoOfRemote } = await import("./pureFeatures.ts");
+  assert.equal(stepLabel("Running npm test --token=abc"), "Running a command");
+  assert.equal(stepLabel("Searching for password"), "Searching the project");
+  assert.equal(stepLabel("Editing electron/features.ts"), "Editing electron/features.ts");
+  assert.equal(stepLabel("mcp__x__y"), "Working");
+  assert.equal(repoOfRemote("https://github.com/me/app.git"), "me/app");
+  const now = 10_000_000;
+  const runs = new Map([
+    ["a", { state: "running" as const, step: "Reading a file", startedAt: now - 5000, endedAt: null }],
+    ["old", { state: "finished" as const, step: "", startedAt: 0, endedAt: now - 61 * 60_000 }],
+    ["new", { state: "finished" as const, step: "x", startedAt: 0, endedAt: now - 60_000 }],
+  ]);
+  const s = buildStatus("pc", now, runs, () => ({ title: "t", projectId: "p", project: "P", repo: null, model: "m", managerId: null }));
+  assert.deepEqual(s.agents.map((x) => x.chatId), ["a", "new"]);
+  assert.equal(s.agents[1].step, "");
+  assert.equal(nextWriteIn(now, null, now, false), null);
+  assert.equal(nextWriteIn(now, now - 3000, now - 1000, true), 7000);
+  assert.equal(nextWriteIn(now, null, now - 1000, true), 119_000);
+  assert.equal(nextWriteIn(now, now - 20_000, now, false), 0);
+});

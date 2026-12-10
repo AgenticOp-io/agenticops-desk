@@ -9,6 +9,7 @@ Technical reference for the phone app (Android and iPhone): what it is, how it p
 - [How it talks to the desk](#how-it-talks-to-the-desk)
 - [Signing in](#signing-in)
 - [The desk-chats branch](#the-desk-chats-branch)
+- [The status branch](#the-status-branch)
 - [Messages from the phone](#messages-from-the-phone)
 - [How the desk takes a phone message](#how-the-desk-takes-a-phone-message)
 - [Prompts on the phone](#prompts-on-the-phone)
@@ -119,6 +120,22 @@ Each private project repo has a `desk-chats` branch, written by `syncProjectBran
 The merge is the same as `desk-sync`: `mergeChats`, then `mergeThreadFiles`. If another computer pushed first, the desk takes its commit (`takeRemote`) and merges again, once. It never force-pushes.
 
 Job lines wait in `userData/project-sync/<project id>.jobs.jsonl` until the next branch sync appends them (`noteJobEvent`, `flushJobs`).
+
+## The status branch
+
+One list of every active agent on a desk, across all projects. The desk (`electron/statusFeed.ts`, pure part `electron/pure/status.ts`, push in `deskSync.ts` `pushStatus`) writes `status.json` to the branch `status/<computer>` of the user's private **desk-sync** repo. The branch holds one commit, force-pushed each time; only that desk writes it. Read it with a plain branch read (no server, no open port).
+
+```json
+{ "computer": "PC-NAME", "heartbeat": "2026-12-09T10:00:00.000Z",
+  "agents": [ { "chatId": "…", "title": "…", "projectId": "…", "project": "name", "repo": "owner/name or null",
+    "model": "…", "state": "running | waiting | finished", "step": "Editing features.ts",
+    "managerId": "chat id or null", "startedAt": "ISO", "endedAt": "ISO or null" } ] }
+```
+
+- `waiting` = blocked on a permission prompt or question; `step` then names it ("Edit app.ts"). `finished` agents have an empty `step` and stay for about an hour.
+- `step` is one of a fixed set of sentences (Reading/Editing/Writing a file, Running a command, Searching the project…). Never command text, search terms or file contents. Title and project name are scrubbed like synced threads.
+- Written about 10 s after any agent changes state, and every 2 minutes while any agent is running. Nothing is written when Sync is off or the desk-sync repo isn't on the desk. A failed push is logged and retried at the next heartbeat.
+- **Staleness:** a desk that crashed stops writing. If `heartbeat` is older than about 5 minutes, show its `running`/`waiting` agents as stale, not live.
 
 ## Messages from the phone
 
