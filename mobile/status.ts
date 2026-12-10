@@ -1,0 +1,51 @@
+// The Agents screen's logic: parse a desk's status.json (electron/pure/status.ts) and arrange it for display. No React, no network.
+export type StatusAgent = { chatId: string; title: string; projectId: string | null; project: string; repo: string | null; model: string; state: "running" | "waiting" | "finished"; step: string; managerId: string | null; startedAt: string; endedAt: string | null };
+export type StatusFile = { computer: string; heartbeat: string; agents: StatusAgent[] };
+export type Row = { agent: StatusAgent; depth: 0 | 1; state: StatusAgent["state"] | "stale" };
+export type Desk = { computer: string; heartbeat: number; offline: boolean; projects: Array<{ project: string; repo: string | null; rows: Row[] }> };
+
+export const STALE_MS = 5 * 60_000;
+const STATES = ["running", "waiting", "finished"];
+
+// The file is read from a repo branch, so check its shape instead of trusting it.
+export function parseStatus(text: string): StatusFile | null {
+  try {
+    const j = JSON.parse(text) as StatusFile;
+    if (typeof j.computer !== "string" || !Number.isFinite(Date.parse(j.heartbeat)) || !Array.isArray(j.agents)) return null;
+    const agents = j.agents.filter((a) => a && typeof a.chatId === "string" && STATES.includes(a.state) && Number.isFinite(Date.parse(a.startedAt)));
+    return { computer: j.computer, heartbeat: j.heartbeat, agents: agents.map((a) => ({ ...a, title: String(a.title ?? ""), project: String(a.project ?? ""), model: String(a.model ?? ""), step: String(a.step ?? "") })) };
+  } catch {
+    return null;
+  }
+}
+
+export function groupDesks(files: StatusFile[], now: number): Desk[] {
+  return files
+    .map((f) => {
+      const hb = Date.parse(f.heartbeat);
+      const offline = now - hb > STALE_MS;
+      // A crashed desk can't say its agents ended, so they are "stale", not running.
+      const rank = (a: StatusAgent) => (a.state === "finished" || offline ? 1 : 0);
+      const byStart = (a: StatusAgent, b: StatusAgent) => Date.parse(b.startedAt) - Date.parse(a.startedAt);
+      const ids = new Set(f.agents.map((a) => a.chatId));
+      const kids = (id: string) => f.agents.filter((a) => a.managerId === id).sort((a, b) => rank(a) - rank(b) || byStart(a, b));
+      const best = (a: StatusAgent) => Math.min(rank(a), ...kids(a.chatId).map(rank));
+      const byProject = new Map<string, { project: string; repo: string | null; agents: StatusAgent[] }>();
+      for (const a of f.agents) {
+        const key = a.projectId ?? a.project;
+        const p = byProject.get(key) ?? { project: a.project, repo: a.repo, agents: [] };
+        p.agents.push(a);
+        byProject.set(key, p);
+      }
+      const projects = [...byProject.values()].map((p) => {
+        // Workers whose manager isn't in the list (or is in another project) stand alone.
+        const mine = new Set(p.agents.map((a) => a.chatId));
+        const roots = p.agents.filter((a) => !a.managerId || !ids.has(a.managerId) || !mine.has(a.managerId)).sort((a, b) => best(a) - best(b) || byStart(a, b));
+        const row = (a: StatusAgent, depth: 0 | 1): Row => ({ agent: a, depth, state: offline && a.state !== "finished" ? "stale" : a.state });
+        return { project: p.project, repo: p.repo, rows: roots.flatMap((a) => [row(a, 0), ...kids(a.chatId).filter((k) => mine.has(k.chatId)).map((k) => row(k, 1))]), live: Math.min(...p.agents.map(rank)) };
+      });
+      projects.sort((a, b) => a.live - b.live || a.project.localeCompare(b.project));
+      return { computer: f.computer, heartbeat: hb, offline, projects: projects.map(({ project, repo, rows }) => ({ project, repo, rows })) };
+    })
+    .sort((a, b) => Number(a.offline) - Number(b.offline) || a.computer.localeCompare(b.computer));
+}

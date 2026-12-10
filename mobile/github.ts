@@ -1,5 +1,6 @@
 import type { TranscriptMsg } from "../src/transcript";
 import { secret } from "./secrets.ts"; // .ts so node's test runner can load it (mobile/github.test.ts)
+import { parseStatus, type StatusFile } from "./status.ts";
 
 // The phone's only link to the desk: GitHub. Sign-in is GitHub's device flow (the user approves on github.com; no token is
 // typed). Each project's desk-chats branch (written by syncProjectBranches in electron/deskSync.ts) holds chats.json,
@@ -287,4 +288,34 @@ export async function writeRepoFile(repo: string, file: string, content: string)
   });
   if (!res.ok) throw new Error(`GitHub said ${res.status} writing ${file}`);
   return `Wrote ${file} to branch ${WORK}`;
+}
+
+// Each desk force-pushes status/<computer> to the account's private desk-sync repo (pushStatus in electron/deskSync.ts).
+// ETags make an unchanged poll a cheap 304: one for the branch list, one per status.json.
+const etags = new Map<string, { tag: string; body: string }>();
+async function cached(path: string, accept?: string): Promise<string | null> {
+  const old = etags.get(path);
+  const res = await api(path, old ? { headers: { "If-None-Match": old.tag } } : {}, accept);
+  if (res.status === 304 && old) return old.body;
+  if (res.status === 404 || res.status === 409) return null; // no desk-sync repo, or still empty
+  if (!res.ok) throw new Error(`GitHub said ${res.status} reading desk status`);
+  const body = await res.text();
+  const tag = res.headers.get("etag");
+  if (tag) etags.set(path, { tag, body });
+  return body;
+}
+
+export async function loadStatuses(): Promise<StatusFile[]> {
+  const repo = `${session.login()}/desk-sync`;
+  const refs = await cached(`/repos/${repo}/git/matching-refs/heads/status/`);
+  if (!refs) return [];
+  const names = (JSON.parse(refs) as Array<{ ref: string }>).map((r) => r.ref.slice("refs/heads/".length));
+  const files = await Promise.all(names.map((n) => cached(`/repos/${repo}/contents/status.json?ref=${encodeURIComponent(n)}`, "application/vnd.github.raw+json")));
+  return files.flatMap((t) => (t ? parseStatus(t) ?? [] : []));
+}
+
+// One project's desk-chats, for opening a chat from the Agents screen without loading every project.
+export async function loadOneProject(repo: string): Promise<Project> {
+  const res = await api(`/repos/${repo}/git/ref/heads/${BRANCH}`);
+  return loadProject(repo, res.ok ? ((await res.json()) as { object: { sha: string } }).object.sha : "");
 }
