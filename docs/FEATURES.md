@@ -447,7 +447,7 @@ The agent reads the indexes at the start of a run and writes to them as it learn
 
 ## Plugins
 
-**Settings → Plugins** (or `/plugins`) browses, installs, updates and turns off Claude Code plugins. They add slash commands, skills, agents, hooks and MCP servers, and work with the Claude Code engine, not Direct models.
+**Settings → Plugins** (or `/plugins`) browses, installs, updates and turns off Claude Code plugins. They add slash commands, skills, agents, hooks and MCP servers, and work with the Claude Code engine, not Direct models. A plugin that ships MCP servers and needs a browser sign-in (such as Lucid) shows a **Sign in** button once it is on. It opens a terminal window running Claude Code; type `/mcp` there, choose the plugin's server and Authorize, and the browser opens the sign-in page. Windows only for now.
 
 Clicking **Install** opens a confirmation under that row. If a plugin runs a setup command, you see that exact command and are asked again; **Update** asks the same way when that command has changed. A plugin runs with the agent's permissions, so install ones you trust.
 

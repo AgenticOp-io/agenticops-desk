@@ -393,6 +393,11 @@ export function PluginsSettings({ onChanged }: { onChanged?: () => void }) {
               />
               On
             </label>
+            {p.mcp && p.enabled && (
+              <button className="btn" disabled={Boolean(busy)} title="Opens a terminal running Claude Code, for /mcp sign-in" onClick={() => void act(`Opening sign-in for ${p.id}`, () => window.desk.signInPlugin(p.id))}>
+                Sign in
+              </button>
+            )}
             <button className="btn" disabled={Boolean(busy)} onClick={() => void showDetails(p.id)}>
               Details
             </button>

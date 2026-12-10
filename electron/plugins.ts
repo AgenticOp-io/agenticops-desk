@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { ensureClaudeBinary } from "./claudeBinary";
 import { quietThreads } from "./resourceGuard";
@@ -8,7 +10,7 @@ import { describeMarkdown, parseCliJson, staysInside } from "./pureFeatures";
 // Claude Code plugins, managed through the bundled Claude Code's own `claude plugin ...` commands, so
 // AgenticOps Desk and the CLI share one set of marketplaces and installed plugins (~/.claude/plugins).
 
-export type InstalledPlugin = { id: string; version?: string; scope?: string; enabled: boolean; installPath?: string };
+export type InstalledPlugin = { id: string; version?: string; scope?: string; enabled: boolean; installPath?: string; mcp?: boolean };
 export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; installCount?: number };
 export type Marketplace = { name: string; source?: string; repo?: string; url?: string; installLocation?: string };
 export type PluginCommand = {
@@ -47,7 +49,9 @@ export async function listPlugins(refresh = false) {
     const r = await claude(["plugin", "list", "--available", "--json"]);
     const data = parseCliJson<{ installed?: InstalledPlugin[]; available?: AvailablePlugin[] }>(r.out);
     if (!data) throw new Error(r.out.slice(0, 400) || "The agent engine did not list plugins.");
-    const fresh = { at: Date.now(), installed: data.installed ?? [], available: data.available ?? [] };
+    // mcp: the plugin ships MCP servers, which may need a browser sign-in (see signInPlugin).
+    const installed = (data.installed ?? []).map((p) => ({ ...p, mcp: Boolean(p.installPath && existsSync(path.join(p.installPath, ".mcp.json"))) }));
+    const fresh = { at: Date.now(), installed, available: data.available ?? [] };
     catalog = fresh;
     return fresh;
   })();
@@ -115,6 +119,20 @@ export async function uninstallPlugin(id: string): Promise<PluginResult> {
 export async function setPluginEnabled(id: string, on: boolean): Promise<PluginResult> {
   if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
   return done(await claude(["plugin", on ? "enable" : "disable", id]));
+}
+
+// Sign-in (OAuth) only runs in an interactive Claude Code session, so this opens one in its own terminal
+// window. Claude Code then opens the browser sign-in itself when the user runs /mcp there.
+export async function signInPlugin(id: string): Promise<PluginResult> {
+  if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
+  const p = (await listPlugins()).installed.find((x) => x.id === id);
+  if (!p?.mcp) return { ok: false, output: "This plugin has no MCP server to sign in to." };
+  if (process.platform !== "win32") return { ok: false, output: "Open a terminal, run claude, then type /mcp and choose Authorize for this plugin." };
+  const exe = await ensureClaudeBinary();
+  // `start` opens a new console window; the quoted empty title is required because the path has spaces.
+  const child = spawn("cmd.exe", ["/c", "start", '""', "cmd.exe", "/k", `"${exe}"`], { cwd: homedir(), windowsVerbatimArguments: true, detached: true, stdio: "ignore" });
+  child.unref();
+  return { ok: true, output: "A terminal window opened. Type /mcp there, choose this plugin's server, then Authorize. Your browser opens the sign-in page." };
 }
 
 // What a plugin adds (commands, skills, agents, hooks, MCP servers). Claude Code describes installed

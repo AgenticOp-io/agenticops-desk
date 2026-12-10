@@ -67,7 +67,7 @@ export type ProviderStatus = {
   removable?: boolean;
 };
 export type ImageAttachment = { mediaType: string; data: string; name?: string };
-export type InstalledPlugin = { id: string; version?: string; scope?: string; enabled: boolean; installPath?: string };
+export type InstalledPlugin = { id: string; version?: string; scope?: string; enabled: boolean; installPath?: string; mcp?: boolean };
 export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; installCount?: number };
 export type Marketplace = { name: string; source?: string; repo?: string; url?: string };
 export type PluginCommand = {
@@ -230,6 +230,7 @@ declare global {
       installPlugin: (id: string, acceptSha?: string) => Promise<PluginResult>;
       uninstallPlugin: (id: string) => Promise<PluginResult>;
       enablePlugin: (id: string, on: boolean) => Promise<PluginResult>;
+      signInPlugin: (id: string) => Promise<PluginResult>;
       updatePlugin: (id: string, acceptSha?: string) => Promise<PluginResult>;
       pluginDetails: (id: string) => Promise<string>;
       pluginCommands: (all?: boolean) => Promise<PluginCommand[]>;

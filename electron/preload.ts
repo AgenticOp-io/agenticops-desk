@@ -135,6 +135,7 @@ contextBridge.exposeInMainWorld("desk", {
   installPlugin: (id: string, acceptSha?: string) => ipcRenderer.invoke("plugins:install", id, acceptSha),
   uninstallPlugin: (id: string) => ipcRenderer.invoke("plugins:uninstall", id),
   enablePlugin: (id: string, on: boolean) => ipcRenderer.invoke("plugins:enable", id, on),
+  signInPlugin: (id: string) => ipcRenderer.invoke("plugins:signin", id),
   updatePlugin: (id: string, acceptSha?: string) => ipcRenderer.invoke("plugins:update", id, acceptSha),
   pluginDetails: (id: string) => ipcRenderer.invoke("plugins:details", id),
   pluginCommands: (all?: boolean) => ipcRenderer.invoke("plugins:commands", all),

@@ -8,7 +8,7 @@ import { initOpsTools } from "../opsTools";
 import { AUTO, autoStatus, cancelAuto, CLAUDE_DEFAULT, forgetAuto, initAuto, runAuto, wakeAuto, type AutoPayload } from "../autoRoute";
 import { deleteDirectHistory, guideDirect, runDirect } from "../direct";
 import { completeAt, quickEdit, type QuickEditRequest } from "../quickEdit";
-import { addMarketplace, installPlugin, listMarketplaces, listPlugins, pluginCommands, pluginDetails, removeMarketplace, setPluginEnabled, uninstallPlugin, updateMarketplace, updatePlugin } from "../plugins";
+import { addMarketplace, installPlugin, listMarketplaces, listPlugins, pluginCommands, pluginDetails, removeMarketplace, setPluginEnabled, signInPlugin, uninstallPlugin, updateMarketplace, updatePlugin } from "../plugins";
 import { apiModelFor, claudeCodeOff, parseDirectModel } from "../providers";
 import { chooseLearned } from "../modelLearn";
 import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude } from "../claude";
@@ -203,6 +203,7 @@ export function registerClaudeIpc() {
   ipcMain.handle("plugins:install", (_e, id: string, acceptSha?: string) => installPlugin(String(id ?? ""), acceptSha));
   ipcMain.handle("plugins:uninstall", (_e, id: string) => uninstallPlugin(String(id ?? "")));
   ipcMain.handle("plugins:enable", (_e, id: string, on: boolean) => setPluginEnabled(String(id ?? ""), Boolean(on)));
+  ipcMain.handle("plugins:signin", (_e, id: string) => signInPlugin(String(id ?? "")));
   ipcMain.handle("plugins:update", (_e, id: string, acceptSha?: string) => updatePlugin(String(id ?? ""), acceptSha));
   ipcMain.handle("plugins:details", (_e, id: string) => pluginDetails(String(id ?? "")));
   ipcMain.handle("plugins:commands", (_e, all?: boolean) => pluginCommands(Boolean(all)));
