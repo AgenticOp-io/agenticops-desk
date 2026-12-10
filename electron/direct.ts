@@ -904,6 +904,16 @@ function sendUsage(ctx: Ctx, usage: UsageInfo) {
 
 // ---------- entry point ----------
 
+// Queues a message for a Direct run that is going. False when this chat has no such run.
+export function guideDirect(win: BrowserWindow | null, chatId: string, prompt: string): boolean {
+  const session = sessionFor(chatId);
+  if (!(session.engine === "direct" && session.abort && !session.query && !session.child && !session.stopping)) return false;
+  session.guide = [session.guide, guidePrompt(scrubOutgoing(prompt).text)].filter(Boolean).join("\n\n");
+  // Queued only: the loop adds it before its next model call. Never abort the reply or a running command.
+  send(win, { kind: "status", running: true, phase: "thinking", text: "Following your instruction…", chatId });
+  return true;
+}
+
 export function runDirect(opts: {
   win: BrowserWindow | null;
   chatId: string;
@@ -922,12 +932,7 @@ export function runDirect(opts: {
     send(win, { kind: "done", text: "Stopped.", chatId, running: false });
     return;
   }
-  if (session.engine === "direct" && session.abort && !session.query && !session.child && !session.stopping) {
-    session.guide = [session.guide, guidePrompt(scrubOutgoing(opts.prompt).text)].filter(Boolean).join("\n\n");
-    // Queued only: the loop adds it before its next model call. Never abort the reply or a running command.
-    send(win, { kind: "status", running: true, phase: "thinking", text: "Following your instruction…", chatId });
-    return;
-  }
+  if (guideDirect(win, chatId, opts.prompt)) return;
   if (session.child || session.query || session.abort) stopClaude(win, chatId);
   const preset = providerInfo(opts.provider);
   if (preset.needsKey && !providerKey(opts.provider)) {
