@@ -20,15 +20,24 @@ export function run(
   extraEnv?: Record<string, string>,
 ): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    execFile(
+    // execFile's own timeout kills only the child; a git-remote-https grandchild stuck on a socket that died in
+    // sleep keeps the pipes open, so the callback never fires and every await behind it (oneAtATime sync) hangs.
+    // So: kill the whole tree and resolve ourselves.
+    const child = execFile(
       cmd,
       args,
-      { cwd, windowsHide: true, timeout, maxBuffer: 2_000_000, env: { ...process.env, ...cliPromptEnv(), ...extraEnv } },
+      { cwd, windowsHide: true, maxBuffer: 2_000_000, env: { ...process.env, ...cliPromptEnv(), ...extraEnv } },
       (err, stdout, stderr) => {
+        clearTimeout(timer);
         const output = `${stdout ?? ""}${stderr ?? ""}`.trim();
         resolve({ ok: !err, output: output || (err ? String(err.message) : "") });
       },
     );
+    const timer = setTimeout(() => {
+      if (child.pid) execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
+      child.kill();
+      resolve({ ok: false, output: `${cmd} timed out after ${Math.round(timeout / 1000)} s` });
+    }, timeout);
   });
 }
 
