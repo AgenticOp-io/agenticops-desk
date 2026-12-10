@@ -1384,7 +1384,7 @@ export function App() {
               onOpenChat={openChatById}
             />
             {dock && workspace && (
-              <Dock tab={dock} workspace={workspace} previewUrl={previewUrl} onPreviewUrl={setPreviewUrl} onStatus={setStatus} previewMode={prefs.previewMode ?? "inline"} />
+              <Dock chatId={activeChat?.id} tab={dock} workspace={workspace} previewUrl={previewUrl} onPreviewUrl={setPreviewUrl} onStatus={setStatus} previewMode={prefs.previewMode ?? "inline"} />
             )}
             <div className="pane-head">
               <button type="button" className={`ghost ${dockPopout === "preview" ? "on" : ""}`} onClick={() => setDockPopout((cur) => (cur === "preview" ? null : "preview"))}>
