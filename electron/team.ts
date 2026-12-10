@@ -9,6 +9,7 @@ import { capsulesBrief, capsulesOf } from "./capsules";
 import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers, stopClaude } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
+import { noteCloudSubmit } from "./statusFeed";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { generateLocally } from "./localModel";
@@ -492,6 +493,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             });
             
             if (err) return fail(`Cloud submission failed: ${err}`);
+            noteCloudSubmit(args.task, managerId);
             return ok(
               `Submitted work to cloud agent${args.cloud_agent_id ? ` ${args.cloud_agent_id}` : ""}. ` +
               `Check Settings > Cloud agents to monitor its progress.`

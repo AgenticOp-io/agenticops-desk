@@ -1,10 +1,12 @@
 // The Agents screen's logic: parse a desk's status.json (electron/pure/status.ts) and arrange it for display. No React, no network.
-export type StatusAgent = { chatId: string; title: string; projectId: string | null; project: string; repo: string | null; model: string; state: "running" | "waiting" | "finished"; step: string; managerId: string | null; startedAt: string; endedAt: string | null };
+export type StatusAgent = { chatId: string; title: string; projectId: string | null; project: string; repo: string | null; model: string; state: "running" | "waiting" | "finished"; step: string; managerId: string | null; startedAt: string; endedAt: string | null; kind?: "cloud"; agentName?: string };
 export type StatusFile = { computer: string; heartbeat: string; projects: Array<{ id: string; name: string; repo: string }>; agents: StatusAgent[] };
 export type Row = { agent: StatusAgent; depth: 0 | 1; state: StatusAgent["state"] | "stale" };
-export type Desk = { computer: string; heartbeat: number; offline: boolean; projects: Array<{ project: string; repo: string | null; rows: Row[] }> };
+export type Desk = { computer: string; heartbeat: number; offline: boolean; idle: boolean; projects: Array<{ project: string; repo: string | null; rows: Row[] }> };
 
 export const STALE_MS = 5 * 60_000;
+// A desk with nothing active writes every 30 minutes (electron/pure/status.ts), so it is only "offline" after a missed write.
+export const IDLE_STALE_MS = 35 * 60_000;
 const STATES = ["running", "waiting", "finished"];
 
 // The file is read from a repo branch, so check its shape instead of trusting it.
@@ -15,7 +17,7 @@ export function parseStatus(text: string): StatusFile | null {
     const agents = j.agents.filter((a) => a && typeof a.chatId === "string" && STATES.includes(a.state) && Number.isFinite(Date.parse(a.startedAt)));
     // Older desks send no projects.
     const projects = (Array.isArray(j.projects) ? j.projects : []).filter((p) => p && typeof p.id === "string" && typeof p.name === "string" && typeof p.repo === "string");
-    return { computer: j.computer, heartbeat: j.heartbeat, projects, agents: agents.map((a) => ({ ...a, title: String(a.title ?? ""), project: String(a.project ?? ""), model: String(a.model ?? ""), step: String(a.step ?? "") })) };
+    return { computer: j.computer, heartbeat: j.heartbeat, projects, agents: agents.map((a) => ({ ...a, title: String(a.title ?? ""), project: String(a.project ?? ""), model: String(a.model ?? ""), step: String(a.step ?? ""), kind: a.kind === "cloud" ? "cloud" : undefined, agentName: a.kind === "cloud" ? String(a.agentName ?? "") : undefined })) };
   } catch {
     return null;
   }
@@ -25,7 +27,9 @@ export function groupDesks(files: StatusFile[], now: number): Desk[] {
   return files
     .map((f) => {
       const hb = Date.parse(f.heartbeat);
-      const offline = now - hb > STALE_MS;
+      // Idle = nothing running or waiting: a long-quiet heartbeat is then normal, not a crash.
+      const idle = !f.agents.some((a) => a.state !== "finished");
+      const offline = now - hb > (idle ? IDLE_STALE_MS : STALE_MS);
       // A crashed desk can't say its agents ended, so they are "stale", not running.
       const rank = (a: StatusAgent) => (a.state === "finished" || offline ? 1 : 0);
       const byStart = (a: StatusAgent, b: StatusAgent) => Date.parse(b.startedAt) - Date.parse(a.startedAt);
@@ -47,7 +51,7 @@ export function groupDesks(files: StatusFile[], now: number): Desk[] {
         return { project: p.project, repo: p.repo, rows: roots.flatMap((a) => [row(a, 0), ...kids(a.chatId).filter((k) => mine.has(k.chatId)).map((k) => row(k, 1))]), live: Math.min(...p.agents.map(rank)) };
       });
       projects.sort((a, b) => a.live - b.live || a.project.localeCompare(b.project));
-      return { computer: f.computer, heartbeat: hb, offline, projects: projects.map(({ project, repo, rows }) => ({ project, repo, rows })) };
+      return { computer: f.computer, heartbeat: hb, offline, idle, projects: projects.map(({ project, repo, rows }) => ({ project, repo, rows })) };
     })
     .sort((a, b) => Number(a.offline) - Number(b.offline) || a.computer.localeCompare(b.computer));
 }

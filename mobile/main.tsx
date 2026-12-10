@@ -12,7 +12,7 @@ import { Conversation } from "../src/Conversation";
 import { ChatMarkdown } from "../src/ChatMarkdown";
 import jsQR from "jsqr";
 import { DeskWatch, loadSecrets, native, secret } from "./secrets";
-import { groupDesks, sortStarred, type Desk } from "./status";
+import { groupDesks, sortStarred, STALE_MS, type Desk } from "./status";
 import { credential, runAgent, type AgentMsg } from "./agent";
 import { CloudJobs, hasCloud, startCloudJob } from "./cloud";
 import {
@@ -477,14 +477,14 @@ function AgentsView({ open }: { open: (repo: string | null, chat: string) => voi
       {desks && !desks.length && <p className="m-muted m-pad">No desk is reporting. Turn Sync on at the desk and keep an agent running.</p>}
       {desks?.map((d) => (
         <section key={d.computer}>
-          <h2 className="m-sec">{d.computer}{d.offline ? ` · desk offline (seen ${when(d.heartbeat)})` : ""}</h2>
+          <h2 className="m-sec">{d.computer}{d.offline ? ` · desk offline (seen ${when(d.heartbeat)})` : d.idle && Date.now() - d.heartbeat > STALE_MS ? ` · idle, last seen ${when(d.heartbeat)}` : ""}</h2>
           {sortStarred(d.projects, (p) => p.repo ?? "", stars).map((p) => (
             <div key={p.project + p.repo}>
               <div className="m-muted m-pad">{p.project}</div>
               {p.rows.map(({ agent: a, depth, state }) => (
-                <button key={a.chatId} className="m-row" style={{ marginLeft: depth * 18 }} onClick={() => open(a.repo, a.chatId)}>
-                  <div className="m-row-title">{state === "running" && <span className="run-dot" />} {a.title || "Untitled chat"}</div>
-                  <div className="m-muted">{state === "stale" ? "last seen running" : state}{a.step ? ` · ${a.step}` : ""} · {a.model} · {when(Date.parse(a.endedAt ?? a.startedAt))}</div>
+                <button key={a.chatId} className="m-row" style={{ marginLeft: depth * 18 }} disabled={a.kind === "cloud"} onClick={() => a.kind !== "cloud" && open(a.repo, a.chatId)}>
+                  <div className="m-row-title">{state === "running" && <span className="run-dot" />} {a.kind === "cloud" ? "☁ " : ""}{a.title || "Untitled chat"}</div>
+                  <div className="m-muted">{a.kind === "cloud" ? "cloud · " : ""}{state === "stale" ? "last seen running" : state}{a.step ? ` · ${a.step}` : ""}{a.model ? ` · ${a.model}` : ""} · {when(Date.parse(a.endedAt ?? a.startedAt))}</div>
                 </button>
               ))}
             </div>

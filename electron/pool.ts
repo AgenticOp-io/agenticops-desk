@@ -105,7 +105,7 @@ export async function phoneCloudLogin(): Promise<{ url: string; token: string; p
 }
 
 type Agent = { id: string; name: string; os: string; online: boolean };
-type Job = { id: string; status: string; prompt: string; agent?: string; costUsd: number };
+type Job = { id: string; status: string; prompt: string; agent?: string; costUsd: number; createdAt?: number; endedAt?: number };
 
 // The pool this desk sends work to: its own, when it is the superadmin, otherwise the one it joined.
 export async function cloudPool(): Promise<{ agents: Agent[]; jobs: Job[] }> {

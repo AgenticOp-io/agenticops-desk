@@ -3,7 +3,8 @@ import { exportLibrarySlice } from "./library";
 import { privacyVault } from "./privacy";
 import { hideThreadForSync } from "./redact";
 import { pushStatus } from "./deskSync";
-import { buildStatus, nextWriteIn, pruneRuns, repoOfRemote, statusProjects, stepLabel, type AgentInfo, type AgentRun } from "./pureFeatures";
+import { cloudPool } from "./pool";
+import { buildStatus, cloudAgents, nextWriteIn, pruneRuns, repoOfRemote, statusProjects, stepLabel, type AgentInfo, type AgentRun } from "./pureFeatures";
 import os from "node:os";
 
 // Keeps a list of this desk's agents from the chat events and has deskSync push it (see docs/MOBILE.md → The status branch).
@@ -14,13 +15,38 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let busy = false;
 let managerOf: (chatId: string) => string | undefined = () => undefined;
 
-const active = () => [...runs.values()].some((r) => r.state !== "finished");
+// Cloud jobs (pool.ts): polled while any is open, since their state changes arrive from other computers.
+// shortcut: the manager is matched by prompt text, because submit_work gets no job id back; two identical prompts share one manager.
+type CloudSnap = Awaited<ReturnType<typeof cloudPool>>["jobs"];
+let cloudJobs: CloudSnap = [];
+const cloudSeen = new Map<string, number>();
+const submittedBy = new Map<string, string>();
+const CLOUD_POLL_MS = 30_000;
+let cloudTimer: ReturnType<typeof setInterval> | null = null;
+
+const cloudOpen = () => cloudJobs.some((j) => j.status === "queued" || j.status === "running");
+const active = () => cloudOpen() || [...runs.values()].some((r) => r.state !== "finished");
+
+async function pollCloud() {
+  const jobs = await cloudPool().then((p) => p.jobs, () => cloudJobs);
+  const key = (l: CloudSnap) => l.map((j) => `${j.id}:${j.status}:${j.agent ?? ""}`).join("|");
+  if (key(jobs) === key(cloudJobs)) return;
+  cloudJobs = jobs;
+  dirtySince ??= Date.now();
+  arm();
+}
+
+// Called by the manager tool after a cloud submit, so the job shows within the debounce.
+export function noteCloudSubmit(prompt: string, managerId: string) {
+  submittedBy.set(prompt.slice(0, 20_000), managerId);
+  void pollCloud();
+}
 
 function arm() {
   if (timer) clearTimeout(timer);
   const wait = nextWriteIn(Date.now(), dirtySince, lastWrite, active());
-  timer = wait === null ? null : setTimeout(() => void write(), wait);
-  timer?.unref();
+  timer = setTimeout(() => void write(), wait);
+  timer.unref();
 }
 
 async function write() {
@@ -40,8 +66,10 @@ async function write() {
       );
     };
     const projects = statusProjects(slice.projects).map((p) => hideThreadForSync(p, pinned));
-    const status = buildStatus(os.hostname().replace(/[^\w.-]/g, "_"), Date.now(), runs, info, projects);
+    const cloud = cloudAgents(cloudJobs, Date.now(), (id) => submittedBy.get(cloudJobs.find((j) => j.id === id)?.prompt?.slice(0, 20_000) ?? "") ?? null, cloudSeen);
+    const status = buildStatus(os.hostname().replace(/[^\w.-]/g, "_"), Date.now(), runs, info, projects, cloud);
     status.agents.forEach((a) => (a.step = hideThreadForSync(a.step, pinned)));
+    status.agents.forEach((a) => "agentName" in a && ((a.agentName as string) = hideThreadForSync(a.agentName as string, pinned)));
     dirtySince = null;
     await pushStatus(JSON.stringify(status, null, 1));
     lastWrite = Date.now();
@@ -56,6 +84,11 @@ async function write() {
 
 export function startStatusFeed(lookupManager: (chatId: string) => string | undefined) {
   managerOf = lookupManager;
+  // One write soon after start, even with nothing running, so an idle desk's project list reaches the phone; then every 30 minutes (nextWriteIn).
+  dirtySince = Date.now();
+  arm();
+  cloudTimer ??= setInterval(() => void pollCloud(), CLOUD_POLL_MS).unref();
+  void pollCloud();
   onChatEvent((e) => {
     const id = e.chatId;
     if (!id) return;

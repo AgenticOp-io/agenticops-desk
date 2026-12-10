@@ -1338,8 +1338,31 @@ test("status feed: safe steps, pruning, write timing", async () => {
   ]);
   assert.deepEqual(sp, [{ id: "1", name: "A", repo: "me/a" }]);
   assert.deepEqual(buildStatus("pc", now, new Map(), () => ({ title: "", projectId: null, project: "", repo: null, model: "", managerId: null }), sp).projects, sp);
-  assert.equal(nextWriteIn(now, null, now, false), null);
+  assert.equal(nextWriteIn(now, null, now, false), 30 * 60_000);
+  assert.equal(nextWriteIn(now, null, now - 29 * 60_000, false), 60_000);
   assert.equal(nextWriteIn(now, now - 3000, now - 1000, true), 7000);
   assert.equal(nextWriteIn(now, null, now - 1000, true), 119_000);
   assert.equal(nextWriteIn(now, now - 20_000, now, false), 0);
+});
+
+test("cloud jobs become safe agent entries", async () => {
+  const { cloudAgents, buildStatus } = await import("./pureFeatures.ts");
+  const now = Date.parse("2026-12-09T10:00:00Z");
+  const jobs = [
+    { id: "q", status: "queued", createdAt: now - 1000 },
+    { id: "r", status: "running", agent: "box1", createdAt: now - 5000 },
+    { id: "d", status: "done", agent: "box1", createdAt: now - 9000, endedAt: now - 1000 },
+    { id: "f", status: "failed", createdAt: 1, endedAt: now - 2 * 3_600_000 },
+    { id: "x", status: "failed", agent: "box1", createdAt: now - 9000, endedAt: now - 500 },
+  ];
+  const a = cloudAgents(jobs.map((j) => ({ ...j, prompt: "SECRET command" })), now, (id) => (id === "r" ? "mgr" : null), new Map());
+  assert.deepEqual(a.map((x) => [x.chatId, x.state, x.step, x.managerId]), [
+    ["cloud:q", "running", "Queued, waiting for an agent", null],
+    ["cloud:r", "running", "Running on box1", "mgr"],
+    ["cloud:d", "finished", "", null],
+    ["cloud:x", "finished", "", null],
+  ]);
+  assert.ok(a.every((x) => x.kind === "cloud" && !JSON.stringify(x).includes("SECRET")));
+  assert.equal(a[3].title, "Cloud job (failed)");
+  assert.equal(buildStatus("pc", now, new Map(), () => { throw new Error("none"); }, [], a).agents.length, 4);
 });

@@ -45,3 +45,12 @@ test("mergeRepos lists idle desk projects, and parseStatus tolerates old files w
 test("sortStarred puts stars first and keeps the rest in order", () => {
   assert.deepEqual(sortStarred(["a", "b", "c", "d"], (x) => x, ["c", "b"]), ["b", "c", "a", "d"]);
 });
+
+test("an idle desk is not offline until it misses its 30-minute write; cloud entries survive parsing", () => {
+  const [idle, stale] = ["2026-12-09T09:30:00Z", "2026-12-09T09:00:00Z"].map((h) => groupDesks([file(h, [ag("b", "finished", "2026-12-09T08:00:00Z")])], now)[0]);
+  assert.deepEqual([idle.idle, idle.offline, stale.offline], [true, false, true]);
+  const c = ag("cloud:1", "running", "2026-12-09T09:00:00Z", { kind: "cloud", agentName: "box1", projectId: null, project: "Cloud", repo: null });
+  const p = parseStatus(JSON.stringify(file("2026-12-09T09:59:00Z", [c])))!;
+  assert.equal(p.agents[0].kind, "cloud");
+  assert.equal(p.agents[0].agentName, "box1");
+});

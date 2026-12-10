@@ -130,13 +130,18 @@ One list of every active agent on a desk, across all projects. The desk (`electr
   "projects": [ { "id": "…", "name": "name", "repo": "owner/name" } ],
   "agents": [ { "chatId": "…", "title": "…", "projectId": "…", "project": "name", "repo": "owner/name or null",
     "model": "…", "state": "running | waiting | finished", "step": "Editing features.ts",
-    "managerId": "chat id or null", "startedAt": "ISO", "endedAt": "ISO or null" } ] }
+    "managerId": "chat id or null", "startedAt": "ISO", "endedAt": "ISO or null" },
+    { "chatId": "cloud:<job id>", "kind": "cloud", "agentName": "box1", "title": "Cloud job", "project": "Cloud",
+    "projectId": null, "repo": null, "model": "", "state": "running | finished", "step": "Running on box1",
+    "managerId": "chat id of the manager that submitted it, or null", "startedAt": "ISO", "endedAt": "ISO or null" } ] }
 ```
+
+- **Cloud jobs** (`cloudAgents`) are listed as agents with `kind: "cloud"` and the cloud agent's name in `agentName`. A queued job is `running` with step "Queued, waiting for an agent", a started one "Running on <agent>", a done/failed/cancelled one `finished` (title "Cloud job (failed)" etc.). They are never `waiting`, because the phone alerts "Needs your answer" on that. The title is always "Cloud job"; the prompt never leaves the desk. `managerId` is the manager chat that called `submit_work` (matched by prompt text, so two identical prompts share one manager); jobs started elsewhere have `null`. The desk polls the pool every 30 s (`cloudPool`, no network if it has none) and writes on a change, with the same 10 s debounce. The phone lists them under a "Cloud" project, marked with a cloud sign; they can't be opened, started or cancelled from the phone. Finished ones stay about an hour. The alert workers (`DeskWatchWorker.java`, `DeskWatch.swift`) read `state`, `chatId` and `title` only, so a finished cloud job gives a "Chat finished" alert titled "Cloud job".
 
 - `waiting` = blocked on a permission prompt or question; `step` then names it ("Edit app.ts"). `finished` agents have an empty `step` and stay for about an hour.
 - `step` is one of a fixed set of sentences (Reading/Editing/Writing a file, Running a command, Searching the project…). Never command text, search terms or file contents. Title and project name are scrubbed like synced threads.
-- Written about 10 s after any agent changes state, and every 2 minutes while any agent is running. Nothing is written when Sync is off or the desk-sync repo isn't on the desk. A failed push is logged and retried at the next heartbeat.
-- **Staleness:** a desk that crashed stops writing. If `heartbeat` is older than about 5 minutes, show its `running`/`waiting` agents as stale, not live.
+- Written about 10 s after any agent changes state, and every 2 minutes while any agent or cloud job is active. A desk with nothing active writes once about 10 s after the app starts, then every 30 minutes, so its project list reaches the phone. Nothing is written when Sync is off or the desk-sync repo isn't on the desk. A failed push is logged and retried at the next heartbeat.
+- **Staleness:** a desk that crashed stops writing. If `heartbeat` is older than about 5 minutes, show its `running`/`waiting` agents as stale, not live. A desk with no running or waiting agent writes only every 30 minutes, so for it the phone waits 35 minutes before saying "desk offline", and in between shows "idle, last seen X ago" (`Desk.idle`, `IDLE_STALE_MS` in `mobile/status.ts`).
 - `projects` lists every project on the desk that has a GitHub remote (`statusProjects`), whether or not an agent is running; a project with no remote is never listed. The name is scrubbed like the agents' titles. It is refreshed whenever the file is written, so a new project shows after the next agent change or heartbeat. Files from older desks have no `projects`; the phone treats that as empty.
 
 ## Project list and stars
