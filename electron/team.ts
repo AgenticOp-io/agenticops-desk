@@ -13,7 +13,7 @@ import { noteCloudSubmit } from "./statusFeed";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
@@ -137,7 +137,9 @@ export function setManager(chatId: string, on: boolean, repos: string[] = []): T
 // Each worker's run since the manager last started or messaged it. `collected` is set once the manager
 // has read the result through wait_for, which makes the worker eligible for cleanup (its worktree and
 // roster entry are released — the chat itself is left for review).
-const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string; folder?: string; title?: string; requested?: string; pinned?: boolean }>();
+const runs = new Map<string, { done: boolean; started?: boolean; at: number; collected?: boolean; text: string; folder?: string; title?: string; requested?: string; pinned?: boolean; limit?: string }>();
+// Limit stops auto-continued per worker since the manager last started or messaged it.
+const continues = new Map<string, number>();
 const newRun = (requested?: string, pinned?: boolean) => ({ done: false, at: Date.now(), text: "", requested, pinned });
 // Over when the run said "done", or it ran and stopped without one (stopped or failed). Not over while the
 // window has yet to start it: chatState is idle in that gap, which must not read as finished.
@@ -238,13 +240,25 @@ export function initTeam(window: () => BrowserWindow | null) {
     if (!run) return;
     run.started = true;
     if (event.kind === "line" || event.kind === "error") run.text = `${run.text}${event.kind === "error" ? "\nError: " : ""}${event.text ?? ""}`.slice(-TEXT_KEEP);
-    if (event.kind === "done" && load().workers[event.chatId!] && usageLimitHit(run.text.slice(-600))) {
+    const failed = limitError(event.kind, event.text);
+    if (failed) run.limit = failed;
+    if (event.kind === "done" && load().workers[event.chatId!] && run.limit) {
       const id = event.chatId!;
       parked.set(id, { until: Infinity }); // provisional: not finished while we decide
       void (async () => {
         const model = (await rememberedChats()).find((c) => c.id === id)?.model || run.requested || "default";
-        const text = run.text.slice(-600);
-        const plan = parkPlan({ text, now: Date.now(), pinned: Boolean(run.pinned), alternatives: await alternativesAfterLimit(model, text).catch(() => []) });
+        const text = run.limit!;
+        const used = continues.get(id) ?? 0;
+        const plan = parkPlan({ text, now: Date.now(), pinned: Boolean(run.pinned), used, alternatives: await alternativesAfterLimit(model, text).catch(() => []) });
+        if (plan?.kind === "stop") {
+          parked.delete(id);
+          run.done = true;
+          const boss = load().workers[id];
+          if (boss) inbox.set(boss, [...(inbox.get(boss) ?? []), `${id}: hit a usage limit again after ${used} automatic continues, so it is stopped. Decide whether to resume it (send_to_chat) or reassign.`]);
+          for (const fn of settled) fn();
+          return;
+        }
+        if (plan) continues.set(id, used + 1);
         if (plan?.kind === "switch") {
           const w = getWindow?.();
           if (!w || w.isDestroyed()) return park(id, Date.now() + RETRY_UNKNOWN_MS);
@@ -349,6 +363,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       if (clash.length) warn += ` WARNING: overlaps running work: ${clash.map((o) => `${o.id} (${o.files.join(", ")})`).join("; ")}. Expect merge conflicts or tell one to wait.`;
       t.workers[id] = managerId;
       save();
+      continues.delete(id);
       runs.set(id, { ...newRun(useModel, Boolean(model)), folder, title });
       const order = {
         id, managerId, title, prompt: boardPreamble(folder, prompt) + prompt, model: useModel,
@@ -471,6 +486,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             enqueueMessage(queued, args.chat_id, { text: args.message, model: args.model });
             return ok(`Queued: it runs when the worker's current run ends${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
           }
+          continues.delete(args.chat_id);
           runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested, Boolean(args.model) || runs.get(args.chat_id)?.pinned));
           if (!post("team:send", { id: args.chat_id, text: args.message, model: args.model })) return fail("The app window is closed.");
           return ok(`Sent${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
@@ -650,7 +666,7 @@ export function initTeam(window: () => BrowserWindow | null) {
               const short = over && answer ? await generateLocally(statusPrompt(answer), 200, 20_000).catch(() => null) : null;
               const verified = capsulesBrief(id).slice(-1500).trim();
               const c = known.get(id);
-              const limited = over && usageLimitHit(answer.slice(-600));
+              const limited = over && Boolean(run?.limit);
               return [
                 `## ${c?.title ?? id} (${id}): ${limited ? "FAILED (usage limit)" : state}, on ${c?.model || "the default model"}`,
                 limited && USAGE_LIMIT_NOTE,
