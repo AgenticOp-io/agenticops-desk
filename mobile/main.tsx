@@ -75,6 +75,10 @@ const answered = {
 };
 
 const nothing = () => {};
+// Gives the closed-app alerts the sign-in and the star set (space-separated; empty = every project).
+function watchSetup() {
+  if (native) void DeskWatch.setup({ token: session.token(), login: session.login(), stars: starredProjects().join(" ") }).catch(() => {});
+}
 const when = (ms: number) => {
   const d = Date.now() - ms;
   if (d < 60_000) return "just now";
@@ -340,7 +344,7 @@ function SendView({ projects, send }: { projects: Project[]; send: (repo: string
         <option value="">{target === "cloud" ? "No project" : "Choose a project"}</option>
         {sortStarred(projects, (p) => p.repo, stars).map((p) => <option key={p.repo} value={p.repo}>{stars.includes(p.repo) ? "★ " : ""}{p.name}</option>)}
       </select>
-      {project && <button className="m-muted" aria-pressed={stars.includes(repo)} onClick={() => setStars(toggleStar(repo))}>{stars.includes(repo) ? "★ Starred" : "☆ Star this project"}</button>}
+      {project && <button className="m-muted" aria-pressed={stars.includes(repo)} onClick={() => { setStars(toggleStar(repo)); watchSetup(); }}>{stars.includes(repo) ? "★ Starred" : "☆ Star this project"}</button>}
       {target === "ai" ? (
         project ? <AgentView key={repo} repo={repo} /> : <p className="m-muted m-pad">Pick a project to ask the AI about.</p>
       ) : (
@@ -621,7 +625,7 @@ function App() {
         localStorage.setItem("seen.approvals", JSON.stringify(Object.values(next).flatMap((p) => p.approvals.map((a) => a.request)).slice(-200)));
         setProjects(next);
         setErr("");
-        if (native) void DeskWatch.setup({ token: session.token(), repos: Object.keys(next).join(" ") }).catch(() => {});
+        watchSetup();
         // A message whose inbox file is gone was taken by the desk; its turn now shows in the thread.
         const left = cache.pending().filter((p) => next[p.repo]?.inbox.includes(p.id));
         cache.setPending(left);

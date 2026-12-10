@@ -70,7 +70,6 @@ enum DeskWatch {
         // The open app shows its own cards and finished chats; alerts start from when it leaves the screen.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             if Keychain.get("watch.token").isEmpty { return }
-            defaults.set(Date().timeIntervalSince1970 * 1000, forKey: "deskwatch.since")
             schedule()
         }
     }
@@ -84,60 +83,58 @@ enum DeskWatch {
 
     static func check() async {
         let token = Keychain.get("watch.token")
-        if token.isEmpty { return }
-        let now = Date().timeIntervalSince1970 * 1000
-        let since = defaults.object(forKey: "deskwatch.since") as? Double ?? now
-        for repo in (defaults.string(forKey: "deskwatch.repos") ?? "").split(separator: " ").map(String.init) {
-            if !matches(repo, #"^[\w.-]+/[\w.-]+$"#) { continue }
-            do {
-                let (code, refData) = try await get(token, "/repos/\(repo)/git/ref/heads/desk-chats", raw: false)
-                if code == 401 { // signed out on github.com; stop until the app signs in again
-                    Keychain.set("watch.token", "")
-                    return
-                }
-                guard code == 200,
-                      let ref = (try? JSONSerialization.jsonObject(with: refData)) as? [String: Any],
-                      let head = (ref["object"] as? [String: Any])?["sha"] as? String else { continue }
-                if head == defaults.string(forKey: "deskwatch.head:\(repo)") { continue }
-                let (_, treeData) = try await get(token, "/repos/\(repo)/git/trees/\(head)?recursive=1", raw: false)
-                let tree = ((try? JSONSerialization.jsonObject(with: treeData)) as? [String: Any])?["tree"] as? [[String: Any]] ?? []
-                let seen = Set(defaults.stringArray(forKey: "deskwatch.seen:\(repo)") ?? [])
-                var open: [String] = []
-                var finished = Set<String>()
-                for item in tree {
-                    guard let path = item["path"] as? String else { continue }
-                    if matches(path, #"^approvals/[\w.-]+\.json$"#) {
-                        let data = try await file(token, repo, path)
-                        for a in (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? [] {
-                            let request = a["request"] as? String ?? ""
-                            open.append(request)
-                            if !seen.contains(request) { notify("Needs your answer", a["summary"] as? String ?? "", id: "a:\(request)") }
-                        }
-                    } else if matches(path, #"^jobs/[\w.-]+\.jsonl$"#) {
-                        let text = String(decoding: try await file(token, repo, path), as: UTF8.self)
-                        for line in text.split(separator: "\n") {
-                            guard let j = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue } // a half-written line
-                            if j["ev"] as? String == "end", let at = (j["at"] as? NSNumber)?.doubleValue, at > since, let chat = j["chat"] as? String {
-                                finished.insert(chat)
-                            }
-                        }
-                    }
-                }
-                if !finished.isEmpty {
-                    let data = try await file(token, repo, "chats.json")
-                    let chats = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
-                    for chat in finished {
-                        let title = chats.first(where: { $0["id"] as? String == chat })?["title"] as? String ?? ""
-                        notify("Chat finished", title.isEmpty ? "Untitled chat" : title, id: "f:\(chat)")
-                    }
-                }
-                defaults.set(head, forKey: "deskwatch.head:\(repo)")
-                defaults.set(open, forKey: "deskwatch.seen:\(repo)")
-            } catch {
-                return // keep the repos already read, so their alerts don't repeat; try again next time
+        let login = defaults.string(forKey: "deskwatch.login") ?? ""
+        if token.isEmpty || !matches(login, #"^[\w.-]+$"#) { return }
+        let stars = defaults.string(forKey: "deskwatch.stars") ?? ""
+        let starSet = Set(stars.split(separator: " ").map(String.init).filter { matches($0, #"^[\w.-]+/[\w.-]+$"#) })
+        // New stars change what passes the filter, so cached answers can't be trusted to mean "nothing new".
+        let useTags = stars == (defaults.string(forKey: "deskwatch.starsUsed") ?? stars)
+        let repo = "\(login)/desk-sync"
+        do {
+            let refs = try await get(token, "/repos/\(repo)/git/matching-refs/heads/status/", raw: false, etag: useTags ? defaults.string(forKey: "deskwatch.etag:refs") : nil)
+            let code = refs.code
+            if code == 401 { // signed out on github.com; stop until the app signs in again
+                Keychain.set("watch.token", "")
+                return
             }
+            var refsBody = defaults.data(forKey: "deskwatch.refs") ?? Data("[]".utf8)
+            if code == 200 {
+                refsBody = refs.data
+                defaults.set(refsBody, forKey: "deskwatch.refs")
+                defaults.set(refs.etag, forKey: "deskwatch.etag:refs")
+            } else if code != 304 { return } // no desk-sync repo yet
+            for ref in (try? JSONSerialization.jsonObject(with: refsBody)) as? [[String: Any]] ?? [] {
+                guard let name = ref["ref"] as? String, name.hasPrefix("refs/heads/") else { continue }
+                let branch = String(name.dropFirst("refs/heads/".count))
+                if !matches(branch, #"^status/[\w.-]+$"#) { continue }
+                let f = try await get(token, "/repos/\(repo)/contents/status.json?ref=\(branch)", raw: true, etag: useTags ? defaults.string(forKey: "deskwatch.etag:\(branch)") : nil)
+                if f.code != 200 { continue } // 304: nothing changed on this desk
+                let agents = ((try? JSONSerialization.jsonObject(with: f.data)) as? [String: Any])?["agents"] as? [[String: Any]] ?? []
+                let known = defaults.stringArray(forKey: "deskwatch.alerted:\(branch)")
+                let done = Set(known ?? [])
+                // The first read of a desk, and reads while the app is on screen, count as already alerted.
+                let quiet = known == nil || UIApplication.shared.applicationState == .active
+                var now: [String] = []
+                for a in agents {
+                    let state = a["state"] as? String ?? ""
+                    if state != "waiting" && state != "finished" { continue }
+                    if !starSet.isEmpty && !starSet.contains(a["repo"] as? String ?? "") { continue }
+                    let chat = a["chatId"] as? String ?? ""
+                    // A chat that runs again gets a new startedAt, so its next alert is a new key.
+                    let key = "\(chat)|\(state)|\(a["startedAt"] as? String ?? "")"
+                    now.append(key)
+                    if quiet || done.contains(key) { continue }
+                    let title = a["title"] as? String ?? ""
+                    notify(state == "waiting" ? "Needs your answer" : "Chat finished", title.isEmpty ? "Untitled chat" : title, id: (state == "waiting" ? "w:" : "f:") + chat)
+                }
+                // Only what is still waiting or finished is remembered, so a later wait on the same chat alerts again.
+                defaults.set(now, forKey: "deskwatch.alerted:\(branch)")
+                defaults.set(f.etag, forKey: "deskwatch.etag:\(branch)")
+            }
+            defaults.set(stars, forKey: "deskwatch.starsUsed")
+        } catch {
+            return // keep the desks already read, so their alerts don't repeat; try again next time
         }
-        defaults.set(now, forKey: "deskwatch.since")
     }
 
     static func matches(_ s: String, _ pattern: String) -> Bool {
@@ -152,19 +149,17 @@ enum DeskWatch {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
-    static func get(_ token: String, _ path: String, raw: Bool) async throws -> (Int, Data) {
-        guard let url = URL(string: "https://api.github.com" + path) else { return (0, Data()) }
+    // etag: sent as If-None-Match; a 304 means unchanged. Returns the ETag header of a 200.
+    static func get(_ token: String, _ path: String, raw: Bool, etag: String? = nil) async throws -> (code: Int, data: Data, etag: String) {
+        guard let url = URL(string: "https://api.github.com" + path) else { return (0, Data(), "") }
         var r = URLRequest(url: url)
         r.timeoutInterval = 30
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.setValue(raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", forHTTPHeaderField: "Accept")
+        if let etag = etag, !etag.isEmpty { r.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         let (data, res) = try await URLSession.shared.data(for: r)
-        return ((res as? HTTPURLResponse)?.statusCode ?? 0, data)
-    }
-
-    static func file(_ token: String, _ repo: String, _ path: String) async throws -> Data {
-        let (code, data) = try await get(token, "/repos/\(repo)/contents/\(path)?ref=desk-chats", raw: true)
-        return code == 200 ? data : Data()
+        let h = res as? HTTPURLResponse
+        return (h?.statusCode ?? 0, data, h?.value(forHTTPHeaderField: "ETag") ?? "")
     }
 }
 
@@ -260,10 +255,9 @@ public class DeskWatchPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func setup(_ call: CAPPluginCall) {
-        let fresh = Keychain.get("watch.token").isEmpty
         guard Keychain.set("watch.token", call.getString("token") ?? "") else { return call.reject("Could not store the token") }
-        DeskWatch.defaults.set(call.getString("repos") ?? "", forKey: "deskwatch.repos")
-        if fresh { DeskWatch.defaults.set(Date().timeIntervalSince1970 * 1000, forKey: "deskwatch.since") } // no alerts for chats that ended before
+        DeskWatch.defaults.set(call.getString("login") ?? "", forKey: "deskwatch.login")
+        DeskWatch.defaults.set(call.getString("stars") ?? "", forKey: "deskwatch.stars") // space-separated owner/name; empty = every project
         DeskWatch.schedule()
         call.resolve()
     }
