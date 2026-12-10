@@ -979,7 +979,7 @@ export function App() {
     }, 200);
     return () => clearTimeout(t);
   }, [q]);
-  const [gitLogins, setGitLogins] = useState<{ logins: Login[]; pins: Record<string, string> }>({ logins: [], pins: {} });
+  const [gitLogins, setGitLogins] = useState<{ logins: Login[]; pins: Record<string, string>; owners: Record<string, string> }>({ logins: [], pins: {}, owners: {} });
   useEffect(() => {
     void window.desk.gitLogins().then(setGitLogins);
   }, [projects.length]);

@@ -4,7 +4,7 @@ import path from "node:path";
 import { askpassPath } from "./credentials";
 import { run } from "./features";
 import { writeJsonAtomicSync } from "./jsonStore";
-import { api, hostOfRemote, loginEnv, loginForRemote, loginId, remoteKey, tokenOwner, type GitLogin } from "./loginSelect";
+import { api, hostOfRemote, loginEnv, loginForRemote, loginId, pickOwners, remoteKey, tokenOwner, type GitLogin } from "./loginSelect";
 import { parseGhAccounts } from "./pureFeatures";
 
 // Any number of git logins, kept apart. GitHub (and Enterprise) comes from the GitHub CLI, GitLab from glab, and either
@@ -45,8 +45,22 @@ export async function listLogins(): Promise<GitLogin[]> {
   return seen.list;
 }
 
+let ownersSeen: { at: number; map: Record<string, string> } | null = null;
+// host/owner -> login that administers it, from each GitHub login's organization memberships (kept like listLogins).
+async function ownerMap(): Promise<Record<string, string>> {
+  if (ownersSeen && Date.now() - ownersSeen.at < 30_000) return ownersSeen.map;
+  const entries: Array<{ id: string; host: string; owner: string; role: string }> = [];
+  for (const l of (await listLogins()).filter((x) => x.kind === "github")) {
+    const token = await tokenOf(l);
+    const res = token ? await api(l, token, "/user/memberships/orgs?per_page=100") : null;
+    if (res?.ok && Array.isArray(res.json)) for (const m of res.json) if (m.state === "active" && m.organization?.login) entries.push({ id: l.id, host: l.host, owner: m.organization.login, role: m.role });
+  }
+  ownersSeen = { at: Date.now(), map: pickOwners(entries) };
+  return ownersSeen.map;
+}
+
 export async function publicLogins() {
-  return { logins: await listLogins(), pins: load().pins };
+  return { logins: await listLogins(), pins: load().pins, owners: await ownerMap() };
 }
 
 export async function findLogin(id: string): Promise<GitLogin | undefined> {
@@ -77,6 +91,7 @@ export async function addTokenLogin(kind: string, hostRaw: string, token: string
   s.tokens.push({ kind, host, user, enc: safeStorage.encryptString(t).toString("base64") });
   save();
   seen = null;
+  ownersSeen = null;
   envMemo.clear();
   return { ok: true, note: `Signed in to ${host} as ${user}.` };
 }
@@ -90,6 +105,7 @@ export async function removeLogin(id: string): Promise<{ ok: boolean; note: stri
   for (const k of Object.keys(s.pins)) if (s.pins[k] === id) delete s.pins[k];
   save();
   seen = null;
+  ownersSeen = null;
   envMemo.clear();
   return { ok: true, note: "Removed." };
 }
@@ -103,14 +119,23 @@ export async function pinRemote(remote: string, id: string): Promise<void> {
   save();
 }
 
-// The private repositories a login can see (first 100, most recently active first), for choosing a chat repository.
-export async function listRepos(id: string): Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string }> }> {
+// The non-public repositories a login can see (private, and GitHub "internal"; most recently active first, up to 500),
+// for choosing a chat repository. visibility lets a caller that needs private only (the sync repository) filter.
+export async function listRepos(id: string): Promise<{ ok: boolean; note: string; repos: Array<{ name: string; url: string; visibility: string }> }> {
   const l = await findLogin(id);
   const token = l && (await tokenOf(l));
   if (!l || !token) return { ok: false, note: "No token available for that login. For a GitLab sign-in through glab, paste a token instead.", repos: [] };
-  const res = await api(l, token, l.kind === "gitlab" ? "/projects?membership=true&visibility=private&per_page=100&order_by=last_activity_at" : "/user/repos?visibility=private&per_page=100&sort=pushed");
-  if (!res.ok || !Array.isArray(res.json)) return { ok: false, note: `${l.host} did not list repositories${res.status ? ` (HTTP ${res.status})` : ""}.`, repos: [] };
-  const repos = res.json.map((r: any) => ({ name: String(r.path_with_namespace ?? r.full_name ?? r.name), url: String(r.http_url_to_repo ?? r.clone_url ?? r.html_url) }));
+  const route = (p: number) => (l.kind === "gitlab" ? `/projects?membership=true&per_page=100&order_by=last_activity_at&page=${p}` : `/user/repos?per_page=100&sort=pushed&page=${p}`);
+  const repos: Array<{ name: string; url: string; visibility: string }> = [];
+  for (let p = 1; p <= 5; p++) {
+    const res = await api(l, token, route(p));
+    if (!res.ok || !Array.isArray(res.json)) return { ok: false, note: `${l.host} did not list repositories${res.status ? ` (HTTP ${res.status})` : ""}.`, repos: [] };
+    for (const r of res.json) {
+      const visibility = String(r.visibility ?? (r.private ? "private" : "public"));
+      if (visibility !== "public") repos.push({ name: String(r.path_with_namespace ?? r.full_name ?? r.name), url: String(r.http_url_to_repo ?? r.clone_url ?? r.html_url), visibility });
+    }
+    if (res.json.length < 100) break;
+  }
   return { ok: true, note: "", repos };
 }
 
@@ -137,7 +162,7 @@ const envMemo = new Map<string, { at: number; env: Record<string, string> }>();
 // computer's own setup (an ssh address, a host with no login, or a login whose token could not be read).
 export async function gitEnvFor(remote: string, forced?: GitLogin | null): Promise<Record<string, string> | undefined> {
   if (!/^https?:\/\//i.test(remote)) return undefined;
-  const l = forced ?? loginForRemote(remote, await listLogins(), load().pins);
+  const l = forced ?? loginForRemote(remote, await listLogins(), load().pins, await ownerMap());
   if (!l || hostOfRemote(remote) !== l.host) return undefined;
   const hit = envMemo.get(l.id);
   if (hit && Date.now() - hit.at < 60_000) return hit.env;
@@ -149,5 +174,5 @@ export async function gitEnvFor(remote: string, forced?: GitLogin | null): Promi
 }
 
 export async function loginOfRemote(remote: string): Promise<GitLogin | null> {
-  return loginForRemote(remote, await listLogins(), load().pins);
+  return loginForRemote(remote, await listLogins(), load().pins, await ownerMap());
 }

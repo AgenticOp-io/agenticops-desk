@@ -601,7 +601,7 @@ export function SettingsWindow({ look, popped, settingsSection, setSettingsSecti
                 </div>
                 {updateNote && <p className="settings-hint">{updateNote}</p>}
                 <div className="settings-label">Crash log</div>
-                <p className="settings-hint">If the app closes or a window goes blank, the reason is written to crash.log. Send that file with a bug report.</p>
+                <p className="settings-hint">If the app closes or a window goes blank, the reason is written to the crash log (crash-log.jsonl). Send that file with a bug report.</p>
                 <div className="signin-row">
                   <button
                     className="btn"

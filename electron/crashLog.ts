@@ -1,21 +1,24 @@
-// crash.log in the app's data folder: why the app or one of its windows stopped, in a file the user can send.
+// Electron side of the crash log: entries go through crashLogCore (crash-log.jsonl, masked, capped, synced per computer).
 // Sync writes on purpose: a dying process gets no second chance to flush.
-import { appendFileSync, existsSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { app, crashReporter, powerMonitor } from "electron";
+import { appendCrash, crashLogFile, initCrashLog, markRunning as markCore } from "./crashLogCore";
+import { privacyVault } from "./privacy";
+import { hideForSync } from "./redact";
 
-const MAX_BYTES = 256_000;
-export const crashLogFile = () => path.join(app.getPath("userData"), "crash.log");
-const runningFile = () => path.join(app.getPath("userData"), "running.json");
+export { crashLogFile };
+let ready = false;
+const init = () => {
+  if (ready) return;
+  initCrashLog(app.getPath("userData"), app.getVersion(), os.hostname().replace(/[^\w.-]/g, "_"));
+  ready = true;
+};
 
-export function logCrash(kind: string, detail: unknown) {
+export function logCrash(kind: string, detail: unknown, proc = "main") {
   try {
-    const file = crashLogFile();
-    // One older copy is kept, so a burst of errors never pushes out the first one.
-    if (existsSync(file) && statSync(file).size > MAX_BYTES) renameSync(file, `${file}.old`);
+    init();
     const text = detail instanceof Error ? detail.stack || detail.message : typeof detail === "string" ? detail : JSON.stringify(detail);
-    appendFileSync(file, `${new Date().toISOString()} v${app.getVersion()} ${process.platform}-${process.arch} ${kind}\n${text}\n\n`);
+    appendCrash({ process: proc, reason: detail instanceof Error ? `${kind}: ${detail.message}` : kind, stack: text || undefined }, (s) => hideForSync(s, privacyVault().pinnedValues()));
   } catch {
     /* the log must never be what takes the app down */
   }
@@ -27,8 +30,8 @@ export function watchCrashes() {
   crashReporter.start({ uploadToServer: false, compress: true });
   process.on("uncaughtException", (err) => logCrash("uncaughtException", err));
   process.on("unhandledRejection", (err) => logCrash("unhandledRejection", err));
-  app.on("render-process-gone", (_e, _wc, d) => d.reason !== "clean-exit" && logCrash("window renderer gone", d));
-  app.on("child-process-gone", (_e, d) => d.reason !== "clean-exit" && logCrash("child process gone", d));
+  app.on("render-process-gone", (_e, _wc, d) => d.reason !== "clean-exit" && logCrash(`render-process-gone: ${d.reason}`, `exit ${d.exitCode}`, "renderer"));
+  app.on("child-process-gone", (_e, d) => d.reason !== "clean-exit" && logCrash(`child-process-gone: ${d.reason}`, `exit ${d.exitCode}`, d.type));
   // Freezes after sleep left no trace: sleep/wake lines sit next to any stall so the two can be told apart.
   void app.whenReady().then(() => {
     for (const e of ["suspend", "resume", "lock-screen", "unlock-screen"] as const) powerMonitor.on(e as "suspend", () => logCrash(`power ${e}`, ""));
@@ -43,17 +46,7 @@ export function watchCrashes() {
 }
 
 // Only the instance holding the single-instance lock: a second launch would otherwise see this one's marker.
-// A hard crash (out of memory, a native fault, the GPU giving up) runs no JavaScript, so the marker left behind
-// is how the next start knows about it.
 export function markRunning() {
-  const marker = runningFile();
-  if (existsSync(marker)) {
-    logCrash("previous run did not close normally", `It crashed, was killed, or the computer lost power. Crash dumps, if any: ${app.getPath("crashDumps")}`);
-  }
-  try {
-    writeFileSync(marker, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), version: app.getVersion(), os: `${os.type()} ${os.release()}` }));
-    process.on("exit", () => rmSync(marker, { force: true }));
-  } catch {
-    /* no marker, no unclean-exit note */
-  }
+  init();
+  markCore(app.getPath("userData"), app.getPath("crashDumps"));
 }

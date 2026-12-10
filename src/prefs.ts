@@ -49,6 +49,7 @@ export type UiPrefs = {
   minimap?: boolean;
   // Never start the Claude Code engine; runs go to the Claude API with the saved key.
   claudeCodeOff?: boolean;
+  crashLogsOff?: boolean;
 };
 
 export type PanelKey = "chats" | "files" | "inbox" | "status" | "help" | "settings";

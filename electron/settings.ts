@@ -61,6 +61,8 @@ export type UiPrefs = {
   minimap?: boolean;
   /** Never start the Claude Code engine; every run goes to the Claude API with the saved key. Per computer. */
   claudeCodeOff?: boolean;
+  /** Don't copy this computer's crash log into the sync repository. Per computer. */
+  crashLogsOff?: boolean;
 };
 
 const PANEL_KEYS = ["chats", "files", "inbox", "status", "help", "settings"] as const;
@@ -174,6 +176,7 @@ function normalize(raw: Partial<UiPrefs> | null | undefined): UiPrefs {
     vibeMode: r.vibeMode === true,
     minimap: r.minimap === true,
     claudeCodeOff: r.claudeCodeOff === true,
+    crashLogsOff: r.crashLogsOff === true,
   };
 }
 

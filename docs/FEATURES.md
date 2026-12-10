@@ -280,6 +280,7 @@ See [SECURITY.md](./SECURITY.md#saved-logins) for what this does and doesn't pro
 - **What goes up:** chats, project names and remotes, memory, and these settings: fonts, theme, code panel, hidden chats, Auto model list, reviewer and autocomplete model, privacy mode, and Cursor mode.
 - **What stays on the computer:** API keys, saved logins, project folder paths, and the rest of the settings.
 - **Hidden in the pushed copy:** passwords and tokens in chats become `[hidden]`. Your local copy keeps them, so the repository alone can't restore them.
+- **Crash logs:** when sync is on, each computer also copies its crash and error log (main-process errors, a closed window, a crashed helper process) to `logs/<computer name>/crash.jsonl` in the sync repository, on the next sync. Secrets are hidden, your home folder shows as `~`, and no chat text is included; it keeps the last 100 entries from the last 30 days. **Settings → Sync → Crash logs from your computers** lists entries from every computer and has a checkbox to stop sharing this computer's log.
 - Your project code is not part of this. It stays in each project's own repository.
 
 **Two computers, one chat.** If both add to the same chat between syncs, both sets of messages are kept, this computer's first. A rewind on the computer that changed the chat last stands. If another computer pushed first, sync takes its commit and merges again on top of it; nothing is force-pushed.
@@ -453,7 +454,7 @@ On Windows setup installs, the app checks git tags every six hours, when you ope
 
 ### Crash log
 
-When the app or one of its windows stops unexpectedly, the reason goes to `crash.log` in the app's data folder (`%APPDATA%\AgenticOps Desk\crash.log` on Windows): errors the app caught and kept running through, a window's page crashing (it reloads by itself), a helper process dying, and, on the next start, a note that the previous run never closed normally. Crash dumps for hard crashes stay in the `Crashpad` folder next to it; nothing is uploaded. Past 256 KB the file becomes `crash.log.old`. **Settings → Updates → Show crash log** opens the folder with the file selected.
+When the app or one of its windows stops unexpectedly, the reason goes to `crash-log.jsonl` in the app's data folder: errors the app caught and kept running through, a window's page crashing (it reloads by itself), a helper process dying, and, on the next start, a note that the previous run never closed normally. Secrets are hidden, the home folder shows as `~`, and the file keeps the last 100 entries from the last 30 days. Crash dumps for hard crashes stay in the `Crashpad` folder next to it; nothing is uploaded. **Settings → Updates → Show crash log** opens the folder with the file selected. With sync on, the log is also copied to the sync repository (see Crash logs under Sync).
 
 ## Keyboard
 

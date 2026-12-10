@@ -1216,6 +1216,17 @@ test("parseGhAccounts lists every signed-in account and which is active", async 
   assert.deepEqual(parseGhAccounts("You are not logged into any GitHub hosts."), []);
 });
 
+test("loginForRemote: the owner name or the org admin picks between two logins on one host", async () => {
+  const { loginForRemote, pickOwners } = await import("./loginSelect.ts");
+  const L = (user: string) => ({ id: `github.com|${user}`, kind: "github" as const, host: "github.com", user, source: "gh" as const });
+  const admin = L("AdminUser"), me = L("me");
+  const owners = pickOwners([{ id: me.id, host: "github.com", owner: "Org", role: "member" }, { id: admin.id, host: "github.com", owner: "Org", role: "admin" }]);
+  assert.equal(loginForRemote("https://github.com/Org/app.git", [me, admin], {}, owners)?.user, "AdminUser", "org admin wins over member");
+  assert.equal(loginForRemote("git@github.com:me/x.git", [me, admin], {}, owners)?.user, "me", "owner name matches the login");
+  assert.equal(loginForRemote("https://github.com/stranger/x", [me, admin], {}, owners), null, "still ambiguous");
+  assert.equal(loginForRemote("https://github.com/Org/app", [me, admin], { "github.com/org/app": me.id }, owners)?.user, "me", "pin wins");
+});
+
 test("loginForRemote: one login per host is used, two need a pick, none means local", async () => {
   const { loginForRemote, hostOfRemote, remoteKey } = await import("./loginSelect.ts");
   const L = (host: string, user: string, kind: "github" | "gitlab" = "github") => ({ id: `${host}|${user}`, kind, host, user, source: "token" as const });

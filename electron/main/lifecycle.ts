@@ -58,7 +58,7 @@ export function restartWhenIdle() {
 }
 
 export function registerLifecycle() {
-  // watchCrashes (above) writes these to crash.log; the console copy is for dev runs.
+  // watchCrashes (above) writes these to the crash log; the console copy is for dev runs.
   process.on("uncaughtException", (err) => {
     console.error("uncaughtException", err);
     if (state.win && !state.win.isDestroyed()) state.win.setTitle("AgenticOps Desk (an error was logged; see Settings → Updates → Crash log)");
@@ -217,7 +217,7 @@ export function registerLifecycle() {
     });
   }).catch((err) => {
     // A throw before createWindow left a running app with no window, holding the single-instance lock,
-    // so every later launch quit at once. Open the window anyway; the cause is in crash.log.
+    // so every later launch quit at once. Open the window anyway; the cause is in the crash log.
     logCrash("start-up failed", err);
     if (app.hasSingleInstanceLock() && (!state.win || state.win.isDestroyed())) createWindow();
   });
