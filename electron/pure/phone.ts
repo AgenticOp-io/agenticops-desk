@@ -64,9 +64,9 @@ export function parsePhoneMessage(value: unknown): PhoneMessage | null {
   return { chat, title, text, host, ...(project ? { project } : {}), ...(image ? { image } : {}) };
 }
 
-// Phone pairing second factor: the QR holds the token encrypted under a one-time 8-digit code that only the desk screen shows,
-// so a photo of the QR alone is useless. Format: "ADPAIR2 <login> <id> <salt>.<iv>.<ciphertext+tag>" (base64url); opened in mobile/github.ts.
-// shortcut: the code is on the same screen as the QR, so a photo of both defeats it; upgrade to a TOTP the phone enrolls once.
+// Phone pairing second factor: the QR holds the token encrypted under a one-time 8-digit code (shown on the desk) plus a 6-digit TOTP code
+// from the user's authenticator (verified on the desk before the QR is made; see totp.ts), so a stolen QR, or a photo of the whole screen, is useless.
+// Format: "ADPAIR2 <login> <id> <salt>.<iv>.<ciphertext+tag>" (base64url); opened in mobile/github.ts.
 export const PAIR_KDF_ROUNDS = 300_000;
 // The sealed text is the token, then (if any) a newline and the space-separated owner/name repos the phone should show,
 // then (if any) a newline and the phone's setup as JSON (API key, cloud desk login), so nothing is typed on the phone.

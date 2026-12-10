@@ -642,6 +642,28 @@ export async function phoneKey(create = false): Promise<Buffer | null> {
   await writeJsonAtomic(phoneKeyFile(), { enc: safeStorage.encryptString(key.toString("base64")).toString("base64") });
   return (phoneKeyCache = key);
 }
+// The pairing second factor (TOTP secret): encrypted with safeStorage in userData/phone-totp.json, never synced, never sent to the renderer
+// except as the enrollment display until the first correct code confirms it.
+const totpFile = () => path.join(app.getPath("userData"), "phone-totp.json");
+export async function phoneTotp(create = false): Promise<{ secret: Buffer; confirmed: boolean } | null> {
+  const saved = (await readJson(totpFile(), null)) as { enc?: string; confirmed?: boolean } | null;
+  if (saved?.enc && safeStorage.isEncryptionAvailable()) {
+    try {
+      return { secret: Buffer.from(safeStorage.decryptString(Buffer.from(saved.enc, "base64")), "base64"), confirmed: !!saved.confirmed };
+    } catch {
+      if (!create) return null;
+    }
+  }
+  if (!create) return null;
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("This computer can't protect the pairing secret, so it can't pair a phone.");
+  const secret = (await import("./pure/totp")).newTotpSecret();
+  await writeJsonAtomic(totpFile(), { enc: safeStorage.encryptString(secret.toString("base64")).toString("base64"), confirmed: false });
+  return { secret, confirmed: false };
+}
+export async function confirmPhoneTotp(): Promise<void> {
+  const saved = (await readJson(totpFile(), null)) as { enc?: string } | null;
+  if (saved?.enc) await writeJsonAtomic(totpFile(), { enc: saved.enc, confirmed: true });
+}
 // Set by main.ts: the permission prompts a phone may answer, for these chats.
 let approvalSource: (chatIds: Set<string>) => Array<{ chat: string; request: string; summary: string; detail: string; tool: string; questions?: unknown[] }> = () => [];
 export function setApprovalSource(fn: typeof approvalSource) {

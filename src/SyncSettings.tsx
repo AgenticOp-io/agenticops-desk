@@ -14,10 +14,11 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
   const [url, setUrl] = useState("");
   const [view, setView] = useState<SyncView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [pair, setPair] = useState<{ ok: boolean; image?: string; login?: string; code?: string; error?: string } | null>(null);
+  const [pair, setPair] = useState<{ ok: boolean; image?: string; login?: string; code?: string; error?: string; enroll?: { image: string; text: string }; needTotp?: boolean } | null>(null);
+  const [totp, setTotp] = useState("");
   // Don't leave the sign-in on screen: the code hides itself after two minutes.
   useEffect(() => {
-    if (!pair?.image) return;
+    if (!pair?.image && !pair?.needTotp) return;
     const t = setTimeout(() => setPair(null), 120_000);
     return () => clearTimeout(t);
   }, [pair]);
@@ -243,6 +244,21 @@ ${c.stack ?? ""}`}</pre>
           {pair ? "Hide code" : "Show pairing code"}
         </button>
       </div>
+      {pair?.enroll && (
+        <>
+          <p className="settings-hint">First time: scan this with an authenticator app (or add the text by hand). It is shown only until you confirm a code below.</p>
+          <img src={pair.enroll.image} alt="Authenticator setup" width={160} height={160} style={{ background: "#fff" }} />
+          <code>{pair.enroll.text}</code>
+        </>
+      )}
+      {pair?.needTotp && (
+        <div className="provider-line">
+          <input value={totp} onChange={(e) => setTotp(e.target.value.replace(/D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="off" aria-label="Authenticator code" placeholder="6-digit authenticator code" />
+          <button type="button" className="btn" disabled={totp.length !== 6} onClick={() => window.desk.phonePairQr(totp).then((r) => (setTotp(""), setPair(r))).catch(fail)}>
+            Show pairing code
+          </button>
+        </div>
+      )}
       {pair?.error && <p className="settings-hint">{pair.error}</p>}
       {pair?.code && <div className="settings-label">Code for the phone: {pair.code.replace(/(\d{4})(\d{4})/, "$1 $2")}</div>}
       {pair?.image && <img src={pair.image} alt={`Pairing code for ${pair.login}`} width={240} height={240} style={{ background: "#fff" }} />}

@@ -83,7 +83,7 @@ export async function openPairCode(p: PairCode, pin: string): Promise<string> {
   try {
     return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(p.iv) }, key, unb64(p.ct)));
   } catch {
-    throw new Error("Wrong code. Check the 8 digits on the desk.");
+    throw new Error("Wrong code. Check the 8 digits on the desk and the authenticator code.");
   }
 }
 
