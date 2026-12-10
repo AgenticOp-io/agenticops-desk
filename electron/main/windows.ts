@@ -181,6 +181,9 @@ export function createWindow() {
       e.preventDefault();
       ensureTray();
       state.win?.hide();
+      // Without this the close looks like a quit, and a waiting update never loads.
+      if (process.platform === "win32")
+        state.tray?.displayBalloon({ title: "AgenticOps Desk is still running", content: "A chat is still working. To quit, right-click this icon and choose Quit." });
       return;
     }
     // Idle close: the renderer still holds the last debounced chat saves, so flush them before

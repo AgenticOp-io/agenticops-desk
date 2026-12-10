@@ -116,8 +116,8 @@ const runUpdate = oneAtATime(async (): Promise<PatchResult> => {
   const tag = lastTag.value;
   const state = await readState();
   const current = state.version ?? app.getVersion();
-  if (state.trial && !state.tried) return readyNote(current);
-  if (!process.env.AGENTICOPS_DESK_PATCH_FROM && !(tag && isNewerVersion(tag, current))) return { ready: false, note: "" };
+  // A staged patch waiting for a restart must not hide a newer release; applyPatch keeps its fallback.
+  if (!process.env.AGENTICOPS_DESK_PATCH_FROM && !(tag && isNewerVersion(tag, current))) return state.trial && !state.tried ? readyNote(current) : { ready: false, note: "" };
   const source = await fetchPatch(tag ?? "");
   if (!source) return { ready: false, note: `${tag} is out. It came without a code update, so it needs the full installer.` };
   try {
