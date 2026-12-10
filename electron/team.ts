@@ -14,7 +14,7 @@ import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, rememberedChats } from "./library";
 import { generateLocally } from "./localModel";
 import { USAGE_LIMIT_NOTE, type QueuedMessage, dequeueMessage, enqueueMessage, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, usageLimitHit, waitReady } from "./pureFeatures";
-import { saveOpenWork } from "./memory";
+import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
 import { runGit } from "./features";
@@ -105,6 +105,8 @@ async function retireWorker(managerId: string, id: string, t: Team): Promise<str
   delete t.workers[id];
   save();
   runs.delete(id);
+  const mine = (await rememberedChats()).find((c) => c.id === managerId);
+  if (mine?.projectPath) removeWorkerOpenWork(mine.projectPath, id);
   const w = getWindow?.();
   if (w && !w.isDestroyed()) w.webContents.send("team:retired", id); // the window archives the chat
   return "";

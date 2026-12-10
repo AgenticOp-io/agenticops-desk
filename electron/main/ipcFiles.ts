@@ -7,7 +7,9 @@ import { writeTextAtomicSync } from "../jsonStore";
 import { devServerCommand, insideAny, parseSymbolHits, renameClashes, SYMBOL_KINDS } from "../pureFeatures";
 import { termRuns } from "../pure/termRuns";
 import { searchWorkspaceFiles } from "../cursor";
-import { memoryDirs } from "../memory";
+import { readOpenWork } from "../memory";
+import { liveOpenWork } from "../recallCore";
+import { rememberedChats } from "../library";
 import { worktreeFor } from "../worktrees";
 import { importOtherTools } from "../ideImport";
 import { closeShell, openShell, readProjectDoc, writeProjectDoc, writeShell } from "../features";
@@ -77,11 +79,11 @@ export function registerFilesIpc() {
     return buf.toString("utf8");
   });
 
-  // The "Open work" bubble: the numbered items of the project's open-work-plan.md note, if it has one.
+  // The "Open work" bubble: the live list in the project's open-work.md, minus lines for workers that no longer exist.
   ipcMain.handle("openWork:read", async (_e, workspace: string) => {
     try {
-      const txt = await fs.readFile(path.join(memoryDirs(workspace).project, "open-work-plan.md"), "utf8");
-      return txt.split(String.fromCharCode(10)).filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/\*\*/g, "").slice(0, 160));
+      const ids = new Set((await rememberedChats()).map((c) => c.id));
+      return liveOpenWork(readOpenWork(workspace), (id) => ids.has(id)).map((l) => l.slice(0, 160));
     } catch {
       return [];
     }
