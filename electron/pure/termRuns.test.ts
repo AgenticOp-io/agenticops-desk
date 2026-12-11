@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isWaitCommand, teeCommand,termAppend, termKiller, termLive, termResult, termRuns, termStart, termStop } from "./termRuns.ts";
+import { isWaitCommand, teeCommand, termAppend, termEnded, termKiller, termLive, termResult, termRuns, termStart, termStop } from "./termRuns.ts";
 
 test("stopping one Direct command kills only it; a finished or engine-run command reports false", () => {
   let killed = 0;
@@ -42,6 +42,20 @@ test("the Direct engine's run_command becomes a terminal entry", () => {
   termStart("c5", "r", "run_command", { command: "npm test" });
   termAppend("c5", "r", "ok\n");
   assert.equal(termRuns("c5")[0].output, "ok\n");
+  termResult("c5", "r", "ok\n(exit code 0)", false);
+  assert.equal(termRuns("c5")[0].status, "done");
+  termStart("c5", "s", "run_command", { command: "npm test" });
+  termResult("c5", "s", "line 1\n(exit code 1)", false);
+  assert.equal(termRuns("c5")[1].status, "failed");
+});
+
+test("a run that ends cuts off its foreground commands; background ones keep going", () => {
+  termStart("c6", "f", "Bash", { command: "loop" });
+  termStart("c6", "b", "Bash", { command: "npm run dev", run_in_background: true });
+  termAppend("c6", "f", "line 4\n");
+  termEnded("c6");
+  assert.deepEqual(termRuns("c6").map((r) => r.status), ["failed", "running"]);
+  assert.equal(termRuns("c6")[0].output, "line 4\n");
 });
 
 test("servers and waits match the Waiting matcher; ordinary commands do not", () => {

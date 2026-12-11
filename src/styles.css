@@ -202,7 +202,6 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .run-progress.phase-waiting { background: #0b2220; color: #99f6e4; }
 .list-item.running.phase-waiting { border-left-color: #2dd4bf; }
 .list-item.running.phase-waiting .list-sub { color: #2dd4bf; }
-.phase-waiting { color: #2dd4bf; }
 .run-progress.phase-pushing { background: #241018; color: #fbcfe8; }
 .run-progress.phase-approval { background: #2a2110; color: #fde68a; }
 .run-progress-status { font-weight: 600; }
@@ -395,6 +394,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .chat-head .phase { max-width: 420px; }
 .phase-thinking { color: #fbbf24; }
 .phase-writing { color: #93c5fd; }
+.phase-waiting { color: #2dd4bf; }
 .phase-pushing { color: #f9a8d4; }
 .phase-approval { color: #fbbf24; }
 .list-title {

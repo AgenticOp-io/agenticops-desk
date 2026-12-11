@@ -638,11 +638,11 @@ export function runClaude(opts: RunOptions) {
       if (!seen || session.stopping) return;
       // Never interrupt: that kills the command in progress (a build, a test run) and the agent reads the
       // cut-off as "the user stopped this". Priority "next" is read as soon as that command finishes.
+      // No phase: a command still running keeps its "Waiting" or "Working" until it ends.
       const follow = () => {
         send(opts.win, {
           kind: "status",
           running: true,
-          phase: "thinking",
           text: "Following your instruction…",
           sessionId: session.claudeSession,
           chatId,
