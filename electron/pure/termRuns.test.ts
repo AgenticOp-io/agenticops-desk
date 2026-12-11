@@ -3,7 +3,22 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { teeCommand, termAppend, termLive, termResult, termRuns, termStart } from "./termRuns.ts";
+import { teeCommand, termAppend, termKiller, termLive, termResult, termRuns, termStart, termStop } from "./termRuns.ts";
+
+test("stopping one Direct command kills only it; a finished or engine-run command reports false", () => {
+  let killed = 0;
+  termStart("c4", "e", "Bash", { command: "a" });
+  termKiller("c4", "e", () => killed++);
+  assert.equal(termStop("c4", "e"), true);
+  assert.equal(killed, 1);
+  assert.equal(termStop("c4", "e"), false);
+  termStart("c4", "f", "Bash", { command: "b" });
+  termKiller("c4", "f", () => killed++);
+  termResult("c4", "f", "done", false);
+  assert.equal(termStop("c4", "f"), false);
+  assert.equal(killed, 1);
+  assert.equal(termStop("c4", "g"), false);
+});
 
 test("shell tool calls become terminal entries", () => {
   termStart("c1", "a", "Bash", { command: "ping -n 20 127.0.0.1" });

@@ -38,6 +38,7 @@ export function termStart(chatId: string, id: string, name: string, input: unkno
 }
 
 export function termResult(chatId: string, id: string, content: unknown, isError: boolean) {
+  killers.delete(`${chatId}\0${id}`);
   const run = runs.get(chatId)?.find((r) => r.id === id);
   if (!run) return;
   if (run.liveFile) {
@@ -81,6 +82,21 @@ export function termLive(chatId: string, id: string, file: string) {
 
 export function termRuns(chatId: string): TermRun[] {
   return runs.get(chatId) ?? [];
+}
+
+// Direct engine only: it owns the child process. The default engine's commands live inside the agent's own process.
+const killers = new Map<string, () => void>();
+export function termKiller(chatId: string, id: string, fn: () => void) {
+  killers.set(`${chatId}\0${id}`, fn);
+}
+/** Stops one running command. False when this command has no killer of its own (the caller stops the whole run). */
+export function termStop(chatId: string, id: string): boolean {
+  const key = `${chatId}\0${id}`;
+  const fn = killers.get(key);
+  if (!fn) return false;
+  killers.delete(key);
+  fn();
+  return true;
 }
 
 export function termClear(chatId: string) {

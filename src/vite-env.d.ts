@@ -427,6 +427,7 @@ declare global {
       readProjectDoc: (cwd: string, name: string) => Promise<string>;
       writeProjectDoc: (cwd: string, name: string, contents: string) => Promise<boolean>;
       termRuns: (chatId: string) => Promise<TermRunView[]>;
+      termStop: (chatId: string, id: string) => Promise<boolean>;
       openShell: (cwd: string) => Promise<{ id: string; backlog: string }>;
       restartShell: (cwd: string) => Promise<{ id: string; backlog: string }>;
       writeShell: (id: string, text: string) => Promise<boolean>;

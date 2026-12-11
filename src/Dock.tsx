@@ -46,28 +46,47 @@ export function Terminal({ workspace, chatId }: { workspace: string; chatId?: st
   }, [chatId]);
   if (!chatId) return <ProjectShell workspace={workspace} />;
   const running = runs.filter((r) => r.status === "running");
-  const cur = sel === "shell" ? undefined : runs.find((r) => r.id === sel) ?? running[running.length - 1] ?? runs[runs.length - 1];
+  const past = runs.filter((r) => r.status !== "running").reverse();
+  const cur = sel === "shell" ? undefined : runs.find((r) => r.id === sel) ?? running[running.length - 1];
+  const stop = (r: TermRunView) => {
+    if (window.confirm(`Stop this command?\n\n${r.command.slice(0, 200)}\n\nOn the default engine this stops the agent's whole run.`)) void window.desk.termStop(chatId, r.id);
+  };
   return (
     <div className="dock-body">
       <div className="term-tabs" style={{ display: "flex", gap: 4, flexWrap: "wrap", padding: 4 }}>
-        {runs.map((r) => (
-          <button key={r.id} type="button" className={`ghost ${cur?.id === r.id ? "on" : ""}`} title={r.command} onClick={() => setSel(r.id)}>
-            {r.status === "running" ? "● " : r.status === "failed" ? "✕ " : "✓ "}
-            {r.command.replace(/\s+/g, " ").slice(0, 28)}
-          </button>
+        {running.map((r) => (
+          <span key={r.id} style={{ display: "inline-flex" }}>
+            <button type="button" className={`ghost ${cur?.id === r.id ? "on" : ""}`} title={r.command} onClick={() => setSel(r.id)}>
+              {"● "}
+              {r.command.replace(/\s+/g, " ").slice(0, 28)}
+            </button>
+            <button type="button" className="ghost" title="Stop this command" onClick={() => stop(r)}>
+              ■
+            </button>
+          </span>
         ))}
         <button type="button" className={`ghost ${cur ? "" : "on"}`} onClick={() => setSel("shell")}>
           Project shell
         </button>
       </div>
       {cur ? (
-        <pre className="term-out">
-          {running.length ? "" : "Nothing is running right now. Last command:\n"}
-          {`$ ${cur.command}\n${cur.output || (cur.status === "running" ? "(running; output shows when it finishes)" : "(no output)")}`}
-        </pre>
+        <pre className="term-out">{`$ ${cur.command}\n${cur.output || "(running; output shows when it finishes)"}`}</pre>
+      ) : sel !== "shell" && sel && past.some((r) => r.id === sel) ? (
+        <pre className="term-out">{`$ ${past.find((r) => r.id === sel)!.command}\n${past.find((r) => r.id === sel)!.output || "(no output)"}`}</pre>
       ) : (
         <>
           {!runs.length && <div className="term-out" style={{ flex: "none", minHeight: 0 }}>The agent has not run a command in this chat yet.</div>}
+          {past.length > 0 && (
+            <details style={{ padding: 4 }}>
+              <summary>Past commands ({past.length})</summary>
+              {past.map((r) => (
+                <button key={r.id} type="button" className="ghost" style={{ display: "block" }} title={r.command} onClick={() => setSel(r.id)}>
+                  {r.status === "failed" ? "✕ " : "✓ "}
+                  {r.command.replace(/\s+/g, " ").slice(0, 60)}
+                </button>
+              ))}
+            </details>
+          )}
           <ProjectShell workspace={workspace} />
         </>
       )}

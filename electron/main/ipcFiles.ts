@@ -5,7 +5,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeTextAtomicSync } from "../jsonStore";
 import { devServerCommand, insideAny, parseSymbolHits, renameClashes, SYMBOL_KINDS } from "../pureFeatures";
-import { termRuns } from "../pure/termRuns";
+import { termRuns, termStop } from "../pure/termRuns";
+import { stopClaude } from "../claude";
 import { searchWorkspaceFiles } from "../cursor";
 import { readOpenWork } from "../memory";
 import { liveOpenWork } from "../recallCore";
@@ -151,6 +152,11 @@ export function registerFilesIpc() {
       }),
     ),
   );
+  // Direct commands are killed one by one; the default engine has no handle on a single command, so its run is stopped.
+  ipcMain.handle("term:stop", (_e, chatId: string, id: string) => {
+    if (!termStop(String(chatId), String(id))) stopClaude(state.win, String(chatId));
+    return true;
+  });
   ipcMain.handle("shell:write", (_e, id: string, text: string) => writeShell(id, text));
   ipcMain.handle("shell:restart", (e, cwd: string) => {
     closeShell(shellKey(cwd));

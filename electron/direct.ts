@@ -50,7 +50,7 @@ import { healHistory } from "./healHistory";
 import { writeJsonAtomicSync, writeTextAtomicSync } from "./jsonStore";
 import { loadSettings } from "./settings";
 import { recordUsage } from "./usageLog";
-import { termAppend, termResult, termStart } from "./pure/termRuns";
+import { termAppend, termKiller, termResult, termStart } from "./pure/termRuns";
 
 // The Direct engine: AgenticOps Desk's own agent loop, talking straight to a model API instead of Claude Code.
 // It reuses the chat session for approvals, folder trust, change snapshots and stop handling.
@@ -275,6 +275,7 @@ function runShell(ctx: Ctx, command: string, timeoutSec: number, id?: string): P
         child.kill();
       }
     };
+    if (id) termKiller(ctx.chatId, id, kill);
     const timer = setTimeout(() => {
       out += `\n(stopped after ${timeoutSec}s)`;
       kill();
