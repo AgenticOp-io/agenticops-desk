@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, rmSync, symlinkSync, appendFileSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, symlinkSync, appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import { runGit } from "./features";
+import { removeLink } from "./pure/paths";
 import { readJson, serialized, writeJsonAtomic } from "./jsonStore";
 
 // A chat can run in its own git worktree, so chats in one repository don't edit the same files. The worktree lives
@@ -46,8 +47,7 @@ export async function linkModules(dir: string, also?: string): Promise<void> {
   const usable = (d: string) => existsSync(path.join(d, ".bin"));
   if (existsSync(link)) {
     // A link to an empty folder (the main checkout's, seen 2026-12-10) is replaced; a real folder is never touched.
-    if (usable(link) || !lstatSync(link).isSymbolicLink()) return;
-    rmSync(link, { force: true });
+    if (usable(link) || !lstatSync(link).isSymbolicLink() || removeLink(link)) return;
   }
   const common = await runGit(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (!common.ok) return;
@@ -61,16 +61,6 @@ export async function linkModules(dir: string, also?: string): Promise<void> {
     if (exclude && !(existsSync(exclude) && readFileSync(exclude, "utf8").split(/\r?\n/).includes("/node_modules"))) appendFileSync(exclude, "\n/node_modules\n");
   } catch {
     // no link: the worker can still install its own
-  }
-}
-
-// Takes the link out before git removes the worktree, so nothing ever deletes through it into the real node_modules.
-function unlinkModules(dir: string) {
-  const link = path.join(dir, "node_modules");
-  try {
-    if (lstatSync(link).isSymbolicLink()) rmSync(link, { force: true });
-  } catch {
-    // none
   }
 }
 
@@ -138,7 +128,9 @@ export async function removeWorktree(chatId: string, force = false): Promise<{ o
   if (existsSync(tree.path) && !force) {
     if (await unmergedWork(chatId)) return { ok: false, note: "The worktree has changes that aren't merged." };
   }
-  unlinkModules(tree.path);
+  // git worktree remove --force deletes through a junction, which emptied the real node_modules (2026-12-10).
+  const stuck = removeLink(path.join(tree.path, "node_modules"));
+  if (stuck) return { ok: false, note: `The worktree was not removed, so git can't delete through its node_modules link. ${stuck}` };
   const removed = existsSync(tree.path) ? await runGit(tree.base, ["worktree", "remove", "--force", tree.path]) : { ok: true, output: "" };
   if (!removed.ok) return { ok: false, note: `The worktree could not be removed: ${removed.output}` };
   await runGit(tree.base, ["worktree", "prune"]);
