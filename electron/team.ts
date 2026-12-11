@@ -438,7 +438,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       let warn = "";
       if (worktree) {
         const made = await createWorktree(id, folder, from);
-        where = typeof made === "string" ? `${where} (no worktree: ${made})` : `its own worktree of ${folder}`;
+        where = typeof made === "string" ? `${where} (no worktree: ${made})` : `its own worktree ${made.path}, branched from ${from ? `your worktree ${from}` : folder}`;
         const dirty = (await runGit(from ?? folder, ["status", "--porcelain"])).output.trim();
         if (dirty && typeof made !== "string") warn = ` WARNING: you have ${dirty.split("\n").length} uncommitted file(s); the worker branched from your last commit and cannot see them. Commit them first if it needs them.`;
       }

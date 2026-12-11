@@ -40,15 +40,20 @@ export async function worktreeFor(chatId: string, base?: string): Promise<Worktr
 
 // Links node_modules from the main checkout (the one that owns the .git folder) into a worktree, so tsc and tests run there.
 // The link is excluded in info/exclude: .gitignore's "node_modules/" doesn't match a link, and `git add -A` would commit it.
-// also: another checkout to borrow from (the manager's worktree) when the main checkout's node_modules is missing or empty.
+// also: the checkout the worktree branched from (the manager's worktree); its node_modules is tried before the main checkout's.
 export async function linkModules(dir: string, also?: string): Promise<void> {
   const link = path.join(dir, "node_modules");
-  if (existsSync(link)) return;
+  const usable = (d: string) => existsSync(path.join(d, ".bin"));
+  if (existsSync(link)) {
+    // A link to an empty folder (the main checkout's, seen 2026-12-10) is replaced; a real folder is never touched.
+    if (usable(link) || !lstatSync(link).isSymbolicLink()) return;
+    rmSync(link, { force: true });
+  }
   const common = await runGit(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (!common.ok) return;
   const main = path.join(path.dirname(path.resolve(common.output.trim())), "node_modules");
   // An empty folder (no .bin) would leave tsc and the tests missing, so it doesn't count.
-  const source = [main, also && path.join(also, "node_modules")].find((d): d is string => !!d && existsSync(path.join(d, ".bin")));
+  const source = [also && path.join(also, "node_modules"), main].find((d): d is string => !!d && usable(d));
   if (!source) return;
   try {
     symlinkSync(source, link, "junction");
