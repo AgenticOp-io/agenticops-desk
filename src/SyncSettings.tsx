@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { hostOfRemote, remoteKey } from "../electron/loginSelect";
 import { GitLogins, type Login } from "./GitLogins";
 
 type SyncView = {
@@ -25,17 +24,14 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
 
   type Acct = { host: string; user: string };
   const [logins, setLogins] = useState<Login[]>([]);
-  const [pins, setPins] = useState<Record<string, string>>({});
   const [acct, setAcct] = useState("");
   const loadLogins = () =>
     void window.desk.gitLogins().then((c) => {
       setLogins(c.logins);
-      setPins(c.pins);
-      setAcct((cur) => (c.logins.some((l) => l.id === cur) ? cur : c.logins.length === 1 ? c.logins[0].id : ""));
+      setAcct((cur) => (c.logins.some((l) => l.id === cur) ? cur : c.logins[0]?.id ?? ""));
     });
   useEffect(loadLogins, []);
   const account = (): Acct | null => logins.find((l) => l.id === acct) ?? null;
-  const many = logins.length > 1;
   const [repos, setRepos] = useState<Array<{ repo: string; on: boolean; added: boolean }>>([]);
   const [newRepo, setNewRepo] = useState("");
   useEffect(() => {
@@ -93,16 +89,6 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
         computer, and passwords and tokens in a chat are hidden in the pushed copy. Leave the address empty to use your existing sync repository, or create a private one on your GitHub account if there is none. That also connects a second computer. Each project keeps its chats on every computer;
         clone it here when you want the files, or locate its folder from the sidebar.
       </p>
-      {many && (
-        <div className="provider-line">
-          <select value={acct} onChange={(e) => setAcct(e.target.value)} aria-label="Login to sync as">
-            <option value="">Choose a login…</option>
-            {logins.map((l) => (
-              <option key={l.id} value={l.id}>{l.user} on {l.host}</option>
-            ))}
-          </select>
-        </div>
-      )}
       <GitLogins
         logins={logins}
         busy={busy}
@@ -110,17 +96,6 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
         onChanged={loadLogins}
         onConnect={(u, l) => { setUrl(u); setAcct(l.id); run(window.desk.setSyncUrl(u, l)); }}
       />
-      {(view?.projects ?? []).filter((p) => p.remote && logins.filter((l) => l.host === hostOfRemote(p.remote)).length > 1).map((p) => (
-        <div className="provider-line" key={p.id}>
-          <span>{p.name}</span>
-          <select value={pins[remoteKey(p.remote)] ?? ""} onChange={(e) => void window.desk.pinLogin(p.remote, e.target.value).then(loadLogins)} aria-label={`Login for ${p.name}`}>
-            <option value="">Choose a login…</option>
-            {logins.filter((l) => l.host === hostOfRemote(p.remote)).map((l) => (
-              <option key={l.id} value={l.id}>{l.user}</option>
-            ))}
-          </select>
-        </div>
-      ))}
       <div className="provider-line">
         <input
           value={url}
@@ -133,7 +108,7 @@ export function SyncSettings({ onChanged }: { onChanged: () => void }) {
       <div className="signin-row">
         <button
           className="btn"
-          disabled={busy || (many && !acct)}
+          disabled={busy}
           onClick={() => {
             run(url.trim() ? window.desk.setSyncUrl(url, account()) : window.desk.createSyncRepo(account()));
           }}

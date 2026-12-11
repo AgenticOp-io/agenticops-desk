@@ -1226,7 +1226,7 @@ test("loginForRemote: the owner name or the org admin picks between two logins o
   const owners = pickOwners([{ id: me.id, host: "github.com", owner: "Org", role: "member" }, { id: admin.id, host: "github.com", owner: "Org", role: "admin" }]);
   assert.equal(loginForRemote("https://github.com/Org/app.git", [me, admin], {}, owners)?.user, "AdminUser", "org admin wins over member");
   assert.equal(loginForRemote("git@github.com:me/x.git", [me, admin], {}, owners)?.user, "me", "owner name matches the login");
-  assert.equal(loginForRemote("https://github.com/stranger/x", [me, admin], {}, owners), null, "still ambiguous");
+  assert.equal(loginForRemote("https://github.com/stranger/x", [me, admin], {}, owners), me, "no match: first login on the host");
   assert.equal(loginForRemote("https://github.com/Org/app", [me, admin], { "github.com/org/app": me.id }, owners)?.user, "me", "pin wins");
 });
 
@@ -1240,7 +1240,7 @@ test("loginForRemote: one login per host is used, two need a pick, none means lo
   assert.equal(loginForRemote("https://gitlab.example.com/team/app.git", [gh, gl])?.user, "work");
   assert.equal(loginForRemote("https://bitbucket.org/a/b", [gh, gl]), null);
   const gh2 = L("github.com", "other");
-  assert.equal(loginForRemote("https://github.com/o/r", [gh, gh2]), null, "ambiguous host is never guessed");
+  assert.equal(loginForRemote("https://github.com/o/r", [gh, gh2]), gh, "several logins, no match: the first one");
   assert.equal(loginForRemote("https://github.com/o/r", [gh, gh2], { "github.com/o/r": gh2.id })?.user, "other");
   assert.equal(loginForRemote("https://github.com/o/r", [gh], { "github.com/o/r": "gone|x" })?.user, "me", "a pin to a removed login falls back");
 });

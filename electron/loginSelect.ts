@@ -76,7 +76,7 @@ export function loginForRemote(remote: string, logins: GitLogin[], pins: Record<
   if (byName.length === 1) return byName[0];
   const byOrg = onHost.find((l) => l.id === owners[ok]);
   if (byOrg) return byOrg;
-  return onHost.length === 1 ? onHost[0] : null;
+  return onHost[0] ?? null; // several logins, no owner match: the first one the host lists (gh's default); never asks
 }
 
 // Git asks the helper program for the user name, then the password. Other credential helpers are switched off for that
