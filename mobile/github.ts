@@ -127,7 +127,7 @@ export async function projectRepos(): Promise<Array<{ repo: string; head: string
       const projectId = inSync.get(repo);
       if (projectId) {
         // Public repo: its chats are in desk-sync, never on the repo's own branch.
-        const store: Store = { repo: deskSyncRepoOf(session.login()), branch: DESK_SYNC.branch, projectId };
+        const store: Store = { repo: await syncRepo(), branch: DESK_SYNC.branch, projectId };
         syncHead ??= await refHead(store.repo, store.branch);
         out.push({ repo, head: syncHead, store });
         continue;
@@ -320,6 +320,18 @@ export async function writeRepoFile(repo: string, file: string, content: string)
   return `Wrote ${file} to branch ${WORK}`;
 }
 
+// The desk's sync repo is whatever Sync was pointed at: <login>/desk-sync by default, or an org's repo such as <org>/desksync.
+let syncRepoFound: string | null = null;
+export async function syncRepo(): Promise<string> {
+  if (syncRepoFound) return syncRepoFound;
+  const mine = deskSyncRepoOf(session.login());
+  const orgs = await api("/user/orgs").then((r) => (r.ok ? (r.json() as Promise<Array<{ login: string }>>) : []), () => []);
+  for (const repo of [mine, ...orgs.flatMap((o) => [`${o.login}/desk-sync`, `${o.login}/desksync`])]) {
+    if ((await api(`/repos/${repo}/git/matching-refs/heads/status/`)).ok) return (syncRepoFound = repo);
+  }
+  return mine; // none has a status branch yet; not cached, so the next poll looks again
+}
+
 // Each desk force-pushes status/<computer> to the account's private desk-sync repo (pushStatus in electron/deskSync.ts).
 // ETags make an unchanged poll a cheap 304: one for the branch list, one per status.json.
 const etags = new Map<string, { tag: string; body: string }>();
@@ -336,7 +348,7 @@ async function cached(path: string, accept?: string): Promise<string | null> {
 }
 
 export async function loadStatuses(): Promise<StatusFile[]> {
-  const repo = `${session.login()}/desk-sync`;
+  const repo = await syncRepo();
   const refs = await cached(`/repos/${repo}/git/matching-refs/heads/status/`);
   if (!refs) return [];
   const names = (JSON.parse(refs) as Array<{ ref: string }>).map((r) => r.ref.slice("refs/heads/".length));
@@ -348,7 +360,7 @@ export async function loadStatuses(): Promise<StatusFile[]> {
 export async function loadOneProject(repo: string): Promise<Project> {
   const projectId = deskSyncProjects(await loadStatuses().catch(() => [])).get(repo);
   if (projectId) {
-    const store: Store = { repo: deskSyncRepoOf(session.login()), branch: DESK_SYNC.branch, projectId };
+    const store: Store = { repo: await syncRepo(), branch: DESK_SYNC.branch, projectId };
     return loadProject(repo, await refHead(store.repo, store.branch), store);
   }
   return loadProject(repo, await refHead(repo, BRANCH));
