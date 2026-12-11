@@ -2,6 +2,7 @@
   "appId": "io.agenticop.desk",
   "appName": "AgenticOps Remote",
   "webDir": "dist-mobile",
+  "android": { "loggingBehavior": "none" },
   "plugins": {
     "CapacitorHttp": { "enabled": true }
   }
