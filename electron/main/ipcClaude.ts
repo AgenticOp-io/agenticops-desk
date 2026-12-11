@@ -169,7 +169,9 @@ export function registerClaudeIpc() {
         const requested = typeof payload.model === "string" ? payload.model : "";
         let model = requested;
         try {
-          const picked = await chooseLearned(payload.chatId, payload.prompt, requested, payload.pinModel === true);
+          // A worker keeps the model its manager picked, also when the user or the phone writes to it.
+          const pin = payload.pinModel === true || Boolean(teamView().workers[payload.chatId]);
+          const picked = await chooseLearned(payload.chatId, payload.prompt, requested, pin);
           model = picked.model;
           send(state.win, { kind: "route", chatId: payload.chatId, model: picked.model, text: picked.label, learned: true, running: true });
         } catch (err) {

@@ -6,6 +6,11 @@ export function managerStuck(recent: string[], fingerprint: string, workersMoved
   return !workersMoved && recent.includes(fingerprint);
 }
 
+// Worker ids from a tool call: a list, or one string (which may hold several ids split by commas or spaces).
+export function idList(ids: string | string[]): string[] {
+  return [...new Set((Array.isArray(ids) ? ids : ids.split(/[\s,]+/)).map((s) => s.trim()).filter(Boolean))];
+}
+
 // A worker whose last words say it hit a usage limit or ran out of credits did not finish its task.
 export function usageLimitHit(text: string): boolean {
   return /hit your \d+-hour limit|usage limit|out of (extra )?(usage|credits)|credit balance is too low|limit reached/i.test(text);
