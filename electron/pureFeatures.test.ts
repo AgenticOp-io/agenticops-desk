@@ -1442,3 +1442,36 @@ test("limitError: only an engine error event is a limit stop, never the assistan
   assert.equal(parkPlan({ text: "You've hit your 5-hour limit", now, pinned: false, alternatives: ["m"], used: 3 })?.kind, "stop");
   assert.equal(parkPlan({ text: "You've hit your 5-hour limit", now, pinned: false, alternatives: ["m"], used: 2 })?.kind, "switch");
 });
+
+test("removeLink takes out a node_modules junction so git worktree remove keeps the real folder's files", async () => {
+  const { removeLink } = await import("./pureFeatures.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { execFileSync } = await import("node:child_process");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "desk-junction-"));
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stdio: "pipe" });
+  try {
+    const real = path.join(root, "real_modules");
+    fs.mkdirSync(path.join(real, ".bin"), { recursive: true });
+    fs.writeFileSync(path.join(real, "keep.txt"), "x");
+    const repo = path.join(root, "repo");
+    fs.mkdirSync(repo);
+    git(repo, "init", "-q");
+    fs.writeFileSync(path.join(repo, "f"), "1");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "i");
+    const wt = path.join(root, "wt");
+    git(repo, "worktree", "add", "-q", "-b", "w", wt);
+    const link = path.join(wt, "node_modules");
+    fs.symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
+    assert.equal(removeLink(link), "");
+    assert.equal(fs.existsSync(link), false);
+    git(repo, "worktree", "remove", "--force", wt);
+    assert.deepEqual(fs.readdirSync(real).sort(), [".bin", "keep.txt"]);
+    assert.equal(removeLink(path.join(root, "missing")), ""); // nothing there
+    assert.equal(removeLink(real), ""); // a real folder is not a link and is left alone
+    assert.equal(fs.existsSync(path.join(real, "keep.txt")), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
