@@ -6,6 +6,7 @@ import { locateProject } from "../library";
 import { carryProjectMemory } from "../memory";
 import { worktreeCwd, worktreeFor } from "../worktrees";
 import { patchSettings } from "../settings";
+import { teamView } from "../team";
 import { state } from "./state";
 
 export const IGNORED_DIRS = new Set([
@@ -108,6 +109,8 @@ export function canTouch(target: string, allowRoot = false) {
 
 // Where a chat's run happens: its own worktree when it has one for this folder, otherwise the folder.
 export async function runFolder(chatId: string, folder: string) {
-  const tree = await worktreeFor(chatId, folder);
+  // A worker without its own worktree (start_chat worktree:false) works in its manager's, not the main checkout.
+  const boss = teamView().workers[chatId];
+  const tree = (await worktreeFor(chatId, folder)) ?? (boss ? await worktreeFor(boss, folder) : null);
   return tree ? worktreeCwd(tree) : folder;
 }

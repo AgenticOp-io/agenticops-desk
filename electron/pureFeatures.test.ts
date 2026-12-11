@@ -1407,6 +1407,13 @@ test("a manager's model pick is pinned unless it is empty, default or auto", asy
   for (const m of ["", " ", "default", "auto"]) assert.equal(isPinnedPick(m, true), false);
 });
 
+test("worker ids come as a list or one string", async () => {
+  const { idList } = await import("./pureFeatures.ts");
+  assert.deepEqual(idList(["a", "b", "a"]), ["a", "b"]);
+  assert.deepEqual(idList("a"), ["a"]);
+  assert.deepEqual(idList(" a, b  c "), ["a", "b", "c"]);
+});
+
 test("a guide never uses the priority that cuts a running tool", async () => {
   const { GUIDE_PRIORITY } = await import("./pureFeatures.ts");
   assert.equal(GUIDE_PRIORITY, "next");

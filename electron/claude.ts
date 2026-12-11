@@ -578,7 +578,8 @@ export function resumePendingRun(win: BrowserWindow | null, chatId: string) {
     pending.started && stored.claudeSession
       ? "AgenticOps Desk was closed while you were working, which interrupted your previous run. Continue the task exactly where you left off; do not redo finished steps."
       : pending.prompt;
-  runClaude({ win, chatId, workspace: cwd, prompt, resume: true, permissionMode: pending.permissionMode });
+  // Its own model: without it the run falls back to the default and a worker on Opus resumes on Sonnet.
+  runClaude({ win, chatId, workspace: cwd, prompt, resume: true, permissionMode: pending.permissionMode, model: pending.model });
   return true;
 }
 
@@ -733,7 +734,7 @@ session.finalText = "";
       delete s.lastTurnAt;
       delete s.reread;
     }
-    s.pending = { prompt: opts.prompt, permissionMode: mode, startedAt: Date.now(), started: false };
+    s.pending = { prompt: opts.prompt, permissionMode: mode, model: opts.model, startedAt: Date.now(), started: false };
   });
 
   const { inbox, stream } = openInbox();

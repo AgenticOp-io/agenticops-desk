@@ -13,7 +13,7 @@ import { noteCloudSubmit } from "./statusFeed";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
@@ -97,13 +97,14 @@ export const teamView = () => load();
 // Retires a finished, collected worker: it leaves the manager's roster and its worktree is torn down
 // (only when the worktree is clean, so unmerged changes are never thrown away). The chat itself stays,
 // so its history remains reviewable. Returns what happened, for the manager's reply.
-async function retireWorker(managerId: string, id: string, t: Team): Promise<string> {
+// discard: the manager chose to drop the worker's unmerged work, so it leaves the roster even if its worktree stays.
+async function retireWorker(managerId: string, id: string, t: Team, discard = false): Promise<string> {
   if (t.workers[id] !== managerId) return "";
   if (!ended(id)) return "";
   if (!runs.get(id)?.collected) return "";
   // Unmerged work keeps the worker on the roster, so plan_done still sees it until merge_worker has run.
-  const removed = await removeWorktree(id, false);
-  if (!removed.ok) return `${removed.note} Call merge_worker, then close_worker again.`;
+  const removed = await removeWorktree(id, discard);
+  if (!removed.ok && !discard) return `${removed.note} Call merge_worker, then close_worker again (or close_worker with discard: true to drop that work).`;
   delete t.workers[id];
   save();
   runs.delete(id);
@@ -112,7 +113,7 @@ async function retireWorker(managerId: string, id: string, t: Team): Promise<str
   if (mine?.projectPath) removeWorkerOpenWork(mine.projectPath, id);
   const w = getWindow?.();
   if (w && !w.isDestroyed()) w.webContents.send("team:retired", id); // the window archives the chat
-  return "";
+  return removed.ok ? "" : `Off your roster, but ${removed.note[0].toLowerCase()}${removed.note.slice(1)}`;
 }
 
 // A manager's run ended: retire workers it already collected (otherwise they wait for its next tool call, which may
@@ -212,6 +213,8 @@ function sendNext(id: string): boolean {
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (text: string) => ({ ...ok(text), isError: true });
+// Managers often pass one id as a plain string; take that too instead of rejecting the call.
+const chatIds = z.union([z.string().min(1), z.array(z.string()).min(1).max(10)]).describe("Worker chat ids (a list, or one id)");
 
 let getWindow: (() => BrowserWindow | null) | undefined;
 export function initTeam(window: () => BrowserWindow | null) {
@@ -418,16 +421,20 @@ export function initTeam(window: () => BrowserWindow | null) {
       if (!t.plans[managerId]?.length) return fail("No plan is set. Read the repo's plan files, then call set_plan with their open items before starting a worker.");
       const me = await manager();
       if (!me?.projectPath) return fail("This chat's project folder is not on this computer.");
-      const folder = repo ? [me.projectPath, ...extra].find((d) => same(d, repo)) : me.projectPath;
+      const ownTree = await worktreeFor(managerId, me.projectPath);
+      // The manager's own worktree path names its project too (managers pass the folder they see).
+      const asked = repo && ownTree && same(worktreeCwd(ownTree), repo) ? undefined : repo;
+      const folder = asked ? [me.projectPath, ...extra].find((d) => same(d, asked)) : me.projectPath;
       if (!folder) return fail(`"${repo}" is not one of your repos. Choose one of: ${[me.projectPath, ...extra].join("; ")}`);
       if (!existsSync(folder)) return fail(`${folder} is not on this computer.`);
       const project = folder === me.projectPath ? undefined : projects.find((p) => p.path && same(p.path, folder));
       const useModel = model ?? me.model ?? "";
       const id = randomUUID();
-      let where = `the project folder ${folder}`;
       // A worker branches from what the manager has now (its own worktree's HEAD), not the old main checkout.
-      const mgrTree = folder === me.projectPath ? await worktreeFor(managerId, folder) : null;
+      const mgrTree = folder === me.projectPath ? ownTree : null;
       const from = mgrTree ? worktreeCwd(mgrTree) : undefined;
+      // Without a worktree of its own it runs in the manager's (runFolder), so say that folder.
+      let where = `the folder ${from ?? folder}`;
       let warn = "";
       if (worktree) {
         const made = await createWorktree(id, folder, from);
@@ -492,7 +499,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           if (!s) return fail("No such step.");
           for (const id of Object.keys(t.workers).filter(mine)) {
             const left = await unmergedWork(id);
-            if (left) return fail(`Worker ${id} has ${left}. Call merge_worker on it first.`);
+            if (left) return fail(`Worker ${id} has ${left}. Call merge_worker on it first, or close_worker with discard: true if that work is not wanted.`);
           }
           s.done = true;
           nudges.delete(managerId);
@@ -654,10 +661,14 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "close_worker",
-        "Retire workers you are done with. A finished worker whose result you have already read is removed from your roster and its worktree is cleaned up; its chat history stays for review. Only returns after each worker is no longer running.",
-        { chat_ids: z.array(z.string()).min(1).max(10) },
+        "Retire workers you are done with. A finished worker whose result you have already read is removed from your roster and its worktree is cleaned up; its chat history stays for review. " +
+          "A worker with unmerged work stays until merge_worker has run; set discard to true to drop that work instead (when it can't merge or isn't wanted).",
+        {
+          chat_ids: chatIds,
+          discard: z.boolean().optional().describe("true to throw away the workers' unmerged changes and branches"),
+        },
         async (args) => {
-          const ids = args.chat_ids.filter(mine);
+          const ids = idList(args.chat_ids).filter(mine);
           if (!ids.length) return fail("None of those are your workers.");
           const notes: string[] = [];
           for (const id of ids) {
@@ -667,7 +678,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             stopClaude(getWindow?.() ?? null, id);
             runs.set(id, { ...(runs.get(id) ?? newRun()), done: true, collected: true });
             persist();
-            const note = await retireWorker(managerId, id, t);
+            const note = await retireWorker(managerId, id, t, args.discard === true);
             if (note) notes.push(`${id}: ${note}`);
           }
           return ok(notes.length ? `Closed, with notes:\n${notes.join("\n")}` : "Closed those workers.");
@@ -683,7 +694,11 @@ export function initTeam(window: () => BrowserWindow | null) {
           const tree = await worktreeFor(args.chat_id);
           if (!tree) return fail("That worker has no worktree to merge (it worked in the project folder).");
           const merged = await mergeWorktree(args.chat_id);
-          if (!merged.ok) return fail(merged.note);
+          // Retrying can't help here: the target's own uncommitted edits block it until someone commits them.
+          const blocked = /would be overwritten by merge/.test(merged.note)
+            ? `\nThe folder it merges into (${tree.into ?? tree.base}) has uncommitted edits to those files. Do not retry until they are committed there; ask the user if they are not yours. If this worker's work is not needed, close_worker with discard: true.`
+            : "";
+          if (!merged.ok) return fail(merged.note + blocked);
           const dir = tree.into ?? tree.base;
           await linkModules(dir);
           const tsc = await check("npx", ["tsc", "--noEmit"], dir, 600_000);
@@ -697,9 +712,9 @@ export function initTeam(window: () => BrowserWindow | null) {
       tool(
         "wait_for",
         "Wait until the FIRST of these happens, then report: a worker finishes, a worker uses tell_manager or ask_manager, or a worker needs the user's approval. Waits up to 20 minutes per call; the reply lists which workers are still running, so call again for them. Approvals go to the user, not you.",
-        { chat_ids: z.array(z.string()).min(1).max(10) },
+        { chat_ids: chatIds },
         async (args) => {
-          const ids = args.chat_ids.filter(mine);
+          const ids = idList(args.chat_ids).filter(mine);
           if (!ids.length) return fail("None of those are your workers.");
           // Finished either when the run emitted "done" or when nothing is running anymore. The second
           // case covers a worker that was stopped or failed without a "done" event, so wait_for does

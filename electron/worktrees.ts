@@ -40,13 +40,16 @@ export async function worktreeFor(chatId: string, base?: string): Promise<Worktr
 
 // Links node_modules from the main checkout (the one that owns the .git folder) into a worktree, so tsc and tests run there.
 // The link is excluded in info/exclude: .gitignore's "node_modules/" doesn't match a link, and `git add -A` would commit it.
-export async function linkModules(dir: string): Promise<void> {
+// also: another checkout to borrow from (the manager's worktree) when the main checkout's node_modules is missing or empty.
+export async function linkModules(dir: string, also?: string): Promise<void> {
   const link = path.join(dir, "node_modules");
   if (existsSync(link)) return;
   const common = await runGit(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (!common.ok) return;
-  const source = path.join(path.dirname(path.resolve(common.output.trim())), "node_modules");
-  if (!existsSync(source)) return;
+  const main = path.join(path.dirname(path.resolve(common.output.trim())), "node_modules");
+  // An empty folder (no .bin) would leave tsc and the tests missing, so it doesn't count.
+  const source = [main, also && path.join(also, "node_modules")].find((d): d is string => !!d && existsSync(path.join(d, ".bin")));
+  if (!source) return;
   try {
     symlinkSync(source, link, "junction");
     const exclude = (await runGit(dir, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])).output.trim();
@@ -87,7 +90,7 @@ export async function createWorktree(chatId: string, folder: string, from?: stri
   if (from) tree.into = path.resolve(from);
   const add = await runGit(root, ["worktree", "add", ...(branchExists ? [] : ["-b", tree.branch]), tree.path, ...(branchExists ? [tree.branch] : [start || "HEAD"])]);
   if (!add.ok) return `The worktree could not be created: ${add.output}`;
-  await linkModules(tree.path);
+  await linkModules(tree.path, from);
   await update((all) => {
     all[chatId] = tree;
   });

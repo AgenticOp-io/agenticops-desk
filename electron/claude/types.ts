@@ -173,7 +173,7 @@ export type StoredSession = {
   lastContext?: number;
   lastTurnAt?: number;
   reread?: number;
-  pending?: { prompt: string; permissionMode?: string; startedAt: number; started: boolean };
+  pending?: { prompt: string; permissionMode?: string; model?: string; startedAt: number; started: boolean };
 };
 
 export type Inbox = {
