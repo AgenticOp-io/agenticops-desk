@@ -18,7 +18,13 @@ const MAX_RUNS = 20;
 const MAX_OUT = 20_000;
 const runs = new Map<string, TermRun[]>();
 
-export const isShellTool = (name: string) => /^(Bash|PowerShell)$/i.test(name);
+// run_command is the Direct engine's shell tool.
+export const isShellTool = (name: string) => /^(Bash|PowerShell|run_command)$/i.test(name);
+
+// A dev server or a deliberate wait: the chat shows "Waiting" instead of "Writing".
+// shortcut: a name match, not real process detection; extend the list when a server is missed
+export const isWaitCommand = (command: string) =>
+  /\b(npm|pnpm|yarn)\s+(run\s+)?(dev|start|serve|watch)\b|\b(vite|nodemon|uvicorn|flask run|http-server)\b|\bStart-Sleep\b|\bsleep\s+\d|\bwait\b/i.test(command);
 
 export function resultText(content: unknown): string {
   if (typeof content === "string") return content;

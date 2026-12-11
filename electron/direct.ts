@@ -887,7 +887,9 @@ async function runOpenAI(ctx: Ctx, provider: ProviderId, model: string, system: 
       }
       const step = explainWork(c.name, input);
       sendPhase(ctx.win, ctx.chatId, ctx.session, step.phase, step.text, true);
-      const r = bad ? { text: bad } : await runPrivateTool(ctx, c.name, input, id);
+      termStart(ctx.chatId, id, c.name, input);
+      const r = bad ? { text: bad, error: true } : await runPrivateTool(ctx, c.name, input, id);
+      termResult(ctx.chatId, id, r.text, Boolean(r.error));
       messages.push({ role: "tool", tool_call_id: id, content: capToolText(r.text) });
     }
   }

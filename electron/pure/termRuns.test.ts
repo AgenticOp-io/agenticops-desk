@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { teeCommand, termAppend, termKiller, termLive, termResult, termRuns, termStart, termStop } from "./termRuns.ts";
+import { isWaitCommand, teeCommand,termAppend, termKiller, termLive, termResult, termRuns, termStart, termStop } from "./termRuns.ts";
 
 test("stopping one Direct command kills only it; a finished or engine-run command reports false", () => {
   let killed = 0;
@@ -36,6 +36,17 @@ test("background run stays running and finds its output file", () => {
   const r = termRuns("c2")[0];
   assert.equal(r.status, "running");
   assert.equal(r.outFile, "C:\\tmp\\tasks\\b1.output");
+});
+
+test("the Direct engine's run_command becomes a terminal entry", () => {
+  termStart("c5", "r", "run_command", { command: "npm test" });
+  termAppend("c5", "r", "ok\n");
+  assert.equal(termRuns("c5")[0].output, "ok\n");
+});
+
+test("servers and waits match the Waiting matcher; ordinary commands do not", () => {
+  for (const c of ["npm run dev", "pnpm start", "vite", "Start-Sleep 5", "sleep 10", "gh run wait 1"]) assert.equal(isWaitCommand(c), true, c);
+  for (const c of ["npm test", "git status", "npm run build", "sleepy.sh"]) assert.equal(isWaitCommand(c), false, c);
 });
 
 test("teeCommand keeps the command intact and quotes the log path", () => {
