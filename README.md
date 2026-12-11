@@ -13,7 +13,7 @@ Each chat runs on one of two engines, picked in the composer's model menu:
 
 **Quick edit** (**Ctrl+I** in the editor): select code, type what to change, and a small fast model rewrites just that part in seconds, without a full agent run. Ctrl+Z undoes it. **Autocomplete** (opt-in, **Settings → AI models → Editor autocomplete**) suggests the next lines as grey text; Tab accepts.
 
-**AIs checking each other:** with a **Second opinion** model set, a model from another provider reviews every change against your request, and its concerns go back to the agent to fix (up to two rounds).
+**AIs checking each other:** with a **Second opinion** model set, a model from another provider reviews every change against your request, and its notes appear in the chat once the run is done.
 
 **Cheaper follow-ups:** every follow-up continues from a short summary written by a local model, the last two replies word for word, and work already verified in the chat. The earlier transcript is not sent again. **Set up local model** under **Settings → AI models → Summaries**, or the box in the Windows setup, downloads a small llama.cpp server and a free 7B coding model (about 4.5 GB, no Ollama install). A chat left idle past its cache lifetime warns you that continuing costs more.
 

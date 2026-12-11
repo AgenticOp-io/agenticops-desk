@@ -199,6 +199,10 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .run-progress.live { background: #132016; }
 .run-progress.phase-thinking { background: #1c1708; color: #fde68a; }
 .run-progress.phase-writing { background: #10182a; color: #bfdbfe; }
+.run-progress.phase-waiting { background: #0b2220; color: #99f6e4; }
+.list-item.running.phase-waiting { border-left-color: #2dd4bf; }
+.list-item.running.phase-waiting .list-sub { color: #2dd4bf; }
+.phase-waiting { color: #2dd4bf; }
 .run-progress.phase-pushing { background: #241018; color: #fbcfe8; }
 .run-progress.phase-approval { background: #2a2110; color: #fde68a; }
 .run-progress-status { font-weight: 600; }

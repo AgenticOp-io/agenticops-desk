@@ -1,4 +1,4 @@
-import { app, ipcMain, shell } from "electron";
+import { app, dialog, ipcMain, shell } from "electron";
 import { existsSync } from "node:fs";
 import { liveRunCount } from "../claude";
 import { crashLogFile } from "../crashLog";
@@ -16,15 +16,31 @@ export async function checkAndPatch() {
   return { ...info, patch, canInstall: !patch.ready && Boolean(info.latest) && canInstallUpdate() };
 }
 
+// Quitting stops every agent (before-quit calls shutdownClaude), so ask first. True when it is fine to go on.
+async function agreedToStopAgents(action: string): Promise<boolean> {
+  const n = liveRunCount();
+  if (n === 0) return true;
+  const opts = {
+    type: "question" as const,
+    buttons: ["Stop agents and continue", "Cancel"],
+    defaultId: 1,
+    cancelId: 1,
+    message: `${n} agent${n === 1 ? " is" : "s are"} still running.`,
+    detail: `To ${action}, AgenticOps Desk has to quit, which stops them. Their chats are saved and can be resumed afterwards.`,
+  };
+  const { response } = state.win && !state.win.isDestroyed() ? await dialog.showMessageBox(state.win, opts) : await dialog.showMessageBox(opts);
+  return response === 0;
+}
+
 export function registerUpdatesIpc() {
   ipcMain.handle("updates:check", () => checkAndPatch());
   ipcMain.handle("updates:install", async () => {
     if (!latestRelease) return "Check for updates first.";
-    if (liveRunCount() > 0) return "A chat is still running. Install the update when it finishes.";
+    if (!(await agreedToStopAgents("install the update"))) return "Update cancelled. The agents are still running.";
     return installFullUpdate(latestRelease, (step) => state.win?.webContents.send("updates:step", step));
   });
-  ipcMain.handle("updates:restart", () => {
-    if (liveRunCount() > 0) return "A chat is still running. Restart when it finishes.";
+  ipcMain.handle("updates:restart", async () => {
+    if (!(await agreedToStopAgents("restart"))) return "Restart cancelled. The agents are still running.";
     app.relaunch();
     app.quit();
     return null;

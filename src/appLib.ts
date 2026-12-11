@@ -57,6 +57,7 @@ export const SIDE_WORD: Record<RunPhase, string> = {
   thinking: "Thinking",
   tool: "Working",
   writing: "Writing",
+  waiting: "Waiting",
   pushing: "Pushing",
   approval: "Needs permission",
 };

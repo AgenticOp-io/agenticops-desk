@@ -85,7 +85,7 @@ export type ModelOption = {
 export type ImageAttachment = { mediaType: string; data: string; name?: string };
 
 // What the CLI is doing right now, so the UI can tell thinking apart from tool work and writing.
-export type RunPhase = "starting" | "thinking" | "tool" | "writing" | "pushing" | "approval";
+export type RunPhase = "starting" | "thinking" | "tool" | "writing" | "waiting" | "pushing" | "approval";
 
 export type PendingApproval = {
   toolName: string;

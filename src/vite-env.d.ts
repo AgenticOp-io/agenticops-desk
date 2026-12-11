@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 export type TermRunView = { id: string; command: string; background: boolean; status: "running" | "done" | "failed"; output: string; startedAt: number };
-export type RunPhase = "starting" | "thinking" | "tool" | "writing" | "pushing" | "approval";
+export type RunPhase = "starting" | "thinking" | "tool" | "writing" | "waiting" | "pushing" | "approval";
 
 export type ApprovalQuestion = {
   question: string;

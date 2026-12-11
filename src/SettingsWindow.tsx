@@ -314,8 +314,8 @@ export function SettingsWindow({ look, popped, settingsSection, setSettingsSecti
                 <div className="settings-label">Second opinion</div>
                 <label className="settings-row">
                   <span>
-                    After a run changes files, a local model checks the change against your request. Its concerns go back to the agent
-                    to fix, up to two rounds. With no model picked, it uses the local model chosen under Summaries below; with
+                    After a run changes files, a local model checks the change against your request. Its notes appear in the chat after the
+                    run is done; it never restarts the agent. With no model picked, it uses the local model chosen under Summaries below; with
                     neither, no review happens.
                   </span>
                   <select value={prefs.reviewer} onChange={(e) => patchPrefs({ reviewer: e.target.value })}>

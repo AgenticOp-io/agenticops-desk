@@ -614,9 +614,6 @@ type RunOptions = {
   history?: HistoryMsg[];
   model?: string;
   images?: ImageAttachment[];
-  // Set on runs the review loop starts: the user's original request and which fix round this is.
-  reviewRequest?: string;
-  reviewRound?: number;
 };
 
 export function runClaude(opts: RunOptions) {
@@ -686,7 +683,7 @@ export function runClaude(opts: RunOptions) {
     session.lastTurnAt = undefined;
     session.reread = undefined;
   }
-  // A message with no earlier turns, or a review round, continues the session it already has.
+  // A message with no earlier turns continues the session it already has.
   const resuming = Boolean(session.claudeSession);
   const idleMin = session.lastTurnAt ? Math.round((Date.now() - session.lastTurnAt) / 60000) : -1;
   console.log(`[resume] chat=${chatId} handOff=${handOff} resuming=${resuming} idleMin=${idleMin} cold=${resuming && idleMin * 60000 > RESUME_TTL_MS}`);
@@ -1184,7 +1181,7 @@ session.finalText = "";
         // Bookkeeping must never stop the "done" below from being sent.
         try {
           const capsule = recordCapsule(chatId, {
-            request: opts.reviewRequest ?? opts.prompt,
+            request: opts.prompt,
             outcome: session.finalText ?? "",
             gates: session.passedGates ?? [],
             failed: Object.values(session.failedGates ?? {}),
@@ -1212,20 +1209,16 @@ session.finalText = "";
         outcome: failed ? "failed" : "ok",
         note: failed ? failed.slice(0, 240) : undefined,
       });
-      if (!opts.reviewRound && !opts.resume) noteLearned(chatId, opts.prompt, opts.model || session.modelName || "", session.spentUsd ?? 0, !failed);
+      if (!opts.resume) noteLearned(chatId, opts.prompt, opts.model || session.modelName || "", session.spentUsd ?? 0, !failed);
       if (!failed && !session.stopping) void reviewRun(opts, session, cwd).catch(() => {});
     }
   })();
 }
 
-const REVIEW_ROUNDS = 2;
-
 // Second opinion: a model from another provider checks the finished change against the request.
-// Concerns go back to the agent to fix, up to REVIEW_ROUNDS times, so two AIs settle it without the user.
+// Advice only, after "done": it never restarts the agent, so nothing waiting on the chat is held up by it.
 async function reviewRun(opts: RunOptions, session: Session, cwd: string) {
   const { win, chatId } = opts;
-  const request = opts.reviewRequest ?? opts.prompt;
-  const round = opts.reviewRound ?? 0;
   if (privacyMode() === "local") return;
   const prefs = await loadSettings();
   const reviewer = prefs.reviewer || (prefs.localModelId ? `direct:ollama:${prefs.localModelId}` : "");
@@ -1243,29 +1236,14 @@ async function reviewRun(opts: RunOptions, session: Session, cwd: string) {
   });
   send(win, { kind: "status", running: false, text: "Getting a second opinion…", chatId });
   try {
-    const r = await secondOpinion({ reviewer, request: scrubOutgoing(request).text, files, cwd });
-    if (r) send(win, { kind: "note", chatId, running: false, text: `Second opinion · ${r.label}\n${r.text}` });
+    // A slow or stuck reviewer model must not leave "Getting a second opinion…" up forever.
+    const r = await secondOpinion({ reviewer, request: scrubOutgoing(opts.prompt).text, files, cwd, signal: AbortSignal.timeout(3 * 60_000) });
+    const later = r && /^concerns:/i.test(r.text) ? "\n\nTo have the agent fix any of these, tell it in this chat." : "";
+    if (r) send(win, { kind: "note", chatId, running: false, text: `Second opinion · ${r.label}\n${r.text}${later}` });
     send(win, { kind: "status", running: false, text: "Done.", chatId });
-    // Only when the chat is still idle: a message the user sent meanwhile wins.
-    const idle = !session.query && !session.abort && !session.child;
-    if (r && /^concerns:/i.test(r.text) && round < REVIEW_ROUNDS && idle) {
-      send(win, { kind: "note", chatId, running: false, text: `Sending the concerns back to the agent (round ${round + 1} of ${REVIEW_ROUNDS})…` });
-      const files = [...session.changes.values()].map((c) => c.path);
-      clearClaudeSession(chatId, session);
-      runClaude({
-        ...opts,
-        history: undefined,
-        images: undefined,
-        reviewRequest: request,
-        reviewRound: round + 1,
-        prompt:
-          `Another AI (${r.label}) reviewed your change against my request and raised these concerns. ` +
-          `Fix the ones that are real problems. If one is wrong, say why in one line and leave it.\n\n${r.text}\n\n` +
-          `Files already changed:\n${files.map((p) => `- ${p}`).join("\n")}`,
-      });
-    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     send(win, { kind: "note", chatId, running: false, text: `Second opinion could not run: ${msg.slice(0, 300)}` });
+    send(win, { kind: "status", running: false, text: "Done.", chatId });
   }
 }

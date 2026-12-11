@@ -50,7 +50,12 @@ export function explainWork(name: string, input: unknown): { phase: RunPhase; te
   if (key === "glob" || key === "ls" || key === "listfiles") {
     return { phase: "tool", text: dir ? `Looking through ${shortPath(dir)}` : "Looking through the project" };
   }
+  if (key.endsWith("waitfor")) return { phase: "waiting", text: "Waiting for workers" };
   if (key === "bash" || key === "powershell" || key === "runcommand") {
+    // shortcut: a name match, not real process detection; extend the list when a server is missed
+    if (/\b(npm|pnpm|yarn)\s+(run\s+)?(dev|start|serve|watch)\b|\b(vite|nodemon|uvicorn|flask run|http-server)\b|\bStart-Sleep\b|\bsleep\s+\d|\bwait\b/i.test(command)) {
+      return { phase: "waiting", text: `Waiting on ${clip(command, 64)}` };
+    }
     return { phase: "tool", text: command ? `Running ${clip(command, 72)}` : "Running a command" };
   }
   if (key === "webfetch") return { phase: "tool", text: "Fetching a web page" };
