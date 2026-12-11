@@ -1,5 +1,6 @@
 import { BrowserWindow, Notification } from "electron";
 import type { ClaudeEvent } from "./types";
+import { termEnded } from "../pure/termRuns";
 
 let notificationClick: (() => void) | null = null;
 
@@ -41,6 +42,7 @@ export function send(win: BrowserWindow | null, event: ClaudeEvent) {
     return;
   }
   if (chatId) flushText(chatId);
+  if (chatId && event.kind === "done") termEnded(chatId);
   if (sendFilter?.(win, event)) return;
   deliver(win, event);
 }

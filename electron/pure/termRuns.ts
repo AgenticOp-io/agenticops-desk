@@ -1,7 +1,7 @@
 // The shell commands an agent has run in a chat, kept in memory so the Terminal button can show them.
 // A foreground command is tee-d into a per-call log (teeCommand) that the pop-out tails while it runs;
 // a background one (run_in_background) is tailed from the output file named in its start result.
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 
 export type TermRun = {
   liveFile?: string; // log of a running foreground command, deleted when it finishes
@@ -58,7 +58,8 @@ export function termResult(chatId: string, id: string, content: unknown, isError
     run.outFile = /(?:output (?:is being written to|file)[:\s]+)?((?:[A-Za-z]:)?[^\s"']*\.output)\b/.exec(text)?.[1];
     return;
   }
-  run.status = isError ? "failed" : "done";
+  // The Direct engine reports a non-zero exit (or a stopped command) only in its "(exit code N)" last line.
+  run.status = isError || /\(exit code (?!0\))[^)]*\)\s*$/.test(text) ? "failed" : "done";
 }
 
 /** Wrap a foreground command so its output is also appended to `file`. What the agent receives is unchanged. */
@@ -103,6 +104,20 @@ export function termStop(chatId: string, id: string): boolean {
   killers.delete(key);
   fn();
   return true;
+}
+
+/** The run ended (finished, stopped or failed): a foreground command with no result was cut off with it. */
+export function termEnded(chatId: string) {
+  for (const r of runs.get(chatId) ?? []) {
+    if (r.status !== "running" || r.background) continue;
+    let out = r.output;
+    try {
+      if (r.liveFile) out = readFileSync(r.liveFile, "utf8");
+    } catch {
+      /* keep what we have */
+    }
+    termResult(chatId, r.id, out, true);
+  }
 }
 
 export function termClear(chatId: string) {

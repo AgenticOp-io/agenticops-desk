@@ -915,7 +915,7 @@ export function guideDirect(win: BrowserWindow | null, chatId: string, prompt: s
   if (!(session.engine === "direct" && session.abort && !session.query && !session.child && !session.stopping)) return false;
   session.guide = [session.guide, guidePrompt(scrubOutgoing(prompt).text)].filter(Boolean).join("\n\n");
   // Queued only: the loop adds it before its next model call. Never abort the reply or a running command.
-  send(win, { kind: "status", running: true, phase: "thinking", text: "Following your instruction…", chatId });
+  send(win, { kind: "status", running: true, text: "Following your instruction…", chatId });
   return true;
 }
 
