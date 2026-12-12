@@ -14,6 +14,8 @@ import { applyOp, SCHEMA, SYSTEM, validOps, writerPrompt, type Op, type Scope } 
 import { privacyMode } from "./privacy";
 import { WRITER_MODEL } from "./pure/modelArtifacts";
 import { chatPieces } from "./recall";
+import { gpuCapacity, releaseGpu, reserveGpu } from "./gpuLedger";
+import { trainState } from "./trainModel";
 
 const MODEL = "qwen3:8b";
 const BIG_MODEL = "qwen3-coder:30b";
@@ -50,7 +52,10 @@ export function brainState(): BrainState {
 
 const bases = () => (privacyMode() === "local" ? ["http://localhost:11434"] : ["http://localhost:11435", "http://localhost:11434"]);
 
-type Host = { model: string; excerpt: number; index: number; ask: (prompt: string) => Promise<unknown> };
+// gpu: the GPU ledger target its Ollama runs on (the 11435 tunnel reaches the GPU machine); none for the CPU fallback.
+type Host = { model: string; excerpt: number; index: number; gpu?: string; ask: (prompt: string) => Promise<unknown> };
+// A 7B coder in 4 bits plus the 16K context's KV cache.
+const WRITER_GPU_MB = 8_192;
 
 // A GPU tunnel or Ollama that already has a big enough model is used when it answers. Everyone else gets the app's
 // own llama.cpp server on this computer with LOCAL_WRITER (2.5 GB download on first use), and a smaller prompt so a
@@ -62,7 +67,7 @@ async function host(): Promise<Host> {
       const have = new Set(tags.models?.map((m) => m.name));
       // The user's own trained Writer first: on the GPU machine, or built in local Ollama from the synced adapter (modelSync.ts).
       const model = [`${WRITER_MODEL}:latest`, BIG_MODEL, MODEL].find((m) => have.has(m));
-      if (model) return { model, excerpt: EXCERPT_CHARS, index: 6_000, ask: (p) => askOllama(base, model, p) };
+      if (model) return { model, excerpt: EXCERPT_CHARS, index: 6_000, gpu: base.endsWith(":11435") ? trainState().host || "agenticop-gpu" : "local", ask: (p) => askOllama(base, model, p) };
     } catch {
       /* closed port: try the next one */
     }
@@ -166,6 +171,11 @@ export async function writeMemories(): Promise<BrainState> {
       if (p.src === "claude" && !seen.has(p.id) && p.at > s.since && now - p.at > QUIET_MS) byChat.set(p.file, [...(byChat.get(p.file) ?? []), p]);
     if (!byChat.size) return (note = "No new finished chats to read"), brainState();
     const h = await host();
+    // Local Ollama on a computer without a GPU runs on the CPU: nothing to reserve.
+    if (h.gpu && gpuCapacity(h.gpu) !== 0) {
+      const g = await reserveGpu("writer", "writer", h.gpu, WRITER_GPU_MB);
+      if (!g.ok) return (note = `Waiting for the GPU: ${g.text}`), brainState();
+    }
     let calls = 0;
     let found = 0;
     for (const [chat, list] of byChat) {
@@ -198,6 +208,7 @@ export async function writeMemories(): Promise<BrainState> {
   } finally {
     s.seen = [...seen].slice(-50_000); // also after a failure, so chats already read are not suggested again
     save();
+    releaseGpu("writer");
     busy = false;
   }
   return brainState();

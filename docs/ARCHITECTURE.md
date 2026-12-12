@@ -36,6 +36,7 @@ Nothing is written into a project folder by the app itself. Chats, transcripts a
 | `localModel.ts` | Local notes model: downloads llama.cpp's `llama-server` and the GGUF chosen in Settings (`localModelId`: brief notes, more detail, code heavy, or none) from Ollama's registry into `userData/llama`. Ready only when `/v1/models` lists that model. The installer's box leaves `local-model-setup.json`, which the first normal start consumes. Also a second server on port 11438 for background jobs (`withJobModel`: one job at a time, its own model under `llama/jobs`, stopped after five idle minutes or low memory) |
 | `recall.ts`, `recallCore.ts` | The `recall` tool: keyword and vector search over every chat's masked exchanges. Vectors from `nomic-embed-text` on the GPU machine, or the local job server |
 | `memoryBrain.ts`, `memoryBrainCore.ts` | Memory Writer: every half hour reads quiet chats (via `chatPieces` in `recall.ts`) and suggests memory edits, shown in Settings › Memory. Ollama or the GPU tunnel when they have a big enough model, else `qwen3:4b-instruct` on the job server |
+| `gpuLedger.ts`, `pure/gpuLedger.ts` | GPU ledger (`gpu-ledger.json`): chats (`gpu_reserve`/`gpu_release`/`gpu_status` on the ops server, `gpu_mb` on `start_chat`), the Learner and the Writer reserve GPU MB per target before using it. Refuses over the per-worker cap (chats only) or past capacity (`GPU_CAPACITY_MB`, plus `local` from `nvidia-smi`). Holds end on the chat's `done`, close_worker, chat delete; a restart keeps only the Learner's. `gpu-train.sh`'s foreign-process check stays as the backstop |
 | `resourceGuard.ts` | Memory and CPU cap for that server: refuses to start without 3 GB spare, two threads, idle priority off the app's cores, and stops the server if free RAM drops under 1.5 GB. Python opened by the agent, the terminal, or a check is capped at two threads, kept off the app's cores, and stopped when memory is low, the window freezes, or the app quits |
 | `claudeBinary.ts` | Finds or downloads the agent SDK and the binary for this computer; installers carry neither |
 | `direct.ts` | Own agent loop and tools for API providers |
@@ -98,6 +99,7 @@ All under `%APPDATA%\AgenticOps Desk`, or `AGENTICOPS_DESK_DATA` when set.
 | `recall\` | Recall's vectors (`vectors.bin`) | No |
 | `memory-brain.json`, `memory-brain-decisions.jsonl`, `memory-trash\` | Writer suggestions waiting for you, every keep/edit/skip, and notes deleted by a kept suggestion | No |
 | `models/ranker.bin` | The Reader's query ranker (768x768 float32), trained nightly by `scripts/eval/rank-train.py` on the GPU machine from those decisions and chat turns; `recall.ts` reloads it when it changes. Synced through the `desk-models` branch (`modelSync.ts`), not the chat sync | No |
+| `gpu-ledger.json` | Who holds how many MB on which GPU (`gpuLedger.ts`) | No |
 | `claude-code\` | Downloaded agent SDK (`sdk.mjs`) and binary, per SDK version | No |
 | `orders\`, `watches.json`, `provenance.json` | Standing orders, log watches, file origins | No |
 | `cursor-archive\`, `cursor-converted.json`, `cursor-import.json` | Cursor import state | Partly, by Cursor mode |

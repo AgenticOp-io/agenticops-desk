@@ -18,6 +18,7 @@ import { loadSettings } from "./settings";
 import { DETACH, killTree } from "./killTree";
 import { artifactFile, modelsDir, refreshModels } from "./modelSync";
 import { privacyMode } from "./privacy";
+import { releaseGpu, reserveGpu } from "./gpuLedger";
 import { collectChats, scrub } from "./trainData";
 
 type Saved = { host: string; leaveOut: string[] };
@@ -30,6 +31,8 @@ export type TrainState = Saved & {
 };
 
 const deskDir = () => app.getPath("userData");
+// What the Learner reserves in the GPU ledger: the QLoRA run on a 7B model, plus the ranker and embedder.
+const LEARNER_GPU_MB = 12_288;
 const file = () => path.join(deskDir(), "train-model.json");
 let state: TrainState = { host: "", leaveOut: [], busy: "" };
 let loaded = false;
@@ -125,15 +128,21 @@ export const trainStart = () =>
     if (state.remote?.running) return;
     const other = await gpuInUse();
     if (other) throw new Error(`${other} Start the training once it has finished.`);
-    // A run stopped partway (a spot preemption) resumes on the examples already there; new ones would restart it.
-    if (state.remote?.stage && state.remote.stage !== "done") {
-      await ssh("bash ~/train/gpu-train.sh all");
-      return void (await remote());
+    const gpu = await reserveGpu("learner", "learner", state.host, LEARNER_GPU_MB);
+    if (!gpu.ok) throw new Error(`GPU ${gpu.text} Start the training once it is free.`);
+    try {
+      // A run stopped partway (a spot preemption) resumes on the examples already there; new ones would restart it.
+      if (state.remote?.stage && state.remote.stage !== "done") {
+        await ssh("bash ~/train/gpu-train.sh all");
+        return void (await remote());
+      }
+      state.busy = "Reading your chats";
+      const { dir } = await collect();
+      if (!state.examples?.rows) throw new Error("No chats to learn from yet.");
+      await upload(dir);
+    } finally {
+      if (!state.remote?.running) releaseGpu("learner");
     }
-    state.busy = "Reading your chats";
-    const { dir } = await collect();
-    if (!state.examples?.rows) throw new Error("No chats to learn from yet.");
-    await upload(dir);
   });
 
 async function upload(dir: string) {
@@ -153,6 +162,7 @@ async function remote() {
   if (!state.host) throw new Error("Enter the GPU machine's SSH host first.");
   const [run = "", stage = "", line = ""] = (await ssh("bash ~/train/gpu-train.sh status 2>/dev/null || echo stopped")).split("\n"); // no script yet = never started; an unreachable host still throws
   state.remote = { running: run.trim() === "running", stage: stage.replace(/^STAGE /, "").trim(), line: line.trim().slice(0, 300) };
+  if (!state.remote.running) releaseGpu("learner"); // the run it was held for has ended
   if (!state.remote.running && state.remote.stage === "done")
     await fetchAdapter().catch((e) => {
       logCrash("fetch trained adapter", e);
@@ -243,6 +253,8 @@ export async function learnerTick(): Promise<void> {
       if (state.remote?.running) return; // yesterday's run is still going; ask again next tick
       const other = await gpuInUse();
       if (other) return void (learnerNote = `Waiting: ${other} Trying again in 30 minutes.`); // not recorded as a run
+      const gpu = await reserveGpu("learner", "learner", state.host, LEARNER_GPU_MB);
+      if (!gpu.ok) return void (learnerNote = `Waiting: GPU ${gpu.text} Trying again in 30 minutes.`);
       const { dir, exchanges } = await collect(decisionRows());
       // The ranker first: it takes minutes, and the model training started below would hold the GPU for hours.
       const ranked = await trainRanker(exchanges);
@@ -259,6 +271,8 @@ export async function learnerTick(): Promise<void> {
       logCrash("learner", e);
       setNote("Failed: " + msg);
       throw e;
+    } finally {
+      if (!state.remote?.running) releaseGpu("learner"); // held on only while the training it started runs
     }
   });
 }

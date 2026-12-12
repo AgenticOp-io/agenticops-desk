@@ -13,6 +13,7 @@ import { apiModelFor, claudeCodeOff, parseDirectModel } from "../providers";
 import { chooseLearned } from "../modelLearn";
 import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude } from "../claude";
 import { deleteChat, patchChat, searchMessages } from "../library";
+import { releaseGpu } from "../gpuLedger";
 import { ensureClaudeBinary } from "../claudeBinary";
 import { accountEnv, configInfo, removeAccountDir } from "../claudeAccounts";
 import { accountInfo, validAccountName } from "../pure/accounts";
@@ -301,6 +302,7 @@ export function registerClaudeIpc() {
     } catch (err) {
       console.error("AgenticOps Desk could not remove direct history", err);
     }
+    releaseGpu(id);
     await deleteChat(id);
     await deleteCanvas(id);
     return true;
