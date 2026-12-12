@@ -80,6 +80,12 @@ all-run)
   fi
   mkdir -p out && echo "$sum" > out/.data
   echo "STAGE setup"; bash $0 setup
+  # Ollama and recall's embeddings share this GPU. Refuse to start where the memory isn't free, rather than run out of memory partway.
+  free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1)
+  [ "$free" -ge 12000 ] || { echo "STAGE blocked: ${free} MiB of GPU memory free, training needs 12000 MiB; another process holds the rest"; exit 1; }
+  # Free memory is not enough: another training job can fit beside us and still run the GPU at 100%. Ollama gives memory back.
+  others=$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader | grep -vi ollama | tr '\n' ' ' || true)
+  [ -z "$others" ] || { echo "STAGE blocked: another job is using the GPU: $others"; exit 1; }
   echo "STAGE train"; . venv/bin/activate; [ -d out/final ] || python train.py chats.jsonl base out $([ -d prev ] && echo prev || true)
   echo "STAGE merge"; [ -f merged/.done ] || bash $0 merge-run
   echo "STAGE convert"; bash $0 gguf-run

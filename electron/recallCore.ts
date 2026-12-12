@@ -1,6 +1,7 @@
 // Pure parts of recall (recall.ts): one searchable piece per exchange, the vector file format, and ranking.
 // No Electron imports, so the tests run under plain node.
 import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { leftOut } from "./trainData.ts";
 
 export type Piece = { id: string; src: string; file: string; at: number; text: string };
@@ -154,10 +155,54 @@ export function rank(pieces: Piece[], lower: string[], query: string, opts: { qv
   return out;
 }
 
+export const notePiece = (n: { file: string; text: string }) => toPiece({ src: "memory", file: n.file, at: 0, user: "", assistant: n.text });
+
 // The closest memory notes to the query, skipping any whose file name or text matches the leave-out list.
-export function pickNotes(notes: { file: string; text: string }[], query: string, leaveOut: string[], limit = 3): string[] {
-  const ps = notes
-    .filter((n) => !leftOut(n.file, [{ role: "user", content: n.text }], leaveOut))
-    .map((n) => toPiece({ src: "memory", file: n.file, at: 0, user: "", assistant: n.text }));
-  return rank(ps, ps.map((p) => p.text.toLowerCase()), query, { limit }).map((h) => h.p.text.replace(/^User: \nAssistant: /, ""));
+// With the trained ranker, `vec` brings the query vector and note vectors (keyed by notePiece id) into the score.
+export function pickNotes(notes: { file: string; text: string }[], query: string, leaveOut: string[], limit = 3, vec: { qvec?: Float32Array | null; vectors?: Map<string, Float32Array> } = {}): string[] {
+  const ps = notes.filter((n) => !leftOut(n.file, [{ role: "user", content: n.text }], leaveOut)).map(notePiece);
+  return rank(ps, ps.map((p) => p.text.toLowerCase()), query, { limit, ...vec }).map((h) => h.p.text.replace(/^User: \nAssistant: /, ""));
+}
+
+export const RANKER_FILE = "ranker.bin"; // in the app's userData folder
+
+// The Learner's ranker (scripts/eval/rank-train.py): a DIM x DIM float32 matrix, row-major, that turns a query vector
+// into one that sits closer to the notes and exchanges the user found useful. Any other size is not a ranker.
+export function readRanker(buf: Buffer): Float32Array | null {
+  if (buf.length !== DIM * DIM * 4) return null;
+  const w = new Float32Array(DIM * DIM);
+  for (let i = 0; i < w.length; i++) w[i] = buf.readFloatLE(i * 4);
+  return w.every(Number.isFinite) ? w : null;
+}
+
+// The ranker in `file`, reread only when the file changes. No file or a bad one = null (plain query vectors).
+// Shared by the desk (recall.ts loadRanker) and the standalone memory server.
+let rankerCache: { file: string; mtime: number; w: Float32Array | null } = { file: "", mtime: -1, w: null };
+export function rankerFromFile(file: string): Float32Array | null {
+  let mtime = 0;
+  try {
+    mtime = statSync(file).mtimeMs;
+  } catch {
+    /* not trained yet */
+  }
+  if (file !== rankerCache.file || mtime !== rankerCache.mtime) {
+    let w: Float32Array | null = null;
+    try {
+      if (mtime) w = readRanker(readFileSync(file));
+    } catch {
+      /* unreadable: fall back */
+    }
+    rankerCache = { file, mtime, w };
+  }
+  return rankerCache.w;
+}
+
+export function applyRanker(w: Float32Array, q: Float32Array): Float32Array {
+  const out = new Float32Array(DIM);
+  for (let r = 0; r < DIM; r++) {
+    let s = 0;
+    for (let c = 0; c < DIM; c++) s += w[r * DIM + c] * q[c];
+    out[r] = s;
+  }
+  return normalize(out);
 }

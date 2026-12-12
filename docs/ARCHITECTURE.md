@@ -97,6 +97,7 @@ All under `%APPDATA%\AgenticOps Desk`, or `AGENTICOPS_DESK_DATA` when set.
 | `local-model-setup.json` | Left by the setup's local-model box; the next normal start deletes it and runs `setupLocalModel` | No |
 | `recall\` | Recall's vectors (`vectors.bin`) | No |
 | `memory-brain.json`, `memory-brain-decisions.jsonl`, `memory-trash\` | Writer suggestions waiting for you, every keep/edit/skip, and notes deleted by a kept suggestion | No |
+| `ranker.bin` | The Reader's query ranker (768x768 float32), trained nightly by `scripts/eval/rank-train.py` on the GPU machine from those decisions and chat turns; `recall.ts` reloads it when it changes | No |
 | `claude-code\` | Downloaded agent SDK (`sdk.mjs`) and binary, per SDK version | No |
 | `orders\`, `watches.json`, `provenance.json` | Standing orders, log watches, file origins | No |
 | `cursor-archive\`, `cursor-converted.json`, `cursor-import.json` | Cursor import state | Partly, by Cursor mode |

@@ -3,7 +3,7 @@
 // and reads the same files. Run: node --experimental-strip-types electron/memoryServer.ts, or the bundled
 // dist-mcp/memory-mcp.mjs (npm run build:memory-mcp).
 //
-// Folders, each overridable: AGENTICOPS_DESK_DIR (the desk's data folder: memory/, recall/vectors.bin,
+// Folders, each overridable: AGENTICOPS_DESK_DIR (the desk's data folder: memory/, recall/vectors.bin, ranker.bin,
 // train-model.json), AGENTICOPS_HOME (holds .claude/ and .cursor/ transcripts), AGENTICOPS_WORKSPACE (the project
 // folder for the org and project scopes; else the folder the server was started in).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { memoryDirsAt } from "./memoryPath.ts";
 import { staysInside } from "./pure/paths.ts";
-import { DIM, indexPieces, normalize, rank, readVectors, recallText, type Piece } from "./recallCore.ts";
+import { applyRanker, DIM, indexPieces, normalize, RANKER_FILE, rank, rankerFromFile, readVectors, recallText, type Piece } from "./recallCore.ts";
 import { collectChats } from "./trainData.ts";
 
 console.log = console.error; // stdout carries only protocol messages
@@ -81,7 +81,10 @@ async function embedQuery(q: string): Promise<Float32Array | null> {
 
 async function recall(query: string, limit = 6): Promise<string> {
   const ix = !index || Date.now() - index.at > REBUILD_MS ? await buildIndex() : index;
-  const qvec = ix.vectors.size ? await embedQuery(query) : null;
+  const raw = ix.vectors.size ? await embedQuery(query) : null;
+  // Through the Learner's ranker when the desk has one, as recall.ts does (tuned).
+  const w = raw && rankerFromFile(path.join(deskDir, RANKER_FILE));
+  const qvec = raw && w ? applyRanker(w, raw) : raw;
   const hits = rank(ix.pieces, ix.lower, query, { qvec, vectors: ix.vectors, limit });
   const covered = ix.pieces.reduce((n, p) => n + (ix.vectors.has(p.id) ? 1 : 0), 0);
   return recallText(ix.pieces, hits, covered, Boolean(qvec));
