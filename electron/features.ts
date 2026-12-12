@@ -112,7 +112,8 @@ export async function gitHistory(cwd: string) {
 export function gitCheckout(cwd: string, branch: string) {
   const name = branchName(branch);
   if (!name) return Promise.resolve({ ok: false, output: "Branch name is not valid." });
-  return runGit(cwd, ["checkout", name]).then((r) => gitActivity("checkout", r));
+  // Trailing "--": a folder named like the typed text must not be read as a path to restore.
+  return runGit(cwd, ["checkout", name, "--"]).then((r) => gitActivity("checkout", r));
 }
 
 export async function gitPullRequest(cwd: string, title: string, body: string) {

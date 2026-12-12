@@ -1155,9 +1155,10 @@ test("only a message sealed with this desk's phone key runs here", async () => {
   const { randomBytes } = await import("node:crypto");
   const key = randomBytes(32);
   const now = Date.now();
-  const sealed = JSON.parse(sealPhoneMessage("m-1", { chat: "c1", text: "hi", at: now }, key));
-  assert.deepEqual(openPhoneEnvelope("m-1", sealed, key, now), { status: "ok", msg: { chat: "c1", title: undefined, text: "hi", host: undefined }, at: now });
-  assert.equal(JSON.stringify(sealed).includes("hi"), false); // the text is not readable in the repo
+  // A distinctive marker: a short text like "hi" can appear in random base64 by chance.
+  const sealed = JSON.parse(sealPhoneMessage("m-1", { chat: "c1", text: "plaintext-marker", at: now }, key));
+  assert.deepEqual(openPhoneEnvelope("m-1", sealed, key, now), { status: "ok", msg: { chat: "c1", title: undefined, text: "plaintext-marker", host: undefined }, at: now });
+  assert.equal(JSON.stringify(sealed).includes("plaintext-marker"), false); // the text is not readable in the repo
   assert.equal(openPhoneEnvelope("m-2", sealed, key, now).status, "bad"); // renamed file
   assert.equal(openPhoneEnvelope("m-1", { ...sealed, ct: sealed.ct.slice(0, -2) + "AA" }, key, now).status, "bad"); // edited
   assert.equal(openPhoneEnvelope("m-1", sealed, randomBytes(32), now).status, "other"); // another desk's phone
