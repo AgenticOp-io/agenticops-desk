@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DIM, normalize, pickNotes, rank, readVectors, RECORD, toPiece, writeVector } from "./recallCore.ts";
+import { applyRanker, DIM, normalize, notePiece, pickNotes, rank, readRanker, readVectors, RECORD, toPiece, writeVector } from "./recallCore.ts";
 
 const piece = (user: string, assistant: string, at = 1) => toPiece({ src: "claude", file: `/t/${user}.jsonl`, at, user, assistant });
 
@@ -67,4 +67,23 @@ test("pickNotes skips a note whose name or text is on the leave-out list", () =>
   ];
   assert.deepEqual(pickNotes(notes, "deploy database", ["acme"]), ["deploy the database safely"]);
   assert.equal(pickNotes(notes, "deploy database", []).length, 3);
+});
+
+test("the trained ranker reads back, rejects a wrong size, and moves the query toward what it learned", () => {
+  const unit = (i: number) => Float32Array.from({ length: DIM }, (_, j) => (j === i ? 1 : 0));
+  const w = new Float32Array(DIM * DIM);
+  for (let i = 0; i < DIM; i++) w[i * DIM + i] = 1;
+  w[1 * DIM + 0] = 2; // learned: a query along axis 0 is about axis 1 too
+  const buf = Buffer.alloc(DIM * DIM * 4);
+  w.forEach((x, i) => buf.writeFloatLE(x, i * 4));
+  const back = readRanker(buf)!;
+  assert.equal(back[1 * DIM + 0], 2);
+  assert.equal(readRanker(buf.subarray(4)), null);
+  const q = applyRanker(back, unit(0));
+  assert.ok(Math.abs(Math.hypot(...q) - 1) < 1e-5 && q[1] > q[0]);
+  // pickNotes ranks notes by that query once it has vectors for them.
+  const notes = [{ file: "/m/a.md", text: "first note words" }, { file: "/m/b.md", text: "second note words" }];
+  const vectors = new Map([[notePiece(notes[0]).id, unit(0)], [notePiece(notes[1]).id, unit(1)]]);
+  assert.equal(pickNotes(notes, "note words", [], 1, { qvec: q, vectors })[0], "second note words");
+  assert.equal(pickNotes(notes, "note words", [], 1, { qvec: unit(0), vectors })[0], "first note words");
 });
