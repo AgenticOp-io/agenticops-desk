@@ -149,8 +149,7 @@ async function installServer(say: (t: string) => void) {
 // a few idle minutes or when memory runs low; one job at a time. The summaries helper on 11437 is left alone.
 const JOB_PORT = "11438";
 const JOB_IDLE_MS = 5 * 60_000;
-// file: a model already on this computer (a synced ranker) instead of one fetched by name.
-export type JobSpec = { model: string; context: number; embeddings?: boolean; reranking?: boolean; file?: string; extraBytes?: number };
+export type JobSpec = { model: string; context: number; embeddings?: boolean; extraBytes?: number };
 let jobChild: ChildProcess | null = null;
 let jobModel = "";
 let jobIdle: ReturnType<typeof setTimeout> | null = null;
@@ -174,8 +173,7 @@ async function startJob(spec: JobSpec, say: (t: string) => void) {
   stopJob();
   if (memoryIsLow()) throw new Error(MEMORY_STOP);
   await installServer(say);
-  const file = spec.file ?? jobModelFile(spec.model);
-  if (spec.file && !existsSync(file)) throw new Error(`${file} is missing.`);
+  const file = jobModelFile(spec.model);
   if (!existsSync(file)) {
     await fs.mkdir(path.dirname(file), { recursive: true });
     await pullFromRegistry(spec.model, say, file);
@@ -185,7 +183,7 @@ async function startJob(spec: JobSpec, say: (t: string) => void) {
   const n = String(budget.threads);
   const ctx = String(spec.context);
   // Embeddings need the whole input in one batch; chat uses a small batch so one prompt cannot take the machine.
-  const batch = spec.embeddings ? ["--embeddings", "-b", ctx, "-ub", ctx] : spec.reranking ? ["--reranking", "-b", ctx, "-ub", ctx] : ["-b", "256", "-ub", "128"];
+  const batch = spec.embeddings ? ["--embeddings", "-b", ctx, "-ub", ctx] : ["-b", "256", "-ub", "128"];
   const child = spawn(
     llamaExe()!,
     ["-m", file, "--alias", spec.model, "--host", "127.0.0.1", "--port", JOB_PORT, "-c", ctx, "-np", "1", ...batch, "-t", n, "-tb", n, "--prio", "-1", "--device", "none", "-ngl", "0", "--jinja", "--log-disable"],
@@ -210,12 +208,7 @@ async function startJob(spec: JobSpec, say: (t: string) => void) {
 }
 
 // Runs `use` against the job server with `spec.model` loaded (downloaded on first use), one job at a time.
-// True when a job for `model` would run at once, without waiting in line or swapping out another job's model.
-let jobsWaiting = 0;
-export const jobFree = (model: string) => jobsWaiting === 0 && (!jobChild || jobModel === model);
-
 export function withJobModel<T>(spec: JobSpec, use: (base: string) => Promise<T>, say: (t: string) => void = () => {}): Promise<T> {
-  jobsWaiting++;
   const next = jobQueue.then(async () => {
     if (jobIdle) clearTimeout(jobIdle);
     try {
@@ -223,7 +216,6 @@ export function withJobModel<T>(spec: JobSpec, use: (base: string) => Promise<T>
       return await use(`http://127.0.0.1:${JOB_PORT}`);
     } finally {
       if (jobChild) jobIdle = setTimeout(stopJob, JOB_IDLE_MS);
-      jobsWaiting--;
     }
   });
   jobQueue = next.catch(() => undefined);

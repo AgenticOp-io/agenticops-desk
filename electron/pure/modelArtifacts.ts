@@ -5,7 +5,7 @@
 export const MODELS_DIR = "models";
 export const ARTIFACTS = {
   writer: "writer-adapter.gguf", // the Writer's LoRA adapter, GGUF, for WRITER_BASE
-  ranker: "memory-ranker.gguf", // the Reader's reranker, a GGUF that llama-server loads with --reranking
+  ranker: "ranker.bin", // the Learner's ranker (scripts/eval/rank-train.py), read by readRanker in recallCore.ts
 } as const;
 export type ArtifactKind = keyof typeof ARTIFACTS;
 export const ARTIFACT_KINDS = Object.keys(ARTIFACTS) as ArtifactKind[];

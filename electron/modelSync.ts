@@ -1,10 +1,10 @@
 // Trained memory models travel through the desk-sync repository (see pure/modelArtifacts.ts for the layout), and each
-// computer puts them to use: the Writer's adapter is registered with local Ollama as WRITER_MODEL, the ranker is
-// returned by rankerFile() for the Reader. Runs after each chat sync, in the background: a first download can take
+// computer puts them to use: the Writer's adapter is registered with local Ollama as WRITER_MODEL, and recall.ts's
+// loadRanker() rereads the ranker when its file changes. Runs after each chat sync, in the background: a first download can take
 // minutes and must not hold up chats.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, readFileSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -82,16 +82,6 @@ async function localManifest(saved: Local): Promise<ModelManifest> {
     out[kind] = { sha256: s.sha256, size: s.size, at: s.at };
   }
   return out;
-}
-
-// The ranker for the Reader, with a name that changes when the file does, or null when none came yet.
-export function rankerFile(): { file: string; id: string } | null {
-  try {
-    const sha = (JSON.parse(readFileSync(localFile(), "utf8")) as Local).seen?.ranker?.sha256;
-    return sha && existsSync(artifactFile("ranker")) ? { file: artifactFile("ranker"), id: `desk-ranker-${sha.slice(0, 8)}` } : null;
-  } catch {
-    return null;
-  }
 }
 
 function exec(cmd: string, args: string[], cwd: string, timeout: number): Promise<void> {

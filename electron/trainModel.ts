@@ -8,10 +8,12 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { app, powerMonitor } from "electron";
 import GPU_TRAIN_SH from "../scripts/eval/gpu-train.sh?raw";
+import RANK_TRAIN_PY from "../scripts/eval/rank-train.py?raw";
 import TRAIN_PY from "../scripts/eval/train.py?raw";
 import { logCrash } from "./crashLog";
 import { writeJsonAtomicSync } from "./jsonStore";
-import { type LearnerRun, hashRows, learnerDue, learnerSkip, nextLearnerRun } from "./pure/learner";
+import { type LearnerRun, gpuBusy, hashRows, learnerDue, learnerSkip, nextLearnerRun, rankPairs, rankSkip, unreachable } from "./pure/learner";
+import { RANKER_FILE, readRanker } from "./recallCore";
 import { loadSettings } from "./settings";
 import { DETACH, killTree } from "./killTree";
 import { artifactFile, modelsDir, refreshModels } from "./modelSync";
@@ -105,8 +107,12 @@ const collect = async (extra: string[] = []) => {
   const body = set.rows.join("\n") + "\n";
   writeFileSync(path.join(dir, "chats.jsonl"), body);
   state.examples = { rows: set.rows.length, chats: set.chats, leftOut: set.leftOut, bytes: Buffer.byteLength(body) };
-  return dir;
+  return { dir, exchanges: set.exchanges };
 };
+
+// Someone else's job on the GPU (not Ollama, which recall and the Writer share): "" when it is free. No nvidia-smi = free.
+const gpuInUse = async () =>
+  gpuBusy(await ssh("nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null || true"));
 
 export const trainPreview = () => busy("Reading your chats", async () => void (await collect()));
 
@@ -117,13 +123,15 @@ export const trainStart = () =>
     state.busy = "Checking the GPU machine";
     await remote();
     if (state.remote?.running) return;
+    const other = await gpuInUse();
+    if (other) throw new Error(`${other} Start the training once it has finished.`);
     // A run stopped partway (a spot preemption) resumes on the examples already there; new ones would restart it.
     if (state.remote?.stage && state.remote.stage !== "done") {
       await ssh("bash ~/train/gpu-train.sh all");
       return void (await remote());
     }
     state.busy = "Reading your chats";
-    const dir = await collect();
+    const { dir } = await collect();
     if (!state.examples?.rows) throw new Error("No chats to learn from yet.");
     await upload(dir);
   });
@@ -180,16 +188,18 @@ let lastRun: LearnerRun | null = null;
 let learnerNote = "";
 let learnerLoaded = false;
 
-// What the user kept or edited in the memory brain becomes "given this chat, write this note" examples.
-function decisionRows(): string[] {
-  let text = "";
+function decisionLines(): string[] {
   try {
-    text = readFileSync(path.join(deskDir(), "memory-brain-decisions.jsonl"), "utf8");
+    return readFileSync(path.join(deskDir(), "memory-brain-decisions.jsonl"), "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
+}
+
+// What the user kept or edited in the memory brain becomes "given this chat, write this note" examples.
+function decisionRows(): string[] {
   const rows: string[] = [];
-  for (const l of text.split("\n")) {
+  for (const l of decisionLines()) {
     try {
       const d = JSON.parse(l);
       if (d.verdict === "skipped" || !d.suggestion) continue;
@@ -231,19 +241,61 @@ export async function learnerTick(): Promise<void> {
     try {
       await remote();
       if (state.remote?.running) return; // yesterday's run is still going; ask again next tick
-      const dir = await collect(decisionRows());
+      const other = await gpuInUse();
+      if (other) return void (learnerNote = `Waiting: ${other} Trying again in 30 minutes.`); // not recorded as a run
+      const { dir, exchanges } = await collect(decisionRows());
+      // The ranker first: it takes minutes, and the model training started below would hold the GPU for hours.
+      const ranked = await trainRanker(exchanges);
       const rows = readFileSync(path.join(dir, "chats.jsonl"), "utf8").split("\n").filter(Boolean);
       const hash = hashRows(rows);
       const why = learnerSkip(lastRun, hash, rows.length);
-      if (why) return setNote(why); // checked again tomorrow
+      if (why) return setNote(`${ranked.note} ${why}`, ranked.rankHash ? { rankHash: ranked.rankHash } : {}); // checked again tomorrow
       await upload(dir);
-      setNote("Training started on " + state.host, { hash, count: rows.length });
+      setNote(`${ranked.note} Training started on ${state.host}`, { hash, count: rows.length, ...(ranked.rankHash ? { rankHash: ranked.rankHash } : {}) });
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // A stopped spot VM, or one GCE had no capacity to start: expected, so a status line and tomorrow's retry, no crash entry.
+      if (unreachable(msg)) return setNote(`Skipped: ${state.host} is not reachable (stopped, or no spot capacity). Trying again tomorrow.`);
       logCrash("learner", e);
-      setNote("Failed: " + (e instanceof Error ? e.message : String(e)));
+      setNote("Failed: " + msg);
       throw e;
     }
   });
+}
+
+// The Reader's ranker: Writer decisions and chat turns become pairs, rank-train.py learns from them on the GPU machine,
+// and ranker.bin comes back to the app's folder, where recall.ts picks it up on the next prompt.
+// Inline, not a gpu-train.sh step: rewriting that script while a training run executes it would break the run.
+async function trainRanker(exchanges: Parameters<typeof rankPairs>[1]): Promise<{ note: string; rankHash?: string }> {
+  const pairs = rankPairs(decisionLines(), exchanges);
+  const rankHash = hashRows(pairs.map((p) => JSON.stringify(p)));
+  const why = rankSkip(lastRun?.rankHash, rankHash, pairs);
+  if (why) return { note: why };
+  const dir = path.join(deskDir(), "train");
+  try {
+    state.busy = "Training the memory ranker";
+    writeFileSync(path.join(dir, "rank-pairs.jsonl"), pairs.map((p) => JSON.stringify(p)).join("\n") + "\n");
+    writeFileSync(path.join(dir, "rank-train.py"), RANK_TRAIN_PY.replace(/\r\n/g, "\n"));
+    await ssh("mkdir -p ~/train");
+    await run("scp", ["-B", "-q", ...sshArgs, "rank-pairs.jsonl", "rank-train.py", `${state.host}:train/`], dir, 15 * 60_000);
+    // Exit 3 = no better than plain vectors on held-out pairs: keep the ranker the app already has.
+    const out = await ssh(
+      "cd ~/train && { [ -x venv/bin/python ] || { echo 'no ~/train/venv yet: run Train your own model once' >&2; exit 1; }; } && (ollama list | grep -q '^nomic-embed-text' || ollama pull nomic-embed-text >/dev/null) && { venv/bin/python rank-train.py rank-pairs.jsonl ranker.bin > rank.log 2>&1; c=$?; [ $c = 0 ] || [ $c = 3 ] || { tail -n 5 rank.log >&2; exit 1; }; grep -E '^(held-out|RANK_)' rank.log; }",
+      30 * 60_000,
+    );
+    if (out.includes("RANK_NO_GAIN")) return { note: `Ranker: no better than before on ${pairs.length} pairs, kept the old one.`, rankHash };
+    await run("scp", ["-B", "-q", ...sshArgs, `${state.host}:train/ranker.bin`, "ranker.new"], dir, 15 * 60_000);
+    if (!readRanker(readFileSync(path.join(dir, "ranker.new")))) throw new Error("the ranker came back the wrong size");
+    mkdirSync(modelsDir(), { recursive: true });
+    renameSync(path.join(dir, "ranker.new"), path.join(deskDir(), RANKER_FILE));
+    const auc = out.match(/held-out AUC (\S+ -> \S+)/)?.[1];
+    return { note: `Ranker trained on ${pairs.length} pairs${auc ? ` (held-out AUC ${auc})` : ""}.`, rankHash };
+  } catch (e) {
+    logCrash("learner ranker", e);
+    return { note: `Ranker failed: ${e instanceof Error ? e.message : String(e)}.` }; // no rankHash: tried again next run
+  } finally {
+    state.busy = "Reading your chats";
+  }
 }
 
 export function startLearner() {
