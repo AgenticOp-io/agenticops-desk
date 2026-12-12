@@ -2,8 +2,10 @@
 // the user names, and scripts/eval/gpu-train.sh there fine-tunes, merges and loads the result into its Ollama
 // as "desk-coder", which the Cloud GPU provider then lists.
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { app, powerMonitor } from "electron";
 import GPU_TRAIN_SH from "../scripts/eval/gpu-train.sh?raw";
 import RANK_TRAIN_PY from "../scripts/eval/rank-train.py?raw";
@@ -14,6 +16,7 @@ import { type LearnerRun, gpuBusy, hashRows, learnerDue, learnerSkip, nextLearne
 import { RANKER_FILE, readRanker } from "./recallCore";
 import { loadSettings } from "./settings";
 import { DETACH, killTree } from "./killTree";
+import { artifactFile, modelsDir, refreshModels } from "./modelSync";
 import { privacyMode } from "./privacy";
 import { collectChats, scrub } from "./trainData";
 
@@ -150,7 +153,32 @@ async function remote() {
   if (!state.host) throw new Error("Enter the GPU machine's SSH host first.");
   const [run = "", stage = "", line = ""] = (await ssh("bash ~/train/gpu-train.sh status 2>/dev/null || echo stopped")).split("\n"); // no script yet = never started; an unreachable host still throws
   state.remote = { running: run.trim() === "running", stage: stage.replace(/^STAGE /, "").trim(), line: line.trim().slice(0, 300) };
+  if (!state.remote.running && state.remote.stage === "done")
+    await fetchAdapter().catch((e) => {
+      logCrash("fetch trained adapter", e);
+      state.error = e instanceof Error ? e.message : String(e);
+    });
 }
+
+// A finished run's adapter comes back to this computer, where desk sync carries it to the user's other computers.
+async function fetchAdapter() {
+  const sum = (await ssh("sha256sum ~/train/desk-adapter.gguf 2>/dev/null || true")).slice(0, 64);
+  const dest = artifactFile("writer");
+  if (!/^[0-9a-f]{64}$/.test(sum) || (existsSync(dest) && (await sha256File(dest)) === sum)) return;
+  state.busy = "Copying the trained model from " + state.host;
+  mkdirSync(modelsDir(), { recursive: true });
+  const tmp = "writer-adapter.download.tmp";
+  await run("scp", ["-B", "-q", ...sshArgs, `${state.host}:train/desk-adapter.gguf`, tmp], modelsDir(), 30 * 60_000);
+  if ((await sha256File(path.join(modelsDir(), tmp))) !== sum) throw new Error("The trained model arrived damaged; it is copied again on the next check.");
+  renameSync(path.join(modelsDir(), tmp), dest);
+  await refreshModels();
+}
+
+const sha256File = async (file: string) => {
+  const h = createHash("sha256");
+  await pipeline(createReadStream(file), h);
+  return h.digest("hex");
+};
 
 export const trainCheck = () => busy("Checking the GPU machine", remote);
 
@@ -258,6 +286,7 @@ async function trainRanker(exchanges: Parameters<typeof rankPairs>[1]): Promise<
     if (out.includes("RANK_NO_GAIN")) return { note: `Ranker: no better than before on ${pairs.length} pairs, kept the old one.`, rankHash };
     await run("scp", ["-B", "-q", ...sshArgs, `${state.host}:train/ranker.bin`, "ranker.new"], dir, 15 * 60_000);
     if (!readRanker(readFileSync(path.join(dir, "ranker.new")))) throw new Error("the ranker came back the wrong size");
+    mkdirSync(modelsDir(), { recursive: true });
     renameSync(path.join(dir, "ranker.new"), path.join(deskDir(), RANKER_FILE));
     const auc = out.match(/held-out AUC (\S+ -> \S+)/)?.[1];
     return { note: `Ranker trained on ${pairs.length} pairs${auc ? ` (held-out AUC ${auc})` : ""}.`, rankHash };

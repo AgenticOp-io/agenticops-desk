@@ -49,6 +49,8 @@ import { privacyVault } from "./privacy";
 import { hideForSync, hideThreadForSync } from "./redact";
 import { loadSettings, patchSettings, type UiPrefs } from "./settings";
 import { canvasFile, deleteCanvas } from "./canvas";
+import { syncModels } from "./modelSync";
+import { MODELS_BRANCH } from "./pure/modelArtifacts";
 
 // The desk's own copy of chats, memory and settings. Project source stays in each project's repo.
 // Two computers changing the same chat merge by message. A push that loses the race takes the other commit and merges again.
@@ -294,6 +296,9 @@ async function ensureRepo(dir: string, remote: string, branch = "main"): Promise
   if (!existsSync(ignore)) await fs.writeFile(ignore, "*.tmp\n", "utf8");
   const attrs = path.join(dir, ".gitattributes");
   if (!existsSync(attrs)) await fs.writeFile(attrs, "* -text\n", "utf8");
+  // Trained models (hundreds of MB) come down in syncModels with a long timeout, never in this two-minute fetch.
+  const negative = `^refs/heads/${MODELS_BRANCH}`;
+  if (branch === "main" && !(await runGit(dir, ["config", "--get-all", "remote.origin.fetch"])).output.includes(negative)) await runGit(dir, ["config", "--add", "remote.origin.fetch", negative]);
   // --prune: a repository emptied or recreated on GitHub must not leave an origin branch that pull then cannot find.
   const fetched = await runGit(dir, branch === "main" ? ["fetch", "--prune", "origin"] : ["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], 120_000);
   const auth = /authentication failed|permission denied|could not read username|repository not found|access denied/i.test(fetched.output);
@@ -449,6 +454,7 @@ async function doSync(): Promise<SyncView> {
       step = await mergeAndCommit();
       if ("error" in step) return await viewOf(url, false, step.error);
     }
+    void syncModels(dir, (args, timeout) => runGit(dir, args, timeout));
     const branchNote = await syncProjectBranches();
     const link = await applyCursorLink({
       mode,

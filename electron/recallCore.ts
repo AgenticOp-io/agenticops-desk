@@ -2,6 +2,7 @@
 // No Electron imports, so the tests run under plain node.
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { ARTIFACTS, MODELS_DIR } from "./pure/modelArtifacts.ts";
 import { leftOut } from "./trainData.ts";
 
 export type Piece = { id: string; src: string; file: string; at: number; text: string };
@@ -164,7 +165,8 @@ export function pickNotes(notes: { file: string; text: string }[], query: string
   return rank(ps, ps.map((p) => p.text.toLowerCase()), query, { limit, ...vec }).map((h) => h.p.text.replace(/^User: \nAssistant: /, ""));
 }
 
-export const RANKER_FILE = "ranker.bin"; // in the app's userData folder
+// In the app's userData folder, where model sync (modelSync.ts) pushes and pulls it.
+export const RANKER_FILE = `${MODELS_DIR}/${ARTIFACTS.ranker}`;
 
 // The Learner's ranker (scripts/eval/rank-train.py): a DIM x DIM float32 matrix, row-major, that turns a query vector
 // into one that sits closer to the notes and exchanges the user found useful. Any other size is not a ranker.

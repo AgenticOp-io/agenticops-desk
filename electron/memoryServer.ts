@@ -3,7 +3,7 @@
 // and reads the same files. Run: node --experimental-strip-types electron/memoryServer.ts, or the bundled
 // dist-mcp/memory-mcp.mjs (npm run build:memory-mcp).
 //
-// Folders, each overridable: AGENTICOPS_DESK_DIR (the desk's data folder: memory/, recall/vectors.bin, ranker.bin,
+// Folders, each overridable: AGENTICOPS_DESK_DIR (the desk's data folder: memory/, recall/vectors.bin, models/ranker.bin,
 // train-model.json), AGENTICOPS_HOME (holds .claude/ and .cursor/ transcripts), AGENTICOPS_WORKSPACE (the project
 // folder for the org and project scopes; else the folder the server was started in).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
