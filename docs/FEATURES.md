@@ -451,6 +451,40 @@ The agent reads the indexes at the start of a run and writes to them as it learn
 - `chats-index.md`: one line per chat (date, first request, transcript path), so the agent can find earlier work by searching it.
 - `chats-train.jsonl`: plain prompt and reply pairs in the `messages` format most fine-tuning tools accept, for training a model yourself. Tool calls and injected text are left out, and key-like strings, tokens, `password=` values and `{{SECRET_n}}` placeholders become `[redacted]`. Redaction follows patterns, so read the file before you train on it. It stays on this computer and is not synced.
 
+### Memory in other agent apps
+
+The same memory works in Claude Code on its own, the Claude desktop app and Cursor, through a small MCP server that runs without the desk. It has four tools: `recall` (the desk's search over past chats, with the same masking, leave-out list and ranking) and `memory_list`, `memory_read` and `memory_write` for the global, organization and project folders and their `MEMORY.md` indexes. Writes only go to a plain `name.md` inside a memory folder.
+
+Build it once from a checkout (needs Node 22.6 or newer). The result is one file you can copy anywhere:
+
+```
+npm run build:memory-mcp     # writes dist-mcp/memory-mcp.mjs
+```
+
+Claude Code:
+
+```
+claude mcp add --scope user agenticops-memory -- node C:\path\to\dist-mcp\memory-mcp.mjs
+```
+
+Claude desktop app (`claude_desktop_config.json`, opened from Settings › Developer › Edit Config) and Cursor (`~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "agenticops-memory": {
+      "command": "node",
+      "args": ["C:\\path\\to\\dist-mcp\\memory-mcp.mjs"],
+      "env": { "AGENTICOPS_WORKSPACE": "C:\\path\\to\\your\\project" }
+    }
+  }
+}
+```
+
+It reads the folders the desk uses: `%APPDATA%\AgenticOps Desk` (`~/Library/Application Support/AgenticOps Desk` on macOS, `~/.config/AgenticOps Desk` on Linux) and the chats under `~/.claude` and `~/.cursor`. Change them with `AGENTICOPS_DESK_DIR` and `AGENTICOPS_HOME`. The organization and project scopes belong to a project folder: the `workspace` argument of each tool, else `AGENTICOPS_WORKSPACE`, else the folder the app started the server in. Claude Code starts it in your project; the Claude desktop app does not, so set `AGENTICOPS_WORKSPACE` there or pass `workspace`.
+
+Recall searches by meaning when the vectors the desk made exist and `nomic-embed-text` answers on your GPU tunnel (port 11435, skipped in Local only mode) or Ollama (`OLLAMA_HOST`, default port 11434). Otherwise it searches by keywords. It does not make new vectors; the desk does that. The first search reads every transcript, which takes several seconds with thousands of chats; the index is reused for ten minutes.
+
 ## Plugins
 
 **Settings → Plugins** (or `/plugins`) browses, installs, updates and turns off Claude Code plugins. They add slash commands, skills, agents, hooks and MCP servers, and work with the Claude Code engine, not Direct models. A plugin that ships MCP servers and needs a browser sign-in (such as Lucid) shows a **Sign in** button once it is on. It opens the sign-in page in your browser; finish signing in there within five minutes and the button reports the result. Windows only for now.

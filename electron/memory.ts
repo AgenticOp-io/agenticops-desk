@@ -1,12 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { buildLabel } from "./buildInfo";
-import { claudeMemoryDir } from "./memoryPath";
-import { cliPromptEnv, ownerFromRemote } from "./pureFeatures";
+import { claudeMemoryDir, memoryDirsAt, projectFolderAt } from "./memoryPath";
 import { dropWorkerLine, titleWords } from "./recallCore";
 
 // Claude's long-term memory: plain markdown files that outlive every chat, CLI session and app restart.
@@ -17,64 +15,13 @@ import { dropWorkerLine, titleWords } from "./recallCore";
 const INDEX = "MEMORY.md";
 const INDEX_LIMIT = 12_000;
 
-export function memoryRoot() {
-  return path.join(app.getPath("userData"), "memory");
-}
-
-// Claude Code already reads ~/.claude/projects/<encoded-cwd>/memory. Use that folder so notes
-// show up where the agent looks, instead of a private copy it never opens.
-function claudeProjectMemoryDir(workspace: string): string {
-  return claudeMemoryDir(workspace, os.homedir(), existsSync);
-}
-
-// The owner of the repo's origin remote ("AgenticOp-io" for github.com/AgenticOp-io/x), so projects
-// from the same organization share a middle memory scope. Cached per folder; null without a remote.
-const ownerCache = new Map<string, string | null>();
-function orgOf(workspace: string): string | null {
-  const key = path.resolve(workspace).toLowerCase();
-  if (ownerCache.has(key)) return ownerCache.get(key)!;
-  let owner: string | null = null;
-  try {
-    const url = execFileSync("git", ["-C", workspace, "remote", "get-url", "origin"], {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 3000,
-      stdio: ["ignore", "pipe", "ignore"],
-      env: { ...process.env, ...cliPromptEnv() },
-    });
-    owner = ownerFromRemote(url);
-  } catch {
-    owner = null;
-  }
-  ownerCache.set(key, owner);
-  return owner;
-}
-
-// A chat in its own worktree runs in a folder no other chat has used, so its project memory started empty.
-// Map that folder back to the project folder the chat belongs to.
-function projectFolder(workspace: string): string {
-  try {
-    const trees = JSON.parse(readFileSync(path.join(app.getPath("userData"), "worktrees.json"), "utf8")) as Record<string, { path: string; base: string; sub: string }>;
-    const here = path.resolve(workspace).toLowerCase();
-    for (const tree of Object.values(trees)) if (here === path.resolve(tree.path, tree.sub).toLowerCase()) return tree.base;
-  } catch {
-    // no worktrees.json: the folder is the project
-  }
-  return workspace;
-}
-
+// The project scope is the folder Claude Code already reads (~/.claude/projects/<encoded-cwd>/memory), so notes
+// show up where the agent looks. The memory MCP server (memoryServer.ts) resolves the same folders.
 export function memoryDirs(workspaceFolder: string) {
-  const workspace = projectFolder(workspaceFolder);
-  const root = memoryRoot();
-  const org = orgOf(workspace);
-  return {
-    root,
-    global: path.join(root, "global"),
-    org: org ? path.join(root, "orgs", org) : null,
-    orgName: org,
-    project: claudeProjectMemoryDir(workspace),
-  };
+  return memoryDirsAt(app.getPath("userData"), os.homedir(), workspaceFolder);
 }
+const claudeProjectMemoryDir = (workspace: string) => claudeMemoryDir(workspace, os.homedir(), existsSync);
+const projectFolder = (workspace: string) => projectFolderAt(app.getPath("userData"), workspace);
 
 // A project's folder changed or two projects became one. Notes the new folder lacks come over; nothing is overwritten.
 export async function carryProjectMemory(fromFolder: string, toFolder: string) {

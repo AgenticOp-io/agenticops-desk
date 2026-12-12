@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { applyRanker, DIM, normalize, notePiece, pickNotes, rank, readRanker, readVectors, RECORD, toPiece, writeVector } from "./recallCore.ts";
+import { applyRanker, DIM, normalize, notePiece, pickNotes, rank, rankerFromFile, readRanker, readVectors, RECORD, toPiece, writeVector } from "./recallCore.ts";
 
 const piece = (user: string, assistant: string, at = 1) => toPiece({ src: "claude", file: `/t/${user}.jsonl`, at, user, assistant });
 
@@ -86,4 +89,11 @@ test("the trained ranker reads back, rejects a wrong size, and moves the query t
   const vectors = new Map([[notePiece(notes[0]).id, unit(0)], [notePiece(notes[1]).id, unit(1)]]);
   assert.equal(pickNotes(notes, "note words", [], 1, { qvec: q, vectors })[0], "second note words");
   assert.equal(pickNotes(notes, "note words", [], 1, { qvec: unit(0), vectors })[0], "first note words");
+  // From a file, as the desk and the memory server load it; a missing file means no ranker.
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), "ranker-")), "ranker.bin");
+  assert.equal(rankerFromFile(file), null);
+  writeFileSync(file, buf);
+  assert.equal(rankerFromFile(file)?.[1 * DIM + 0], 2);
+  rmSync(file);
+  assert.equal(rankerFromFile(file), null);
 });

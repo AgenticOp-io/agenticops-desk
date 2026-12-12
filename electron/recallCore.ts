@@ -1,6 +1,7 @@
 // Pure parts of recall (recall.ts): one searchable piece per exchange, the vector file format, and ranking.
 // No Electron imports, so the tests run under plain node.
 import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { ARTIFACTS, MODELS_DIR } from "./pure/modelArtifacts.ts";
 import { leftOut } from "./trainData.ts";
 
@@ -53,6 +54,29 @@ export const liveOpenWork = (lines: string[], exists: (id: string) => boolean) =
 export function toPiece(x: { src: string; file: string; at: number; user: string; assistant: string }): Piece {
   const text = `User: ${ownWords(x.user).slice(0, 1_500)}\nAssistant: ${x.assistant.trim().slice(0, 2_500)}`;
   return { id: createHash("sha256").update(text).digest("hex").slice(0, ID_BYTES), src: x.src, file: x.file, at: x.at, text };
+}
+
+// One piece per exchange; a resumed session repeats exchanges, so keep the newest copy.
+export function indexPieces(exchanges: { src: string; file: string; at: number; user: string; assistant: string }[]): Piece[] {
+  const byId = new Map<string, Piece>();
+  for (const x of exchanges) {
+    const p = toPiece(x);
+    const old = byId.get(p.id);
+    if (!old || p.at > old.at) byId.set(p.id, p);
+  }
+  return [...byId.values()];
+}
+
+// What the recall tool answers, in the desk and in the memory MCP server alike.
+export function recallText(pieces: Piece[], hits: { p: Piece }[], covered: number, byMeaning: boolean): string {
+  const how = byMeaning
+    ? `by meaning and keywords (${covered} of ${pieces.length} exchanges have vectors)`
+    : `by keywords only (${covered} of ${pieces.length} exchanges have vectors; the embedding model is not ready yet)`;
+  if (!hits.length) return `Searched ${pieces.length} past exchanges ${how}. Nothing matches.`;
+  const day = (at: number) => (at ? new Date(at).toISOString().slice(0, 10) : "date unknown");
+  return `Searched ${how}. Best matches, newest transcript date first among equals:\n\n${hits
+    .map(({ p }) => `--- ${day(p.at)} · ${p.src} · ${p.file}\n${p.text.length > 1_400 ? `${p.text.slice(0, 1_400)}…` : p.text}`)
+    .join("\n\n")}`;
 }
 
 // vectors.bin: records of a 16-char id then DIM float32s, appended as the GPU machine returns them.
@@ -151,6 +175,28 @@ export function readRanker(buf: Buffer): Float32Array | null {
   const w = new Float32Array(DIM * DIM);
   for (let i = 0; i < w.length; i++) w[i] = buf.readFloatLE(i * 4);
   return w.every(Number.isFinite) ? w : null;
+}
+
+// The ranker in `file`, reread only when the file changes. No file or a bad one = null (plain query vectors).
+// Shared by the desk (recall.ts loadRanker) and the standalone memory server.
+let rankerCache: { file: string; mtime: number; w: Float32Array | null } = { file: "", mtime: -1, w: null };
+export function rankerFromFile(file: string): Float32Array | null {
+  let mtime = 0;
+  try {
+    mtime = statSync(file).mtimeMs;
+  } catch {
+    /* not trained yet */
+  }
+  if (file !== rankerCache.file || mtime !== rankerCache.mtime) {
+    let w: Float32Array | null = null;
+    try {
+      if (mtime) w = readRanker(readFileSync(file));
+    } catch {
+      /* unreadable: fall back */
+    }
+    rankerCache = { file, mtime, w };
+  }
+  return rankerCache.w;
 }
 
 export function applyRanker(w: Float32Array, q: Float32Array): Float32Array {

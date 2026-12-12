@@ -3,13 +3,13 @@
 // Keyword search always works. For search by meaning, nomic-embed-text turns exchanges into vectors on this
 // computer (the app's own llama.cpp server), or on the GPU machine when one is set up. Vectors live in
 // %APPDATA%/AgenticOps Desk/recall, never in a project.
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import EMBED_PY from "../scripts/eval/recall-embed.py?raw";
 import { withJobModel } from "./localModel";
 import { privacyMode } from "./privacy";
-import { applyRanker, DIM, normalize, RANKER_FILE, rank, readRanker, readVectors, toPiece, writeVector, type Piece } from "./recallCore";
+import { applyRanker, DIM, indexPieces, normalize, RANKER_FILE, rank, rankerFromFile, readVectors, recallText, writeVector, type Piece } from "./recallCore";
 import { collectChats } from "./trainData";
 import { run, sshArgs, trainState } from "./trainModel";
 
@@ -38,13 +38,7 @@ function loadVectors() {
 
 async function build() {
   const set = await collectChats({ deskDir: app.getPath("userData"), leaveOut: trainState().leaveOut });
-  const byId = new Map<string, Piece>(); // a resumed session repeats exchanges: keep the newest copy
-  for (const x of set.exchanges) {
-    const p = toPiece(x);
-    const old = byId.get(p.id);
-    if (!old || p.at > old.at) byId.set(p.id, p);
-  }
-  pieces = [...byId.values()];
+  pieces = indexPieces(set.exchanges);
   lower = pieces.map((p) => p.text.toLowerCase());
   builtAt = Date.now();
   void embedMissing();
@@ -180,37 +174,11 @@ export async function recall(query: string, limit = 6): Promise<string> {
   const qvec = vecs.size ? tuned(await embedQuery(query)) : null;
   const hits = rank(pieces, lower, query, { qvec, vectors: vecs, limit });
   const covered = pieces.reduce((n, p) => n + (vecs.has(p.id) ? 1 : 0), 0);
-  const how = qvec
-    ? `by meaning and keywords (${covered} of ${pieces.length} exchanges have vectors)`
-    : `by keywords only (${covered} of ${pieces.length} exchanges have vectors; the embedding model is not ready yet)`;
-  if (!hits.length) return `Searched ${pieces.length} past exchanges ${how}. Nothing matches.`;
-  const day = (at: number) => (at ? new Date(at).toISOString().slice(0, 10) : "date unknown");
-  return `Searched ${how}. Best matches, newest transcript date first among equals:\n\n${hits
-    .map(({ p }) => `--- ${day(p.at)} · ${p.src} · ${p.file}\n${p.text.length > 1_400 ? `${p.text.slice(0, 1_400)}…` : p.text}`)
-    .join("\n\n")}`;
+  return recallText(pieces, hits, covered, Boolean(qvec));
 }
 
 // The Learner's ranker, pulled back from the GPU machine; reread when the file changes. No file = plain query vectors.
-let ranker: { mtime: number; w: Float32Array | null } = { mtime: -1, w: null };
-export function loadRanker(): Float32Array | null {
-  const file = path.join(app.getPath("userData"), RANKER_FILE);
-  let mtime = 0;
-  try {
-    mtime = statSync(file).mtimeMs;
-  } catch {
-    /* not trained yet */
-  }
-  if (mtime !== ranker.mtime) {
-    let w: Float32Array | null = null;
-    try {
-      if (mtime) w = readRanker(readFileSync(file));
-    } catch {
-      /* unreadable: fall back */
-    }
-    ranker = { mtime, w };
-  }
-  return ranker.w;
-}
+export const loadRanker = () => rankerFromFile(path.join(app.getPath("userData"), RANKER_FILE));
 const tuned = (v: Float32Array | null) => {
   const w = v && loadRanker();
   return v && w ? applyRanker(w, v) : v;
