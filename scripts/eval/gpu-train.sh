@@ -83,6 +83,9 @@ all-run)
   echo "STAGE train"; . venv/bin/activate; [ -d out/final ] || python train.py chats.jsonl base out $([ -d prev ] && echo prev || true)
   echo "STAGE merge"; [ -f merged/.done ] || bash $0 merge-run
   echo "STAGE convert"; bash $0 gguf-run
+  # The adapter alone (~80 MB) is what travels to the user's other computers, through the desk-sync repository.
+  echo "STAGE adapter"; . gguf-venv/bin/activate
+  python llama.cpp/convert_lora_to_gguf.py out/final --base base --outtype f16 --outfile desk-adapter.gguf.tmp && mv desk-adapter.gguf.tmp desk-adapter.gguf
   echo "STAGE done"
   ;;
 status)

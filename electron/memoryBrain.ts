@@ -12,6 +12,7 @@ import { withJobModel } from "./localModel";
 import { memoryDirs } from "./memory";
 import { applyOp, SCHEMA, SYSTEM, validOps, writerPrompt, type Op, type Scope } from "./memoryBrainCore";
 import { privacyMode } from "./privacy";
+import { WRITER_MODEL } from "./pure/modelArtifacts";
 import { chatPieces } from "./recall";
 
 const MODEL = "qwen3:8b";
@@ -59,7 +60,8 @@ async function host(): Promise<Host> {
     try {
       const tags = (await (await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(5_000) })).json()) as { models?: { name: string }[] };
       const have = new Set(tags.models?.map((m) => m.name));
-      const model = [BIG_MODEL, MODEL].find((m) => have.has(m));
+      // The user's own trained Writer first: on the GPU machine, or built in local Ollama from the synced adapter (modelSync.ts).
+      const model = [`${WRITER_MODEL}:latest`, BIG_MODEL, MODEL].find((m) => have.has(m));
       if (model) return { model, excerpt: EXCERPT_CHARS, index: 6_000, ask: (p) => askOllama(base, model, p) };
     } catch {
       /* closed port: try the next one */
