@@ -5,6 +5,7 @@ import { serialized, writeJsonAtomic } from "./jsonStore";
 import { DEFAULT_LOCAL_MODEL, normalizeLocalModel } from "./localChoices";
 import { chatStorage, cursorMode } from "./pureFeatures";
 import { validAccountName } from "./pure/accounts";
+import { DEFAULT_GPU_PER_WORKER_MB } from "./pure/gpuLedger";
 
 export type UiPrefs = {
   windowFont: number;
@@ -41,6 +42,8 @@ export type UiPrefs = {
   memoryLearner: boolean;
   /** How many of one manager's workers may run at once (1-20). Per computer. */
   maxWorkers: number;
+  /** The most GPU memory one chat may reserve on any GPU, in MB (gpuLedger.ts). Per computer. */
+  gpuPerWorkerMb: number;
   privacy: "standard" | "protect" | "local";
   /** off leaves Cursor alone. partial archives its chats. full also adds them to Cursor's list. */
   cursorIntegration: "off" | "partial" | "full";
@@ -98,6 +101,7 @@ const defaults = (): UiPrefs => ({
   memoryWriter: true,
   memoryLearner: true,
   maxWorkers: 3,
+  gpuPerWorkerMb: DEFAULT_GPU_PER_WORKER_MB,
   privacy: "protect",
   cursorIntegration: "off",
   chatStorage: "",
@@ -158,6 +162,7 @@ function normalize(raw: Partial<UiPrefs> | null | undefined): UiPrefs {
     memoryLearner: r.memoryLearner !== false,
     runBudgetUsd: typeof r.runBudgetUsd === "number" && r.runBudgetUsd > 0 && r.runBudgetUsd <= 1000 ? r.runBudgetUsd : 0,
     maxWorkers: clamp(Math.round(Number(r.maxWorkers)) || base.maxWorkers, 1, 20),
+    gpuPerWorkerMb: clamp(Math.round(Number(r.gpuPerWorkerMb)) || base.gpuPerWorkerMb, 256, 1_048_576),
     autoModels: Array.isArray(r.autoModels)
       ? r.autoModels
           .filter((m): m is string => typeof m === "string")

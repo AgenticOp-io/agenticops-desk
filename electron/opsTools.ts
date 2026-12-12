@@ -8,6 +8,8 @@ import { showCanvas } from "./canvas";
 import { recall, startRecall } from "./recall";
 import { startMemoryBrain } from "./memoryBrain";
 import { startLearner } from "./trainModel";
+import { gpuStatus, releaseGpu, reserveGpu, startGpuLedger } from "./gpuLedger";
+import { teamView } from "./team";
 
 // The ops desk tool, available to every chat. It runs ONE read-only git or gh status command and hands the
 // output to the local Ollama model for a short triage summary, so busywork (build status, repo state) is
@@ -18,6 +20,7 @@ let started = false;
 export function initOpsTools() {
   if (started) return;
   started = true;
+  startGpuLedger();
   startRecall();
   startMemoryBrain();
   startLearner();
@@ -96,9 +99,26 @@ export function initOpsTools() {
         }
       },
     );
+    const target = z.string().min(1).max(100).describe('"local" for this computer\'s GPU, or a GPU machine\'s host name such as "agenticop-gpu".');
+    const text = (r: { ok: boolean; text: string }) => ({ content: [{ type: "text" as const, text: r.text }], isError: !r.ok });
+    const role = () => {
+      const t = teamView();
+      return t.workers[chatId] ? "worker" : t.managers.includes(chatId) ? "manager" : "chat";
+    };
+    const gpuRes = tool(
+      "gpu_reserve",
+      "Reserve GPU memory before you run anything that uses a GPU (training, a local model, CUDA jobs), on this computer or a GPU machine. Refused when it is over the per-worker limit or the GPU is full; then wait and ask again, do not run the job anyway. Your reservation ends with your run; call gpu_release as soon as the GPU work is done.",
+      { target, mb: z.number().int().min(1).max(1_048_576).describe("GPU memory needed, in MB.") },
+      async (args) => text(await reserveGpu(chatId, role(), args.target, args.mb)),
+    );
+    const gpuRel = tool("gpu_release", "Give back the GPU memory you reserved with gpu_reserve.", { target }, async (args) => {
+      releaseGpu(chatId, args.target);
+      return text({ ok: true, text: `Released your GPU reservation on ${args.target}.` });
+    });
+    const gpuStat = tool("gpu_status", "Show every known GPU: its memory, how much is reserved, and by whom.", {}, async () => text({ ok: true, text: gpuStatus() }));
     return {
-      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, gen, canvas, mem] }) },
-      allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__generate_image", "mcp__ops__show_canvas", "mcp__ops__recall"],
+      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, gen, canvas, mem, gpuRes, gpuRel, gpuStat] }) },
+      allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__generate_image", "mcp__ops__show_canvas", "mcp__ops__recall", "mcp__ops__gpu_reserve", "mcp__ops__gpu_release", "mcp__ops__gpu_status"],
     };
   });
 }

@@ -453,6 +453,16 @@ export function SettingsWindow({ look, popped, settingsSection, setSettingsSecti
                     ))}
                   </select>
                 </label>
+                <label className="settings-row">
+                  <span>Max GPU per worker (MB). The most GPU memory one chat, manager or worker may reserve on a GPU (local or a GPU machine) through gpu_reserve. A GPU's total is shared by everyone holding a reservation, the desk's own training included.</span>
+                  <input
+                    type="number"
+                    min={256}
+                    step={256}
+                    value={prefs.gpuPerWorkerMb}
+                    onChange={(e) => Number(e.target.value) >= 256 && patchPrefs({ gpuPerWorkerMb: Math.round(Number(e.target.value)) })}
+                  />
+                </label>
                 <p className="settings-hint">
                   <strong>Vibe mode — read the risks.</strong> A manager keeps working through every step of its plan and makes
                   the open decisions itself instead of stopping to ask you. It can run for hours and spend a lot: it only

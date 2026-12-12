@@ -10,6 +10,7 @@ import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPl
 import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { noteCloudSubmit } from "./statusFeed";
+import { releaseGpu, reserveGpu } from "./gpuLedger";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
@@ -412,7 +413,7 @@ export function initTeam(window: () => BrowserWindow | null) {
     const same = (a: string, b: string) => (process.platform === "win32" ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
 
     // Shared by start_chat and submit_work. A worker in another repo is filed under that repo's project.
-    const startLocal = async (title: string, prompt: string, model: string | undefined, repo: string | undefined, worktree: boolean) => {
+    const startLocal = async (title: string, prompt: string, model: string | undefined, repo: string | undefined, worktree: boolean, gpu?: { target: string; mb: number }) => {
       await prune();
       const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
       const limit = await maxRunning();
@@ -430,6 +431,9 @@ export function initTeam(window: () => BrowserWindow | null) {
       const project = folder === me.projectPath ? undefined : projects.find((p) => p.path && same(p.path, folder));
       const useModel = model ?? me.model ?? "";
       const id = randomUUID();
+      // The manager reserves the worker's GPU share up front; it ends with the worker's run (gpuLedger.ts).
+      const gpuNote = gpu ? await reserveGpu(id, "worker", gpu.target, gpu.mb) : null;
+      if (gpuNote && !gpuNote.ok) return fail(`No worker started. GPU ${gpuNote.text}`);
       // A worker branches from what the manager has now (its own worktree's HEAD), not the old main checkout.
       const mgrTree = folder === me.projectPath ? ownTree : null;
       const from = mgrTree ? worktreeCwd(mgrTree) : undefined;
@@ -457,13 +461,14 @@ export function initTeam(window: () => BrowserWindow | null) {
         ...(folder === me.projectPath ? {} : { folder, projectId: project?.id, projectName: project?.name ?? path.basename(folder), slug: project?.slug }),
       };
       if (!post("team:start", order)) {
+        releaseGpu(id);
         runs.delete(id);
         persist();
         delete t.workers[id];
         save();
         return fail("The app window is closed, so no chat could start.");
       }
-      return ok(`Started worker ${id} ("${title}") on ${useModel || "the default model"} in ${where}. Call wait_for with its id to get the result.${warn}`);
+      return ok(`Started worker ${id} ("${title}") on ${useModel || "the default model"} in ${where}. Call wait_for with its id to get the result.${gpuNote ? ` ${gpuNote.text}` : ""}${warn}`);
     };
 
     const tools = [
@@ -549,10 +554,14 @@ export function initTeam(window: () => BrowserWindow | null) {
             ),
           worktree: z.boolean().optional().describe("false to work in the project folder itself"),
           repo: repoArg,
+          gpu_target: z.string().min(1).max(100).optional().describe(`If the worker needs a GPU: "local" or a GPU machine's host name, e.g. "agenticop-gpu". Set with gpu_mb.`),
+          gpu_mb: z.number().int().min(1).max(1_048_576).optional().describe("GPU memory the worker needs, in MB. Reserved before it starts; refused (no worker started) if over the per-worker limit or the GPU is full. gpu_status shows what is free."),
         },
         async (args) => {
           if (args.model && !models.some((m) => m.value === args.model)) return fail(`Unknown model "${args.model}". Choose one of: ${menu}`);
-          return startLocal(args.title, args.prompt, args.model, args.repo, args.worktree !== false);
+          if (!args.gpu_target !== !args.gpu_mb) return fail("Set both gpu_target and gpu_mb, or neither.");
+          const gpu = args.gpu_target && args.gpu_mb ? { target: args.gpu_target, mb: args.gpu_mb } : undefined;
+          return startLocal(args.title, args.prompt, args.model, args.repo, args.worktree !== false, gpu);
         },
       ),
       tool(
@@ -676,6 +685,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             queued.delete(id);
             cancelAuto(id);
             stopClaude(getWindow?.() ?? null, id);
+            releaseGpu(id); // also when no run was live to send "done"
             runs.set(id, { ...(runs.get(id) ?? newRun()), done: true, collected: true });
             persist();
             const note = await retireWorker(managerId, id, t, args.discard === true);

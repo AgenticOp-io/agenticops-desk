@@ -154,6 +154,8 @@ Before that, the same run retrains the **memory ranker** that picks which notes 
 
 The Learner does not start while another program (anything but Ollama) is using the GPU; it says which one and tries again in 30 minutes. If the GPU machine is stopped or Google had no spot capacity to start it, the status says so and it tries again the next day.
 
+**GPU reservations.** Everything the desk runs on a GPU reserves its memory first in one GPU ledger on this computer: the Learner (12 GB on the GPU machine while its training runs), the memory Writer (8 GB on the GPU it uses through Ollama, skipped on a computer without one), and any chat. Chats get `gpu_reserve`, `gpu_release` and `gpu_status`; a manager can reserve for a worker with `gpu_target` and `gpu_mb` on `start_chat`. A reservation is refused when it is over **Max GPU per worker (MB)** (Settings › Manager, default 12288) or would fill the GPU past its memory (the GPU machine has 24 GB; this computer's comes from `nvidia-smi`); the caller waits and asks again. A chat's reservations end when its run ends, when it is closed or deleted, and when the app restarts. The ledger is per computer and not synced.
+
 ### Working in a chat
 
 - A chat opens at its last message. If you scroll up, it stays where you are until you scroll back to the end.
