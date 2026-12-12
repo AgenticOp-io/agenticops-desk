@@ -9,7 +9,7 @@ import { app } from "electron";
 import EMBED_PY from "../scripts/eval/recall-embed.py?raw";
 import { withJobModel } from "./localModel";
 import { privacyMode } from "./privacy";
-import { DIM, normalize, rank, readVectors, toPiece, writeVector, type Piece } from "./recallCore";
+import { DIM, indexPieces, normalize, rank, readVectors, recallText, writeVector, type Piece } from "./recallCore";
 import { collectChats } from "./trainData";
 import { run, sshArgs, trainState } from "./trainModel";
 
@@ -38,13 +38,7 @@ function loadVectors() {
 
 async function build() {
   const set = await collectChats({ deskDir: app.getPath("userData"), leaveOut: trainState().leaveOut });
-  const byId = new Map<string, Piece>(); // a resumed session repeats exchanges: keep the newest copy
-  for (const x of set.exchanges) {
-    const p = toPiece(x);
-    const old = byId.get(p.id);
-    if (!old || p.at > old.at) byId.set(p.id, p);
-  }
-  pieces = [...byId.values()];
+  pieces = indexPieces(set.exchanges);
   lower = pieces.map((p) => p.text.toLowerCase());
   builtAt = Date.now();
   void embedMissing();
@@ -174,14 +168,7 @@ export async function recall(query: string, limit = 6): Promise<string> {
   const qvec = vecs.size ? await embedQuery(query) : null;
   const hits = rank(pieces, lower, query, { qvec, vectors: vecs, limit });
   const covered = pieces.reduce((n, p) => n + (vecs.has(p.id) ? 1 : 0), 0);
-  const how = qvec
-    ? `by meaning and keywords (${covered} of ${pieces.length} exchanges have vectors)`
-    : `by keywords only (${covered} of ${pieces.length} exchanges have vectors; the embedding model is not ready yet)`;
-  if (!hits.length) return `Searched ${pieces.length} past exchanges ${how}. Nothing matches.`;
-  const day = (at: number) => (at ? new Date(at).toISOString().slice(0, 10) : "date unknown");
-  return `Searched ${how}. Best matches, newest transcript date first among equals:\n\n${hits
-    .map(({ p }) => `--- ${day(p.at)} · ${p.src} · ${p.file}\n${p.text.length > 1_400 ? `${p.text.slice(0, 1_400)}…` : p.text}`)
-    .join("\n\n")}`;
+  return recallText(pieces, hits, covered, Boolean(qvec));
 }
 
 // The Reader (memoryReader.ts): the closest exchanges by meaning, or none. Never builds the index, starts a model or waits long.
