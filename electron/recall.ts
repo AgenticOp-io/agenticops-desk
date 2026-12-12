@@ -3,13 +3,13 @@
 // Keyword search always works. For search by meaning, nomic-embed-text turns exchanges into vectors on this
 // computer (the app's own llama.cpp server), or on the GPU machine when one is set up. Vectors live in
 // %APPDATA%/AgenticOps Desk/recall, never in a project.
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import EMBED_PY from "../scripts/eval/recall-embed.py?raw";
 import { withJobModel } from "./localModel";
 import { privacyMode } from "./privacy";
-import { DIM, normalize, rank, readVectors, toPiece, writeVector, type Piece } from "./recallCore";
+import { applyRanker, DIM, normalize, RANKER_FILE, rank, readRanker, readVectors, toPiece, writeVector, type Piece } from "./recallCore";
 import { collectChats } from "./trainData";
 import { run, sshArgs, trainState } from "./trainModel";
 
@@ -136,7 +136,7 @@ async function embedOnGpu(host: string, missing: Piece[], have: Map<string, Floa
   }
 }
 
-async function embedQuery(q: string, quick = false): Promise<Float32Array | null> {
+async function ollamaEmbed(input: string[], timeout = 8_000): Promise<Float32Array[] | null> {
   // 11435 is the cloud GPU tunnel, which Local only mode must not use; 11434 is Ollama on this computer.
   const bases = privacyMode() === "local" ? ["http://localhost:11434"] : ["http://localhost:11435", "http://localhost:11434"];
   for (const base of bases) {
@@ -144,16 +144,22 @@ async function embedQuery(q: string, quick = false): Promise<Float32Array | null
       const r = await fetch(`${base}/api/embed`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "nomic-embed-text", input: [`search_query: ${q}`] }),
-        signal: AbortSignal.timeout(8_000),
+        body: JSON.stringify({ model: "nomic-embed-text", input, truncate: true }),
+        signal: AbortSignal.timeout(timeout),
       });
       if (!r.ok) continue;
-      const v = ((await r.json()) as { embeddings?: number[][] }).embeddings?.[0];
-      if (v?.length === DIM) return normalize(v);
+      const vs = ((await r.json()) as { embeddings?: number[][] }).embeddings ?? [];
+      if (vs.length === input.length && vs.every((v) => v.length === DIM)) return vs.map(normalize);
     } catch {
       /* closed port or no model: try the next one */
     }
   }
+  return null;
+}
+
+async function embedQuery(q: string, quick = false): Promise<Float32Array | null> {
+  const v = (await ollamaEmbed([`search_query: ${q}`]))?.[0];
+  if (v) return v;
   if (quick) return null; // the Reader never starts a model or waits on one
   // A first download or a Writer job ahead in the queue must not hold up the chat: keywords answer meanwhile.
   const slow = new Promise<null>((r) => setTimeout(() => r(null), 20_000));
@@ -171,7 +177,7 @@ export async function recall(query: string, limit = 6): Promise<string> {
   if (!builtAt) await refresh();
   else if (Date.now() - builtAt > REBUILD_MS) void refresh();
   const vecs = loadVectors();
-  const qvec = vecs.size ? await embedQuery(query) : null;
+  const qvec = vecs.size ? tuned(await embedQuery(query)) : null;
   const hits = rank(pieces, lower, query, { qvec, vectors: vecs, limit });
   const covered = pieces.reduce((n, p) => n + (vecs.has(p.id) ? 1 : 0), 0);
   const how = qvec
@@ -184,12 +190,55 @@ export async function recall(query: string, limit = 6): Promise<string> {
     .join("\n\n")}`;
 }
 
-// The Reader (memoryReader.ts): the closest exchanges by meaning, or none. Never builds the index, starts a model or waits long.
-export async function recallQuick(query: string, limit: number): Promise<Piece[]> {
-  if (!builtAt) return void refresh(), [];
+// The Learner's ranker, pulled back from the GPU machine; reread when the file changes. No file = plain query vectors.
+let ranker: { mtime: number; w: Float32Array | null } = { mtime: -1, w: null };
+export function loadRanker(): Float32Array | null {
+  const file = path.join(app.getPath("userData"), RANKER_FILE);
+  let mtime = 0;
+  try {
+    mtime = statSync(file).mtimeMs;
+  } catch {
+    /* not trained yet */
+  }
+  if (mtime !== ranker.mtime) {
+    let w: Float32Array | null = null;
+    try {
+      if (mtime) w = readRanker(readFileSync(file));
+    } catch {
+      /* unreadable: fall back */
+    }
+    ranker = { mtime, w };
+  }
+  return ranker.w;
+}
+const tuned = (v: Float32Array | null) => {
+  const w = v && loadRanker();
+  return v && w ? applyRanker(w, v) : v;
+};
+
+// The Reader (memoryReader.ts): the query vector (through the ranker, if any) and the closest exchanges by meaning.
+// Never builds the index, starts a model or waits long.
+export async function recallQuick(query: string, limit: number): Promise<{ qvec: Float32Array | null; pieces: Piece[] }> {
+  if (!builtAt) void refresh();
   const vecs = loadVectors();
-  const qvec = vecs.size ? await embedQuery(query, true) : null;
-  return qvec ? rank(pieces, lower, query, { qvec, vectors: vecs, limit }).map((h) => h.p) : [];
+  // The query is embedded for notes too once a ranker exists, even before the chat index is built.
+  const qvec = (builtAt && vecs.size) || loadRanker() ? tuned(await embedQuery(query, true)) : null;
+  return { qvec, pieces: builtAt && qvec ? rank(pieces, lower, query, { qvec, vectors: vecs, limit }).map((h) => h.p) : [] };
+}
+
+// Memory note vectors, only used with a ranker. Kept in memory (a few dozen short files); missing ones are embedded in
+// the background, so a note joins ranking by meaning from the next prompt on.
+const noteVecs = new Map<string, Float32Array>();
+let embeddingNotes = false;
+export function noteVectors(ps: Piece[]): Map<string, Float32Array> {
+  const missing = ps.filter((p) => !noteVecs.has(p.id));
+  if (missing.length && !embeddingNotes) {
+    embeddingNotes = true;
+    void ollamaEmbed(missing.map((p) => `search_document: ${p.text}`), 60_000)
+      .then((vs) => vs?.forEach((v, i) => noteVecs.set(missing[i].id, v)))
+      .finally(() => (embeddingNotes = false));
+  }
+  return noteVecs;
 }
 
 // Index soon after start so the first recall is quick, then embed a batch every ten minutes.

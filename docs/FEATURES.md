@@ -148,6 +148,10 @@ The local model is off until you install it: nothing downloads or runs by defaul
 
 **Daily learning:** with the memory Learner setting on and a GPU machine set, the app checks every 30 minutes and, at most once per 24 hours while the computer has been idle for 5 minutes, collects your chats plus the memory suggestions you kept or edited. If there are at least 50 new examples since the last run, it sends them and starts training, which continues from the previous adapter instead of starting over. Last run, next run and the result show under the buttons; failures go to the crash log. With no GPU machine set, it does nothing and says so there.
 
+Before that, the same run retrains the **memory ranker** that picks which notes and past exchanges are added to your prompts. Every memory suggestion you kept or edited counts as "this note fits that chat", every one you skipped as "it doesn't", and your newest 1,000 chat turns add "this message goes with its own answer, not with another one". The ranker trains on the GPU machine in a few minutes (it needs the machine's training setup from one earlier Train run) and comes back as `ranker.bin` in the app's folder; from the next prompt on, notes and past exchanges are ordered by meaning through it as well as by keywords. Your notes stay in their markdown files; the ranker only learns which ones to show. It is kept only when it orders a held-out slice of the examples better than plain search; otherwise the old one stays. It needs at least 20 examples, both kept and skipped. Without a ranker, the order is the same as before.
+
+The Learner does not start while another program (anything but Ollama) is using the GPU; it says which one and tries again in 30 minutes. If the GPU machine is stopped or Google had no spot capacity to start it, the status says so and it tries again the next day.
+
 ### Working in a chat
 
 - A chat opens at its last message. If you scroll up, it stays where you are until you scroll back to the end.
