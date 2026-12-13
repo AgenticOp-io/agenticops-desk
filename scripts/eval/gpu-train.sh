@@ -10,6 +10,13 @@ setup)
   awake $$
   # The boot-time unattended upgrade holds the apt lock for a few minutes.
   sudo apt-get -o DPkg::Lock::Timeout=900 update -qq && sudo apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3-pip python3-venv
+  # Unattended upgrades install a new kernel without its NVIDIA module (2026-12-12: 7.0.0-1021-gcp), and the next boot has no GPU.
+  # shortcut: 580-server-open is the driver this VM has (nvidia-utils-580-server); change it if the VM's driver changes.
+  nvidia-smi -L >/dev/null 2>&1 || {
+    sudo apt-get -o DPkg::Lock::Timeout=900 install -y -qq "linux-modules-nvidia-580-server-open-$(uname -r)" linux-modules-nvidia-580-server-open-gcp
+    sudo modprobe nvidia && sudo modprobe nvidia-uvm && nvidia-smi -L
+    sudo systemctl restart ollama # it started without a GPU and would stay on the CPU
+  }
   [ -d venv ] || python3 -m venv venv
   . venv/bin/activate
   pip install -q torch transformers peft trl bitsandbytes accelerate datasets huggingface_hub
