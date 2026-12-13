@@ -1,3 +1,4 @@
+import { shell } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -23,12 +24,14 @@ export type PluginResult = { ok: boolean; output: string; confirm?: { command: s
 
 const ID = /^[\w.@:-]{1,160}$/;
 
-async function claude(args: string[], timeout = 180_000): Promise<{ ok: boolean; out: string }> {
+// onText sees output as it arrives (sign-in needs the login URL before the command exits).
+async function claude(args: string[], timeout = 180_000, onText?: (s: string) => void): Promise<{ ok: boolean; out: string }> {
   const exe = await ensureClaudeBinary();
   return new Promise((resolve) => {
-    execFile(exe, args, { windowsHide: true, timeout, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NO_COLOR: "1", ...quietThreads() } }, (err, stdout, stderr) => {
+    const child = execFile(exe, args, { windowsHide: true, timeout, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NO_COLOR: "1", ...quietThreads() } }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: `${stdout ?? ""}${err ? `\n${stderr ?? ""}` : ""}`.trim() });
     });
+    if (onText) for (const s of [child.stdout, child.stderr]) s?.on("data", (d) => onText(String(d)));
   });
 }
 
@@ -137,7 +140,15 @@ export async function signInPlugin(id: string): Promise<PluginResult> {
   let ok = true;
   for (const s of servers) {
     // Five minutes for the user to finish signing in on the browser page.
-    const r = await claude(["mcp", "login", `plugin:${plugin}:${s}`], 300_000);
+    // The CLI can fail to launch a browser from here, so open the first https link it prints ourselves.
+    let opened = false;
+    const r = await claude(["mcp", "login", `plugin:${plugin}:${s}`], 300_000, (t) => {
+      const url = !opened && /https:\/\/[^\s"'<>]+/.exec(t)?.[0];
+      if (url) {
+        opened = true;
+        void shell.openExternal(url);
+      }
+    });
     ok &&= r.ok;
     out.push(r.ok ? `${s}: signed in.` : `${s}: sign-in did not finish.\n${r.out.slice(-1000)}`);
   }
