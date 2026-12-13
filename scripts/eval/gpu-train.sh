@@ -10,13 +10,14 @@ setup)
   awake $$
   # The boot-time unattended upgrade holds the apt lock for a few minutes.
   sudo apt-get -o DPkg::Lock::Timeout=900 update -qq && sudo apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3-pip python3-venv
-  # Unattended upgrades install a new kernel without its NVIDIA module (2026-12-12: 7.0.0-1021-gcp), and the next boot has no GPU.
-  # shortcut: 580-server-open is the driver this VM has (nvidia-utils-580-server); change it if the VM's driver changes.
-  nvidia-smi -L >/dev/null 2>&1 || {
-    sudo apt-get -o DPkg::Lock::Timeout=900 install -y -qq "linux-modules-nvidia-580-server-open-$(uname -r)" linux-modules-nvidia-580-server-open-gcp
-    sudo modprobe nvidia && sudo modprobe nvidia-uvm && nvidia-smi -L
-    sudo systemctl restart ollama # it started without a GPU and would stay on the CPU
-  }
+  # Ubuntu's unattended upgrades can boot a new kernel before its prebuilt NVIDIA module is installed: no GPU until it is.
+  # Where the driver comes as linux-modules-nvidia-<driver>-<kernel> packages, install the one for the running kernel.
+  if ! nvidia-smi -L >/dev/null 2>&1; then
+    drv=$(dpkg-query -W -f '${Package}\n' 'linux-modules-nvidia-*' 2>/dev/null | sed -n 's/^linux-modules-nvidia-\(.*\)-[0-9][0-9.]*-[0-9]*-[a-z0-9]*$/\1/p' | head -n 1)
+    [ -z "$drv" ] || { sudo apt-get -o DPkg::Lock::Timeout=900 install -y -qq "linux-modules-nvidia-$drv-$(uname -r)" && sudo modprobe nvidia && sudo modprobe nvidia-uvm; } || true
+    nvidia-smi -L >/dev/null 2>&1 || { echo "STAGE blocked: the NVIDIA driver is not loaded on this machine (nvidia-smi fails). Install or repair the driver for its running kernel, or restart it, then press Train."; exit 1; }
+    ! systemctl is-active -q ollama 2>/dev/null || sudo systemctl restart ollama # it started without the GPU and would stay on the CPU
+  fi
   [ -d venv ] || python3 -m venv venv
   . venv/bin/activate
   pip install -q torch transformers peft trl bitsandbytes accelerate datasets huggingface_hub
@@ -77,6 +78,11 @@ all)
   echo "pipeline pid $!, log ~/train/all.log"
   ;;
 all-run)
+  # A step that errors says so; a run that stops with neither this nor "done" lost its machine (restart, shutdown).
+  trap 'grep "^STAGE " all.log | tail -n 1 | grep -q "^STAGE blocked" || echo "STAGE failed: a step stopped with an error; see ~/train/all.log on the GPU machine"' ERR
+  # The merged model (~15 GB), its GGUF (~8 GB) and the swapfile merge-run adds.
+  avail=$(df -Pk . | awk 'NR==2 {print int($4 / 1048576)}')
+  [ "$avail" -ge 30 ] || { echo "STAGE blocked: only ${avail} GB free on the GPU machine's disk, training needs 30 GB. Free space or grow the disk, then press Train."; exit 1; }
   sum=$(sha256sum chats.jsonl | cut -c1-64)
   # A finished run from the manual train step has no data record. Hours of GPU time: adopt it, don't delete it.
   [ -f out/.data ] || [ ! -d out/final ] || echo "$sum" > out/.data

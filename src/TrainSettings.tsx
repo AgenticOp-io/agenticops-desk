@@ -7,6 +7,7 @@ const STAGES: Record<string, string> = {
   train: "Training (about 2 hours for 2,000 examples on one L4)",
   merge: "Merging what it learned into the model",
   convert: "Converting and loading it into Ollama",
+  adapter: "Exporting the adapter that comes back to this computer",
   done: "Done: pick desk-coder under Cloud GPU in the model menu",
 };
 
@@ -100,7 +101,8 @@ export function TrainSettings() {
       {s?.remote && (
         <p className="settings-hint">
           {s.remote.stage ? (STAGES[s.remote.stage] ?? s.remote.stage) : "Not started on that machine"}
-          {s.remote.running ? " (running)" : s.remote.stage && s.remote.stage !== "done" ? " (stopped: press Train to resume)" : ""}
+          {/* blocked:/failed: stages carry their own reason; any other stop means the machine went away mid-run */}
+          {s.remote.running ? " (running)" : STAGES[s.remote.stage] && s.remote.stage !== "done" ? " (stopped partway, likely because the machine restarted or shut down: press Train to resume)" : ""}
           {s.remote.line && s.remote.stage !== "done" && (
             <>
               <br />

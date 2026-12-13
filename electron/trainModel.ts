@@ -94,7 +94,10 @@ async function busy(what: string, work: () => Promise<void>): Promise<TrainState
   try {
     await work();
   } catch (e) {
-    state.error = e instanceof Error ? e.message : String(e);
+    const msg = e instanceof Error ? e.message : String(e);
+    state.error = unreachable(msg)
+      ? `Can't reach ${state.host} over SSH. Check that the machine is running and that "ssh ${state.host}" works from this computer without a password prompt; an address saved in your SSH config may be out of date. (${msg.split("\n")[0]})`
+      : msg;
   } finally {
     state.busy = "";
   }
