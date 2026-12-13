@@ -1146,6 +1146,8 @@ test("phone messages: only well-formed ones run", async () => {
   assert.equal(parsePhoneMessage({ chat: "c1", approve: { request: "r-1", allow: true, answers: { q: 5 } } }), null);
   assert.equal(parsePhoneMessage({ chat: "c1", approve: { request: "r-1", allow: true, answers: { q: "x".repeat(2001) } } }), null);
   assert.equal(parsePhoneMessage({ chat: "c1", stop: true })?.stop, true);
+  assert.deepEqual(parsePhoneMessage({ chat: "c1", resume: true }), { chat: "c1", text: "Continue where you left off.", host: undefined });
+  assert.equal(parsePhoneMessage({ resume: true }), null); // needs a chat
   assert.equal(parsePhoneMessage({ text: "x", image: "data:image/jpeg;base64,AAAA" })?.image, "data:image/jpeg;base64,AAAA");
   assert.equal(parsePhoneMessage({ text: "x", image: "data:text/html;base64,AAAA" })?.image, undefined);
 });

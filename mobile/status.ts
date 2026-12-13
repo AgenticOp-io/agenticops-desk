@@ -56,6 +56,16 @@ export function groupDesks(files: StatusFile[], now: number): Desk[] {
     .sort((a, b) => Number(a.offline) - Number(b.offline) || a.computer.localeCompare(b.computer));
 }
 
+// One chat as the desks report it, and the workers it manages: what the chat screen's Stop/Resume buttons go by.
+// state is undefined when no desk lists the chat (finished more than about an hour ago); the caller falls back to job lines.
+export function chatStatus(files: StatusFile[], chatId: string, now: number): { state?: Row["state"]; step: string; computer?: string; workers: Row[] } {
+  const live = (f: StatusFile, a: StatusAgent): Row["state"] => (a.state !== "finished" && now - Date.parse(f.heartbeat) > STALE_MS ? "stale" : a.state);
+  const f = files.find((x) => x.agents.some((a) => a.chatId === chatId));
+  const me = f?.agents.find((a) => a.chatId === chatId);
+  const workers = files.flatMap((x) => x.agents.filter((a) => a.managerId === chatId).map((a) => ({ agent: a, depth: 1 as const, state: live(x, a) })));
+  return { state: f && me ? live(f, me) : undefined, step: me?.step ?? "", computer: f?.computer, workers };
+}
+
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 // Paired repos first (nothing that works today drops out), then every project a desk lists, then any repo its agents report.
 export function mergeRepos(paired: string[], files: StatusFile[]): string[] {

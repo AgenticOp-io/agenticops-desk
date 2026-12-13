@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes, randomInt } from "node:crypto";
+import { CONTINUE_MESSAGE } from "./parking.ts";
 
 // The only gate between a file in the synced inbox and a prompt that runs on this desk. The phone seals each message with
 // AES-256-GCM under the desk's phone key (handed over in the pairing QR), with the file's ID as associated data, so a
@@ -57,6 +58,8 @@ export function parsePhoneMessage(value: unknown): PhoneMessage | null {
     return { chat, text: "", host, approve: { request: a.request, allow: a.allow, ...(raw.length ? { answers } : {}) } };
   }
   if (v.stop === true && chat) return { chat, text: "", host, stop: true };
+  // resume = the same nudge the desk sends a parked worker (team.ts resume), so the chat picks up where it stopped.
+  if (v.resume === true && chat) return { chat, text: CONTINUE_MESSAGE, host };
   const text = typeof v.text === "string" ? v.text.trim() : "";
   if (!text || text.length > 50_000) return null;
   const title = typeof v.title === "string" ? v.title.trim().slice(0, 80) || undefined : undefined;

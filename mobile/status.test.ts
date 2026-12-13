@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deskSyncProjects, deskSyncRepoOf, groupDesks, mergeRepos, scopeToProject, parseStatus, sortStarred, type StatusAgent, type StatusFile } from "./status.ts";
+import { chatStatus, deskSyncProjects, deskSyncRepoOf, groupDesks, mergeRepos, scopeToProject, parseStatus, sortStarred, type StatusAgent, type StatusFile } from "./status.ts";
 
 const now = Date.parse("2026-12-09T10:00:00Z");
 const ag = (chatId: string, state: StatusAgent["state"], startedAt: string, extra: Partial<StatusAgent> = {}): StatusAgent => ({ chatId, title: chatId, projectId: "p1", project: "App", repo: "o/app", model: "m", state, step: "", managerId: null, startedAt, endedAt: null, ...extra });
@@ -53,6 +53,14 @@ test("an idle desk is not offline until it misses its 30-minute write; cloud ent
   const p = parseStatus(JSON.stringify(file("2026-12-09T09:59:00Z", [c])))!;
   assert.equal(p.agents[0].kind, "cloud");
   assert.equal(p.agents[0].agentName, "box1");
+});
+
+test("chatStatus gives a manager's state, step and workers; a silent desk's live agents are stale", () => {
+  const f = file("2026-12-09T09:59:00Z", [ag("m1", "running", "2026-12-09T09:00:00Z", { step: "Running a command" }), ag("w1", "waiting", "2026-12-09T09:30:00Z", { managerId: "m1" }), ag("w2", "finished", "2026-12-09T09:10:00Z", { managerId: "m1" })]);
+  const s = chatStatus([f], "m1", now);
+  assert.deepEqual([s.state, s.step, s.computer, s.workers.map((w) => [w.agent.chatId, w.state])], ["running", "Running a command", "PC", [["w1", "waiting"], ["w2", "finished"]]]);
+  assert.equal(chatStatus([f], "gone", now).state, undefined);
+  assert.deepEqual(chatStatus([{ ...f, heartbeat: "2026-12-09T09:00:00Z" }], "m1", now).workers.map((w) => w.state), ["stale", "finished"]);
 });
 
 test("desk-sync projects come from status chatsIn; scope keeps one project's chats, jobs, approvals", () => {

@@ -12,7 +12,7 @@ import { Conversation } from "../src/Conversation";
 import { ChatMarkdown } from "../src/ChatMarkdown";
 import jsQR from "jsqr";
 import { DeskWatch, loadSecrets, native, secret } from "./secrets";
-import { groupDesks, sortStarred, STALE_MS, type Desk } from "./status";
+import { chatStatus, groupDesks, sortStarred, STALE_MS, type Desk, type StatusFile } from "./status";
 import { credential, runAgent, type AgentMsg } from "./agent";
 import { CloudJobs, hasCloud, startCloudJob } from "./cloud";
 import {
@@ -46,10 +46,10 @@ import {
 // Desk messages travel through GitHub: the desk runs them on its next sync and the replies come back the same way.
 
 type Screen = { kind: "home" } | { kind: "chat"; repo: string; chatId: string };
-type Tab = "agents" | "inbox" | "send" | "settings";
+type Tab = "chats" | "inbox" | "send" | "settings";
 type Target = "desk" | "cloud" | "ai";
 type Pending = { id: string; repo: string; chat?: string; text: string; at: number };
-type Out = { chat?: string; text?: string; image?: string; approve?: Answer; stop?: boolean };
+type Out = { chat?: string; text?: string; image?: string; approve?: Answer; stop?: boolean; resume?: boolean };
 type Act = (p: Project, a: Approval, allow: boolean, answers?: Record<string, string>) => void;
 
 // A photo is shrunk to 1280 px JPEG so the message stays small enough for GitHub.
@@ -461,37 +461,52 @@ function ApprovalCards({ list, title, act }: { list: Array<{ project: Project; a
   return <>{list.map(({ project, a }) => <ApprovalCard key={a.request} project={project} a={a} title={title(a.chat, project)} act={act} />)}</>;
 }
 
-// Every desk's agents (the status/<computer> branches), polled every 10 s while the app is visible. Opening one loads only that project's chats.
-function AgentsView({ open }: { open: (repo: string | null, chat: string) => void }) {
-  const [desks, setDesks] = useState<Desk[] | null>(null);
+// Every desk's status file (the status/<computer> branches), polled every 10 s while the app is visible; ETags make an unchanged poll a 304.
+function useStatuses() {
+  const [files, setFiles] = useState<StatusFile[] | null>(null);
   const [err, setErr] = useState("");
-  const stars = starredProjects();
   useEffect(() => {
     let live = true;
-    const poll = () => document.visibilityState === "visible" && loadStatuses().then((f) => live && (setDesks(groupDesks(f, Date.now())), setErr("")), (e: Error) => live && setErr(e.message));
+    const poll = () => document.visibilityState === "visible" && loadStatuses().then((f) => live && (setFiles(f), setErr("")), (e: Error) => live && setErr(e.message));
     poll();
     const t = setInterval(poll, 10_000);
     document.addEventListener("visibilitychange", poll);
     return () => (live = false, clearInterval(t), document.removeEventListener("visibilitychange", poll));
   }, []);
+  return { files, err };
+}
+
+const STATE_WORD: Record<string, string> = { running: "running", waiting: "needs you", finished: "done", stale: "desk offline", idle: "idle" };
+const StatePill = ({ state }: { state: string }) => <span className={`m-state ${state}`}>{STATE_WORD[state] ?? state}</span>;
+
+// The main screen: the desk's conversations like a messaging app. Managers (and chats with no manager) are the threads;
+// their workers live inside the manager's chat. Opening one loads only that project's chats.
+function ChatsView({ open, newChat }: { open: (repo: string | null, chat: string) => void; newChat: () => void }) {
+  const { files, err } = useStatuses();
+  const desks: Desk[] | null = files && groupDesks(files, Date.now());
+  const stars = starredProjects();
   return (
     <main className="m-list">
+      <button className="m-primary m-new" onClick={newChat}>New chat</button>
       {err && <div className="m-error">{err}</div>}
       {desks && !desks.length && <p className="m-muted m-pad">No desk is reporting. Turn Sync on at the desk and keep an agent running.</p>}
       {desks?.map((d) => (
         <section key={d.computer}>
           <h2 className="m-sec">{d.computer}{d.offline ? ` · desk offline (seen ${when(d.heartbeat)})` : d.idle && Date.now() - d.heartbeat > STALE_MS ? ` · idle, last seen ${when(d.heartbeat)}` : ""}</h2>
-          {sortStarred(d.projects, (p) => p.repo ?? "", stars).map((p) => (
-            <div key={p.project + p.repo}>
-              <div className="m-muted m-pad">{p.project}</div>
-              {p.rows.map(({ agent: a, depth, state }) => (
-                <button key={a.chatId} className="m-row" style={{ marginLeft: depth * 18 }} disabled={a.kind === "cloud"} onClick={() => a.kind !== "cloud" && open(a.repo, a.chatId)}>
-                  <div className="m-row-title">{state === "running" && <span className="run-dot" />} {a.kind === "cloud" ? "☁ " : ""}{a.title || "Untitled chat"}</div>
-                  <div className="m-muted">{a.kind === "cloud" ? "cloud · " : ""}{state === "stale" ? "last seen running" : state}{a.step ? ` · ${a.step}` : ""}{a.model ? ` · ${a.model}` : ""} · {when(Date.parse(a.endedAt ?? a.startedAt))}</div>
+          {sortStarred(d.projects, (p) => p.repo ?? "", stars).map((p) =>
+            p.rows.filter((r) => r.depth === 0).map(({ agent: a, state }) => {
+              const kids = p.rows.filter((r) => r.agent.managerId === a.chatId);
+              const active = kids.filter((k) => k.state === "running" || k.state === "waiting").length;
+              return (
+                <button key={a.chatId} className="m-row" disabled={a.kind === "cloud"} onClick={() => a.kind !== "cloud" && open(a.repo, a.chatId)}>
+                  <div className="m-row-title"><StatePill state={state} /> {a.kind === "cloud" ? "☁ " : ""}{a.title || "Untitled chat"}</div>
+                  <div className="m-muted">
+                    {p.project}{a.step ? ` · ${a.step}` : ""}{kids.length ? ` · ${kids.length} worker${kids.length > 1 ? "s" : ""}${active ? `, ${active} active` : ""}` : ""} · {when(Date.parse(a.endedAt ?? a.startedAt))}
+                  </div>
                 </button>
-              ))}
-            </div>
-          ))}
+              );
+            }),
+          )}
         </section>
       ))}
     </main>
@@ -531,12 +546,32 @@ function InboxView({ projects, pending, open, act }: { projects: Record<string, 
   );
 }
 
-function ChatView({ project, chat, pending, send, refresh, act, stop }: { project: Project; chat: Chat; pending: Pending[]; send: (text: string, image?: string) => Promise<void>; refresh: () => void; act: Act; stop: () => void }) {
+type Control = "stop" | "resume";
+function ChatView({ project, chat, pending, send, refresh, act, control, open }: { project: Project; chat: Chat; pending: Pending[]; send: (text: string, image?: string) => Promise<void>; refresh: () => void; act: Act; control: (repo: string, chatId: string, what: Control) => Promise<void>; open: (repo: string | null, chatId: string) => void }) {
   const [msgs, setMsgs] = useState<Msg[] | null>(() => JSON.parse(localStorage.getItem(`thread.${chat.id}`) ?? "null") as Msg[] | null);
   const [err, setErr] = useState("");
+  const [sent, setSent] = useState<Record<string, Control>>({});
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const running = isRunning(project.jobs, chat.id);
+  const { files } = useStatuses();
+  const st = files ? chatStatus(files, chat.id, Date.now()) : undefined;
+  const jobRun = isRunning(project.jobs, chat.id);
+  // The desks' status is fresher than the job lines; a chat no desk lists any more falls back to them.
+  const state = st?.state ?? (jobRun ? "running" : "idle");
+  const running = state === "running" || state === "waiting" ? (jobRun ?? { host: st?.computer ?? "the desk" }) : undefined;
+  // A stop or resume reaches the desk on its next inbox check (about 15–30 s); until the state changes, say it was sent.
+  const button = (repo: string, id: string, s: string) => {
+    const what: Control | null = s === "running" || s === "waiting" ? "stop" : s === "stale" ? null : "resume";
+    if (!what) return null;
+    if (sent[id] === what) return <span className="m-muted">{what === "stop" ? "Stop sent" : "Resume sent"}</span>;
+    const go = () => {
+      if (what === "stop" && !confirm("Stop this chat on the desk?")) return;
+      control(repo, id, what).then(() => setSent((v) => ({ ...v, [id]: what })), (e: Error) => setErr(e.message));
+    };
+    return <button className={what === "stop" ? "ghost" : "m-primary"} onClick={go}>{what === "stop" ? "Stop" : "Resume"}</button>;
+  };
+  const workers = st?.workers ?? [];
+  const active = workers.filter((w) => w.state === "running" || w.state === "waiting").length;
   const load = useCallback(() => {
     loadThread(project, chat.id).then(
       (m) => {
@@ -558,6 +593,26 @@ function ChatView({ project, chat, pending, send, refresh, act, stop }: { projec
   }, [refresh, running, pending.length]);
   return (
     <div className="chat worker-watch m-chat">
+      <div className="m-controls">
+        <StatePill state={state} />
+        <span className="m-muted">{st?.step || (running ? `on ${running.host}` : "")}</span>
+        {button(project.repo, chat.id, state)}
+      </div>
+      {workers.length > 0 && (
+        <details className="m-workers" open={active > 0}>
+          <summary>Workers: {workers.length}{active ? `, ${active} active` : ""}</summary>
+          {workers.map(({ agent: w, state: ws }) => (
+            <div key={w.chatId} className="m-worker">
+              <StatePill state={ws} />
+              <button className="m-link" disabled={w.kind === "cloud"} onClick={() => open(w.repo, w.chatId)}>
+                {w.kind === "cloud" ? "☁ " : ""}{w.title || "Untitled chat"}{w.step ? ` · ${w.step}` : ""}
+              </button>
+              {/* Cloud jobs are controlled on the superadmin desk, not from here. */}
+              {w.kind !== "cloud" && button(w.repo ?? project.repo, w.chatId, ws)}
+            </div>
+          ))}
+        </details>
+      )}
       <div
         className="messages"
         ref={box}
@@ -567,7 +622,7 @@ function ChatView({ project, chat, pending, send, refresh, act, stop }: { projec
         }}
       >
         {err && <div className="m-error">{err}</div>}
-        {!msgs ? <p className="m-muted">Loading…</p> : <Conversation msgs={msgs} live={!!running} liveStatus={running ? `Running on ${running.host}` : undefined} onRewind={nothing} onRetry={nothing} onBranch={nothing} onReplay={nothing} />}
+        {!msgs ? <p className="m-muted">Loading…</p> : <Conversation msgs={msgs} live={!!running} liveStatus={running ? st?.step || `Running on ${running.host}` : undefined} onRewind={nothing} onRetry={nothing} onBranch={nothing} onReplay={nothing} />}
         {pending.map((p) => (
           <div key={p.id} className="bubble user m-pending">
             {p.text}
@@ -576,7 +631,6 @@ function ChatView({ project, chat, pending, send, refresh, act, stop }: { projec
         ))}
       </div>
       <ApprovalCards list={project.approvals.filter((a) => a.chat === chat.id && !answered.get().includes(a.request)).map((a) => ({ project, a }))} title={() => chat.title || "Untitled chat"} act={act} />
-      {running && <button className="ghost m-new" onClick={() => confirm("Stop this chat on the desk?") && stop()}>Stop the run</button>}
       <Composer placeholder="Message the agent on your desk" onSend={send} />
     </div>
   );
@@ -589,7 +643,7 @@ function App() {
   const [stack, setStack] = useState<Screen[]>([{ kind: "home" }]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState<Tab>("agents");
+  const [tab, setTab] = useState<Tab>("chats");
   const [pairing, setPairing] = useState(false);
   const screen = stack[stack.length - 1];
 
@@ -644,10 +698,10 @@ function App() {
       });
   }, []);
   useEffect(() => {
-    if (signedIn && tab !== "agents") refresh(); // the Agents screen loads a project only when one is opened
+    if (signedIn && tab !== "chats") refresh(); // the Chats screen loads a project only when one is opened
   }, [signedIn, refresh, tab]);
   useEffect(() => {
-    const t = setInterval(() => document.visibilityState === "visible" && tab !== "agents" && refresh(), 2 * 60_000);
+    const t = setInterval(() => document.visibilityState === "visible" && tab !== "chats" && refresh(), 2 * 60_000);
     return () => clearInterval(t);
   }, [refresh, tab]);
 
@@ -706,7 +760,7 @@ function App() {
           {reload}
         </Header>
         {errorLine}
-        <ChatView project={project} chat={chat} pending={pending.filter((p) => p.chat === chat.id)} send={(text, image) => send(project.repo, { chat: chat.id, text, image })} refresh={refresh} act={act} stop={() => send(project.repo, { chat: chat.id, stop: true }).catch((e: Error) => setErr(e.message))} />
+        <ChatView project={project} chat={chat} pending={pending.filter((p) => p.chat === chat.id)} send={(text, image) => send(project.repo, { chat: chat.id, text, image })} refresh={refresh} act={act} control={(repo, id, what) => send(repo, what === "stop" ? { chat: id, stop: true } : { chat: id, resume: true })} open={openAgent} />
       </div>
     );
   }
@@ -715,16 +769,16 @@ function App() {
   const list = Object.values(projects).sort((a, b) => (b.chats[0] ? Math.max(...b.chats.map((c) => c.updatedAt)) : 0) - (a.chats[0] ? Math.max(...a.chats.map((c) => c.updatedAt)) : 0));
   return (
     <div className="m-screen">
-      <Header title={{ agents: "Agents", inbox: "Inbox", send: "Send work", settings: "Settings" }[tab]}>{reload}</Header>
+      <Header title={{ chats: "Chats", inbox: "Inbox", send: "Send work", settings: "Settings" }[tab]}>{reload}</Header>
       {errorLine}
-      {tab === "agents" && <AgentsView open={openAgent} />}
+      {tab === "chats" && <ChatsView open={openAgent} newChat={() => setTab("send")} />}
       {tab === "inbox" && <InboxView projects={projects} pending={pending.filter((p) => !p.chat)} open={(repo, chatId) => go({ kind: "chat", repo, chatId })} act={act} />}
       {tab === "send" && <SendView projects={list} send={send} />}
       {tab === "settings" && <SettingsView projects={projects} onSignOut={signOut} onPair={() => setPairing(true)} />}
       <nav className="m-tabs">
-        {(["agents", "inbox", "send", "settings"] as Tab[]).map((t) => (
+        {(["chats", "inbox", "send", "settings"] as Tab[]).map((t) => (
           <button key={t} className={t === tab ? "on" : ""} onClick={() => setTab(t)}>
-            {{ agents: "Agents", inbox: "Inbox", send: "Send", settings: "Settings" }[t]}
+            {{ chats: "Chats", inbox: "Inbox", send: "Send", settings: "Settings" }[t]}
             {t === "inbox" && badge > 0 ? ` (${badge})` : ""}
           </button>
         ))}

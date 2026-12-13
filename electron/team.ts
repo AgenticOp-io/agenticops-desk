@@ -36,6 +36,8 @@ const nudges = new Map<string, number>();
 // Per manager with a plan: tool calls in the current run, whether any of its workers did something, the last few runs.
 const traces = new Map<string, { tools: string[]; moved: boolean; recent: string[] }>();
 const trace = (id: string) => traces.get(id) ?? traces.set(id, { tools: [], moved: false, recent: [] }).get(id)!;
+// Managers whose re-prod is held until their running workers finish (nothing to do but wait meanwhile).
+const heldNudges = new Set<string>();
 
 // Under the agent's tool-call limit; the manager calls wait_for again if workers are still going.
 const WAIT_MS = 20 * 60_000;
@@ -264,8 +266,17 @@ export function initTeam(window: () => BrowserWindow | null) {
     if (event.chatId && steps && event.kind === "tool" && event.text) trace(event.chatId).tools.push(event.text);
     const boss = event.chatId ? load().workers[event.chatId] : undefined;
     if (boss && load().plans[boss] && (event.kind === "line" || event.kind === "tool" || event.kind === "done")) trace(boss).moved = true;
-    if (event.chatId && steps && event.kind === "done" && event.text === "Done." && steps.some((s) => !s.done)) {
-      const id = event.chatId;
+    const workersRunning = (managerId: string, except?: string) =>
+      Object.entries(load().workers).some(([w, b]) => b === managerId && w !== except && chatState(w).running);
+    // The last running worker of a manager whose re-prod was held has finished: re-prod it now.
+    const wake = boss && event.kind === "done" && heldNudges.has(boss) && !workersRunning(boss, event.chatId) && !chatState(boss).running;
+    if (wake) heldNudges.delete(boss);
+    const managerDone = Boolean(event.chatId && steps?.some((s) => !s.done) && event.kind === "done" && event.text === "Done.");
+    if (managerDone) heldNudges[workersRunning(event.chatId!) ? "add" : "delete"](event.chatId!);
+    const id = managerDone && !heldNudges.has(event.chatId!) ? event.chatId! : wake ? boss : undefined;
+    const plan = id ? load().plans[id] : undefined;
+    if (id && plan?.some((s) => !s.done)) {
+      const steps = plan;
       const n = (nudges.get(id) ?? 0) + 1;
       nudges.set(id, n);
       const tr = trace(id);
@@ -283,7 +294,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           : "";
         setTimeout(() => getWindow?.()?.webContents.send("team:send", {
           id,
-          text: `Plan not finished: ${left} step(s) left, next is step ${next + 1}: ${steps[next].text}. Do not do it yourself: start a worker chat for it (start_chat or submit_work), and one for each other open step that doesn't depend on it, up to the ${s.maxWorkers}-worker limit. Then wait_for them, check their work, and call plan_done for each step that is truly complete. Do not stop until every step is done.${vibe}`,
+          text: `${wake ? "Your running workers have finished. " : ""}Plan not finished: ${left} step(s) left, next is step ${next + 1}: ${steps[next].text}. Do not do it yourself: start a worker chat for it (start_chat or submit_work), and one for each other open step that doesn't depend on it, up to the ${s.maxWorkers}-worker limit. Then wait_for them, check their work, and call plan_done for each step that is truly complete. Do not stop until every step is done.${vibe}`,
         }), 500);
       });
     }

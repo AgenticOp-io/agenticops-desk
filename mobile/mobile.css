@@ -60,4 +60,15 @@ body { overscroll-behavior: none; }
 .m-question { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
 .m-option { text-align: left; padding: 10px 12px; min-height: 44px; background: var(--bg-3); border: 1px solid var(--border); border-radius: 8px; }
 .m-option.on { border-color: #22d3ee; box-shadow: inset 3px 0 0 #22d3ee; }
+.m-state { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--bg-3); color: var(--muted); }
+.m-state.running { background: #164e63; color: #a5f3fc; }
+.m-state.waiting { background: #78350f; color: #fde68a; }
+.m-state.stale { background: #3f1d1d; color: #fecaca; }
+.m-controls { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+.m-controls > .m-muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-controls button, .m-worker button.ghost, .m-worker button.m-primary { padding: 8px 14px; min-height: 40px; }
+.m-workers { max-height: 35vh; overflow: auto; border-bottom: 1px solid var(--border); }
+.m-workers summary { padding: 8px 12px; color: var(--muted); font-size: 13px; }
+.m-worker { display: flex; align-items: center; gap: 8px; padding: 4px 12px; }
+.m-worker .m-link { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--text); }
 .m-option small { display: block; color: var(--muted); margin-top: 2px; }

@@ -32,7 +32,9 @@ A remote control for the desk, not a second desk. From the phone you:
 - send work to the **desk** (a new chat, or a message in an existing one), to the **cloud agents**, or to an **AI** that runs on the phone itself;
 - read chats and see which are running or finished;
 - answer what the desk is waiting on: folder trust, risky commands, the agent's questions, and plan approvals;
-- stop a running chat.
+- stop a running chat, or resume a stopped one, for managers and their workers alike.
+
+Its main screen, **Chats**, is a messaging-style list of the managers' conversations; each opens into a chat with its workers and their controls.
 
 Everything is set up from the desk's pairing QR: the GitHub sign-in, the API key for the phone's AI, and the cloud-agent login. Nothing is configured on the phone. To change any of it, change it on the desk and scan again. The one exception is the project list, which no longer needs a new scan: see [Project list and stars](#project-list-and-stars).
 
@@ -151,7 +153,7 @@ The phone's project list (`projectRepos` in `mobile/github.ts`, merge in `mergeR
 - **Paired phone:** that merged list is the whole list; the account isn't scanned.
 - **Never-paired phone (signed in by GitHub device flow, no QR repos):** the phone scans every repo the account can reach that has a `desk-chats` branch, then adds status repos the scan missed.
 
-**Stars:** the Send picker has a star button for the chosen project. Stars are stored on the phone in `localStorage` key `stars` (a JSON list of `owner/name`) and survive sign-out. Starred projects sort first on Send, Agents and Inbox (`sortStarred`, stable, so the rest keep their order). `starredProjects()` in `mobile/github.ts` returns the ids for the closed-app alerts.
+**Stars:** the Send picker has a star button for the chosen project. Stars are stored on the phone in `localStorage` key `stars` (a JSON list of `owner/name`) and survive sign-out. Starred projects sort first on Send, Chats and Inbox (`sortStarred`, stable, so the rest keep their order). `starredProjects()` in `mobile/github.ts` returns the ids for the closed-app alerts.
 
 ## Messages from the phone
 
@@ -163,13 +165,16 @@ The file is a sealed envelope (see [Sealed messages](#sealed-messages)). Inside 
 |---|---|
 | `chat` | An existing chat's ID. Absent for a new chat |
 | `title` | Title for a new chat (≤ 80 characters) |
-| `text` | The message (≤ 50,000 characters). Required unless `approve` or `stop` |
+| `text` | The message (≤ 50,000 characters). Required unless `approve`, `stop` or `resume` |
 | `image` | A `data:image/jpeg;base64,…` photo under 3 MB. The phone shrinks photos to 1280 px |
 | `host` | The computer that should run it: the one that last ran this chat, or this project. Another desk ignores it |
 | `approve` | `{request, allow, answers?}` answering a prompt |
 | `stop` | `true` to stop the chat's run |
+| `resume` | `true` to continue the chat: `parsePhoneMessage` turns it into the text `CONTINUE_MESSAGE` ("Continue where you left off.", `electron/pure/parking.ts`), the nudge `team.ts` `resume` gives a parked worker. Any text sent with it is ignored |
 
-The commit is authored `<login>-mobile <id+login@users.noreply.github.com>`, the same naming as the desk's `-desktop` commits. Its message says only what kind of message it is (`Message from phone`, `New chat from phone`, `Answer from phone`, `Stop from phone`), never the title.
+The commit is authored `<login>-mobile <id+login@users.noreply.github.com>`, the same naming as the desk's `-desktop` commits. Its message says only what kind of message it is (`Message from phone`, `New chat from phone`, `Answer from phone`, `Stop from phone`, `Resume from phone`), never the title.
+
+`stop` and `resume` are controls, not a separate channel: they are sealed, dated and checked exactly like any other phone message, so they need the desk's phone key and are refused if forged, edited, renamed or too old.
 
 ### Sealed messages
 
@@ -198,6 +203,7 @@ So someone else who can push to the repository can't read a message, can't write
 |---|---|
 | `approve` with `chat` | `answerPhoneApproval` |
 | `stop` with `chat` | Stop that chat's run |
+| `resume` with `chat` | `team:send` with "Continue where you left off." in that chat |
 | `text` with `chat` | `team:send`: a message in that chat |
 | `text` without `chat` | `team:start`: a new chat titled `title` or "From phone", in the project, modeled on its most recently used chat |
 
@@ -272,9 +278,9 @@ While the app is open, it refreshes every 2 minutes when visible, and a chat vie
 
 ## Screens
 
-- **Agents** (opens first): every desk's agents from the `status/<computer>` branches of `<login>/desk-sync` (`mobile/status.ts`, `loadStatuses` in `github.ts`), grouped by project, running/waiting first, workers under their manager. Polled every 10 s while visible, with ETags. A desk silent for 5 minutes shows "desk offline" and its agents as "last seen running". Tapping one loads only that project's desk-chats, then opens the chat.
+- **Chats** (opens first, `ChatsView`): a messaging-style list of every desk's conversations from the `status/<computer>` branches of `<login>/desk-sync` (`useStatuses` in `main.tsx`, `loadStatuses` in `github.ts`), grouped by desk, starred projects first, running/waiting first. Only managers and chats with no manager are rows; a worker whose manager is listed lives inside that manager's chat. Each row has a state pill, the project, the current step, and "N workers, M active". **New chat** goes to Send. Polled every 10 s while visible, with ETags. A desk silent for 5 minutes shows "desk offline" and its live chats as stale. Tapping one loads only that project's desk-chats, then opens the chat. Chats that finished more than about an hour ago are not in the status files, so they are only in the Inbox.
 - **Inbox:** "Needs you" (prompt cards), "Sent, waiting for the desk", "Running" (with the computer), "Finished" (last 30).
-- **Chat:** the conversation, rendered with the desk's components; prompt cards for that chat; **Stop the run** while running; a composer.
+- **Chat:** a control bar (state pill, current step, and **Stop** while running or waiting, **Resume** otherwise, nothing while the desk is offline), then the chat's **Workers** (open while any is active): each with its state, step, its own Stop/Resume, and tap to open it. Cloud jobs listed as workers have no buttons. Below that, the conversation rendered with the desk's components (the live line shows the status `step`), prompt cards for that chat, and a composer. State comes from the status files (`chatStatus` in `mobile/status.ts`), polled every 10 s; a chat no desk lists any more falls back to its job lines (running, or "idle"). After a Stop or Resume the button reads "Stop sent"/"Resume sent" until the state changes.
 - **Send:** target (Desk, Cloud agents, AI), project, composer, and cloud jobs or the AI chat.
 - **Settings:** what the desk set up and **Scan the desk's code again**; notifications; account and **Sign out**; each desk's computer name and when it last ran a job.
 
@@ -351,6 +357,8 @@ For device-flow sign-in, put `VITE_GITHUB_CLIENT_ID=<OAuth app client ID>` in `m
 - **Only the phone's messages are sealed.** Chats, job lines and prompts that the desk writes to `desk-chats` are plain text (with secrets hidden), so anyone who can read the repository reads them. That is the same as `desk-sync`. Keep project repos private.
 - **One key per desk, shared by its phones.** There is no way yet to unpair a single phone: a lost phone means revoking the GitHub CLI token, which also stops it reading the branch, and deleting `phone-key.json` on the desk so the next QR makes a new key.
 - **The phone AI doesn't stream** and calls the Messages API with `fetch`, not `@anthropic-ai/sdk` as `AGENTS.md` asks.
+- **Replies are not live.** The thread on the phone is the `threads/<id>.json` the desk last synced; only the state and the one-line `step` update every 10 s. A Stop or Resume takes 15–30 s to reach the desk.
+- **Resume is a message, not a restart.** It sends "Continue where you left off." into the chat. If the chat is still running on the desk (for example the status is stale), the desk handles it like any message sent mid-run.
 - **Debug-signed APK.**
 - **iPhone: no build on this PC.** An iPhone app needs a Mac to build. `.github/workflows/ios.yml` builds it on a GitHub Mac runner; installing on a real iPhone needs an Apple Developer team to sign it (see [Building for iPhone](#building-for-iphone)). iOS runs the background check when it chooses, often hours apart, and never after the app is swiped away, so iPhone alerts are less dependable than Android's.
 - **No push notifications.** There is no push server: alerts come from the phone's own checks of GitHub. Sending Apple or Google pushes would need a server holding the push keys, which this design avoids.

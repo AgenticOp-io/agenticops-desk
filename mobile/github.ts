@@ -252,14 +252,14 @@ export async function sealForDesk(id: string, msg: Record<string, unknown>, sign
 }
 
 // One file per message, so two phones (or a phone and the desk) never edit the same file. The desktop runs it and deletes it.
-export async function sendMessage(project: Pick<Project, "repo" | "store">, msg: { chat?: string; project?: string; title?: string; text?: string; host?: string; approve?: Answer; stop?: boolean; image?: string }): Promise<string> {
+export async function sendMessage(project: Pick<Project, "repo" | "store">, msg: { chat?: string; project?: string; title?: string; text?: string; host?: string; approve?: Answer; stop?: boolean; resume?: boolean; image?: string }): Promise<string> {
   const repo = project.store?.repo ?? project.repo;
   const sign = secret.get("phone.sign");
   if (!sign) throw new Error("This phone has no key for the desk. Scan the desk's code again (Settings).");
   const id = crypto.randomUUID();
   const login = session.login().replace(/[^A-Za-z0-9._-]+/g, "-") || "user";
   const body = JSON.stringify({
-    message: msg.approve ? "Answer from phone" : msg.stop ? "Stop from phone" : msg.chat ? "Message from phone" : "New chat from phone",
+    message: msg.approve ? "Answer from phone" : msg.stop ? "Stop from phone" : msg.resume ? "Resume from phone" : msg.chat ? "Message from phone" : "New chat from phone",
     content: base64(await sealForDesk(id, { ...msg, at: Date.now() }, sign)),
     branch: project.store?.branch ?? BRANCH,
     // Same naming as the desktop's commits (deviceGitIdentity in electron/pureFeatures.ts): login-mobile, GitHub no-reply email.
