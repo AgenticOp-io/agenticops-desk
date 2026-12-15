@@ -21,9 +21,36 @@ export function showWindow() {
   state.win?.focus();
 }
 
+// The app icon is dark navy, so it vanishes on a dark taskbar at 16px. Draw a bright cyan-to-purple shield on a transparent background instead.
+function trayIcon() {
+  const n = 32;
+  const poly = [[0.5, 0.04], [0.92, 0.2], [0.9, 0.58], [0.72, 0.82], [0.5, 0.97], [0.28, 0.82], [0.1, 0.58], [0.08, 0.2]];
+  const inside = (x: number, y: number) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  const buf = Buffer.alloc(n * n * 4);
+  for (let py = 0; py < n; py++)
+    for (let px = 0; px < n; px++) {
+      const x = (px + 0.5) / n, y = (py + 0.5) / n;
+      if (!inside(x, y)) continue;
+      const t = (x + y) / 2;
+      const o = (py * n + px) * 4; // BGRA
+      buf[o] = 212 + (247 - 212) * t; // B
+      buf[o + 1] = 211 + (85 - 211) * t; // G
+      buf[o + 2] = 34 + (168 - 34) * t; // R
+      buf[o + 3] = 255;
+    }
+  return nativeImage.createFromBitmap(buf, { width: n, height: n, scaleFactor: 2 });
+}
+
 export function ensureTray() {
   if (state.tray) return;
-  state.tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "../build/icon.png")).resize({ width: 16, height: 16 }));
+  state.tray = new Tray(trayIcon());
   state.tray.setToolTip("AgenticOps Desk is still working");
   state.tray.setContextMenu(
     Menu.buildFromTemplate([
