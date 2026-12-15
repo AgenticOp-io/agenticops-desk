@@ -14,7 +14,7 @@ import { releaseGpu, reserveGpu } from "./gpuLedger";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { execFile } from "node:child_process";
@@ -36,8 +36,8 @@ const nudges = new Map<string, number>();
 // Per manager with a plan: tool calls in the current run, whether any of its workers did something, the last few runs.
 const traces = new Map<string, { tools: string[]; moved: boolean; recent: string[] }>();
 const trace = (id: string) => traces.get(id) ?? traces.set(id, { tools: [], moved: false, recent: [] }).get(id)!;
-// Managers whose re-prod is held until their running workers finish (nothing to do but wait meanwhile).
-const heldNudges = new Set<string>();
+// Per manager: worker news already sent to it by wakeManager (or reported by wait_for), so none is sent twice.
+const toldBy = new Map<string, Set<string>>();
 
 // Under the agent's tool-call limit; the manager calls wait_for again if workers are still going.
 const WAIT_MS = 20 * 60_000;
@@ -214,6 +214,34 @@ function sendNext(id: string): boolean {
   return true;
 }
 
+// What a manager's workers did that it hasn't read through wait_for yet.
+function newsFor(managerId: string, told: Set<string>) {
+  const news: { key: string; text: string }[] = [];
+  for (const [id, boss] of Object.entries(load().workers)) {
+    if (boss !== managerId) continue;
+    const run = runs.get(id);
+    const name = `worker ${run?.title ? `"${run.title}" ` : ""}(${id})`;
+    if (run && !run.collected && ended(id)) news.push({ key: `${id}:done:${run.at}`, text: `${name} finished` });
+    if (chatState(id).waiting) news.push({ key: `${id}:approval`, text: `${name} is waiting on the user's approval` });
+    else told.delete(`${id}:approval`); // answered: a later approval is news again
+  }
+  (inbox.get(managerId) ?? []).forEach((m, i) => news.push({ key: `msg:${i}:${m}`, text: `message from ${m.slice(0, 300)}` }));
+  return news;
+}
+
+// Instead of timed reminders: an idle manager gets ONE message per worker event, then carries on. A running manager
+// is skipped (wait_for reports it, or this runs again with justEnded when its run ends).
+function wakeManager(managerId: string, justEnded = false): boolean {
+  if (!load().managers.includes(managerId)) return false;
+  const told = toldBy.get(managerId) ?? toldBy.set(managerId, new Set()).get(managerId)!;
+  const text = wakeMessage(!justEnded && chatState(managerId).running, newsFor(managerId, told), told);
+  if (!text) return false;
+  setTimeout(() => getWindow?.()?.webContents.send("team:send", { id: managerId, text }), 500);
+  return true;
+}
+// Worker events settle (run state, approvals) a moment after they fire.
+const wakeSoon = (managerId: string | undefined) => managerId && setTimeout(() => wakeManager(managerId), 500);
+
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (text: string) => ({ ...ok(text), isError: true });
 // Managers often pass one id as a plain string; take that too instead of rejecting the call.
@@ -266,14 +294,13 @@ export function initTeam(window: () => BrowserWindow | null) {
     if (event.chatId && steps && event.kind === "tool" && event.text) trace(event.chatId).tools.push(event.text);
     const boss = event.chatId ? load().workers[event.chatId] : undefined;
     if (boss && load().plans[boss] && (event.kind === "line" || event.kind === "tool" || event.kind === "done")) trace(boss).moved = true;
-    const workersRunning = (managerId: string, except?: string) =>
-      Object.entries(load().workers).some(([w, b]) => b === managerId && w !== except && chatState(w).running);
-    // The last running worker of a manager whose re-prod was held has finished: re-prod it now.
-    const wake = boss && event.kind === "done" && heldNudges.has(boss) && !workersRunning(boss, event.chatId) && !chatState(boss).running;
-    if (wake) heldNudges.delete(boss);
-    const managerDone = Boolean(event.chatId && steps?.some((s) => !s.done) && event.kind === "done" && event.text === "Done.");
-    if (managerDone) heldNudges[workersRunning(event.chatId!) ? "add" : "delete"](event.chatId!);
-    const id = managerDone && !heldNudges.has(event.chatId!) ? event.chatId! : wake ? boss : undefined;
+    const workersRunning = (managerId: string) => Object.entries(load().workers).some(([w, b]) => b === managerId && !ended(w));
+    if (boss && event.kind === "approval") wakeSoon(boss);
+    // A manager's run ended (not stopped by the user): worker news it hasn't read comes first, as one wake message.
+    const woke = Boolean(event.chatId && event.kind === "done" && !/^Stopped/.test(event.text ?? "") && wakeManager(event.chatId, true));
+    // With plan steps left, re-prod it only when none of its workers run: their finish wakes it (wakeManager), never a timer.
+    const managerDone = Boolean(!woke && event.chatId && steps?.some((s) => !s.done) && event.kind === "done" && event.text === "Done.");
+    const id = managerDone && !workersRunning(event.chatId!) ? event.chatId! : undefined;
     const plan = id ? load().plans[id] : undefined;
     if (id && plan?.some((s) => !s.done)) {
       const steps = plan;
@@ -294,7 +321,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           : "";
         setTimeout(() => getWindow?.()?.webContents.send("team:send", {
           id,
-          text: `${wake ? "Your running workers have finished. " : ""}Plan not finished: ${left} step(s) left, next is step ${next + 1}: ${steps[next].text}. Do not do it yourself: start a worker chat for it (start_chat or submit_work), and one for each other open step that doesn't depend on it, up to the ${s.maxWorkers}-worker limit. Then wait_for them, check their work, and call plan_done for each step that is truly complete. Do not stop until every step is done.${vibe}`,
+          text: `Plan not finished: ${left} step(s) left, next is step ${next + 1}: ${steps[next].text}. If it is small (about 1-3 files, or a quick lookup), do it yourself. Otherwise start a worker chat for it (start_chat or submit_work), and one for each other larger open step that doesn't depend on it, up to the ${s.maxWorkers}-worker limit; wait_for them and check their work. Call plan_done for each step that is truly complete. Do not stop until every step is done.${vibe}`,
         }), 500);
       });
     }
@@ -323,6 +350,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           if (boss) inbox.set(boss, [...(inbox.get(boss) ?? []), `${id}: hit a usage limit again after ${used} automatic continues, so it is stopped. Decide whether to resume it (send_to_chat) or reassign.`]);
           persist();
           for (const fn of settled) fn();
+          wakeSoon(boss);
           return;
         }
         if (plan) continues.set(id, used + 1);
@@ -342,6 +370,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       run.done = true;
       persist();
       for (const fn of settled) fn();
+      wakeSoon(load().workers[event.chatId!]);
     }
   });
 
@@ -358,6 +387,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           inbox.set(boss, [...(inbox.get(boss) ?? []), `${managerId}: ${args.message}`]);
           persist();
           for (const fn of settled) fn();
+          wakeSoon(boss);
           return ok("The manager has been told.");
         },
       );
@@ -381,6 +411,7 @@ export function initTeam(window: () => BrowserWindow | null) {
             asks.set(id, { question: args.question, reply: finish });
             signal.addEventListener("abort", stop);
             for (const fn of settled) fn();
+            wakeSoon(boss);
           });
           return ok(answer);
         },
@@ -549,7 +580,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "start_chat",
-        `Start a worker chat in this project with its own task. It runs in its own git worktree by default, so workers don't edit the same files. Only a limited number of your workers run at once (set in Settings; start_chat says when you hit it). Returns the worker's id; then call wait_for. When you are done with a worker (its result read), call close_worker so it is cleaned up rather than left around.`,
+        `Start a worker chat in this project with its own task, for steps too big to do yourself (more than about 3 files). In the prompt, name the exact files and the goal, and say "don't explore beyond these". For read-only research or inventory, pick a cheap model (Haiku or Sonnet). It runs in its own git worktree by default, so workers don't edit the same files. Only a limited number of your workers run at once (set in Settings; start_chat says when you hit it). Returns the worker's id; then call wait_for. When you are done with a worker (its result read), call close_worker so it is cleaned up rather than left around.`,
         {
           title: z.string().min(1).max(80).describe("Short title shown in the sidebar"),
           prompt: z.string().min(1).describe("The full task. The worker can't see your chat, so include everything it needs."),
@@ -783,6 +814,11 @@ export function initTeam(window: () => BrowserWindow | null) {
           const told = inbox.get(managerId) ?? [];
           inbox.delete(managerId);
           persist();
+          // This reply reports these, so no wake repeats them (finished workers it reports are collected and drop out of newsFor).
+          // The inbox is empty now, so its keys go: their indexes start over.
+          const heard = new Set([...(toldBy.get(managerId) ?? [])].filter((k) => !k.startsWith("msg:")));
+          for (const id of ids) if (chatState(id).waiting) heard.add(`${id}:approval`);
+          toldBy.set(managerId, heard);
           const reports = await Promise.all(
             ids.map(async (id) => {
               const s = chatState(id);
@@ -881,8 +917,11 @@ export function initTeam(window: () => BrowserWindow | null) {
           ? "AgenticOps Desk: this chat is a manager with an open plan. Call mcp__desk__plan_status first. "
           : "AgenticOps Desk: this chat is a manager. Before any other work, read the plan files in your repos (docs/*PLAN*.md, ROADMAP.md and similar) and call mcp__desk__set_plan with their open items, in order. " +
             "If every item is already done, tell the user the plan is complete and stop. ") +
-        `You do not write code yourself. Each open step goes to its own worker chat (mcp__desk__start_chat, or submit_work for a cloud agent); start one for every step that doesn't wait on another, up to ${await maxRunning()} at once. ` +
-        "When the user asks for more work, or a worker finds work outside the plan, start another worker for it too. Then mcp__desk__wait_for them, check what they did, and call plan_done for each step that is truly complete.",
+        "Do small work yourself: a fix touching about 1-3 files, or a quick lookup, costs less done directly than briefing a worker. " +
+        `Larger independent steps go to worker chats (mcp__desk__start_chat, or submit_work for a cloud agent), up to ${await maxRunning()} at once. ` +
+        "Each brief names the exact files and the goal and says \"don't explore beyond these\"; pick a cheap model (Haiku or Sonnet) for read-only research and inventory jobs. " +
+        "Then mcp__desk__wait_for them, check what they did, and call plan_done for each step that is truly complete. " +
+        "When a worker finishes or writes to you while you are idle, you get one message saying so; no timed reminders come while workers run.",
     };
   });
 }

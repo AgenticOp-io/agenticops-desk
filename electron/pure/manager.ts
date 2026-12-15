@@ -99,6 +99,17 @@ export function waitReady(ids: string[], ended: (id: string) => boolean, waiting
   return inbox > 0 || ids.some((id) => ended(id) || (waiting(id) && !waitingAtStart.has(id)));
 }
 
+// One message to an idle manager about worker news it hasn't been told: a worker finished, wrote to it, or needs
+// approval. Null while the manager runs (its wait_for, or the wake when its run ends, reports it) or when every item
+// was already told; `told` remembers what was sent, so nothing is announced twice.
+export function wakeMessage(managerRunning: boolean, news: { key: string; text: string }[], told: Set<string>): string | null {
+  if (managerRunning) return null;
+  const fresh = news.filter((n) => !told.has(n.key));
+  if (!fresh.length) return null;
+  for (const n of fresh) told.add(n.key);
+  return `Worker news: ${fresh.map((n) => n.text).join("; ")}. Call wait_for on your workers to read it, then carry on.`;
+}
+
 // Prompt for the local model: condense a worker's final text into a status line. It reports; it never answers or decides.
 export const statusPrompt = (text: string) =>
   `Condense this coding worker's final message into at most 5 short lines: "Status: done" or "Status: stuck", tests passed/failed/not run, files changed, open questions the worker asked. Report only what the text says. Do not answer questions or give advice.\n\n${text}`;

@@ -1319,6 +1319,19 @@ test("wait_for is ready on the first event", async () => {
   assert.equal(waitReady(["a"], no, () => true, new Set(["a"]), 0), false); // was already waiting when the call began
 });
 
+test("an idle manager is woken once per worker event", async () => {
+  const { wakeMessage } = await import("./pureFeatures.ts");
+  const told = new Set<string>();
+  const a = { key: "a:done", text: "worker a finished" };
+  assert.equal(wakeMessage(true, [a], told), null); // running: wait_for or the end of its run reports it
+  assert.equal(told.size, 0);
+  assert.match(wakeMessage(false, [a], told) ?? "", /worker a finished/);
+  assert.equal(wakeMessage(false, [a], told), null); // never twice
+  const text = wakeMessage(false, [a, { key: "b:done", text: "worker b finished" }], told) ?? "";
+  assert.match(text, /worker b finished/);
+  assert.doesNotMatch(text, /worker a/);
+});
+
 test("team state survives a restart; stale workers", async () => {
   const { packTeamState, unpackTeamState, staleWorkers } = await import("./pureFeatures.ts");
   const runs = new Map([["w1", { done: true, at: 5, collected: false, requested: "sonnet", text: "long output" }], ["gone", { done: false, at: 1 }]]);
