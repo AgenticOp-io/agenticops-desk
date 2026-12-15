@@ -43,6 +43,8 @@ export type ClaudeEvent = {
     | "todos"
     | "plan"
     | "note"
+    // A subagent inside the run started (id = task id, text = its description) or ended (no text).
+    | "subagent"
     // Auto picked an AI for this chat's run; text is its name, model its value.
     | "route";
   model?: string;

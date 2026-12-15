@@ -42,6 +42,8 @@ export type UiPrefs = {
   memoryLearner: boolean;
   /** How many of one manager's workers may run at once (1-20). Per computer. */
   maxWorkers: number;
+  /** Managers start no new workers once the 5-hour window is this full (1-100 %). Per computer. */
+  stopWorkersAt: number;
   /** The most GPU memory one chat may reserve on any GPU, in MB (gpuLedger.ts). Per computer. */
   gpuPerWorkerMb: number;
   privacy: "standard" | "protect" | "local";
@@ -101,6 +103,7 @@ const defaults = (): UiPrefs => ({
   memoryWriter: true,
   memoryLearner: true,
   maxWorkers: 3,
+  stopWorkersAt: 80,
   gpuPerWorkerMb: DEFAULT_GPU_PER_WORKER_MB,
   privacy: "protect",
   cursorIntegration: "off",
@@ -162,6 +165,7 @@ function normalize(raw: Partial<UiPrefs> | null | undefined): UiPrefs {
     memoryLearner: r.memoryLearner !== false,
     runBudgetUsd: typeof r.runBudgetUsd === "number" && r.runBudgetUsd > 0 && r.runBudgetUsd <= 1000 ? r.runBudgetUsd : 0,
     maxWorkers: clamp(Math.round(Number(r.maxWorkers)) || base.maxWorkers, 1, 20),
+    stopWorkersAt: clamp(Math.round(Number(r.stopWorkersAt)) || base.stopWorkersAt, 1, 100),
     gpuPerWorkerMb: clamp(Math.round(Number(r.gpuPerWorkerMb)) || base.gpuPerWorkerMb, 256, 1_048_576),
     autoModels: Array.isArray(r.autoModels)
       ? r.autoModels

@@ -1,4 +1,4 @@
-import type { DragEvent, MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Windowed } from "./Windowed";
 import { Glyph } from "./Glyph";
 import { sidebarHidesChat } from "./sideChats";
@@ -78,6 +78,17 @@ export function ProjectsPanel({ addFolder, newAgent, filter, setFilter, sideRows
       {(row) => {
         if (row.kind === "note") return <div className="tree-note">{row.text}</div>;
         if (row.kind === "login") return <div className="tree-note login-head">{row.label}</div>;
+        if (row.kind === "subagent") {
+          return (
+            <div className="subagent-row" title={`Subagent: ${row.title}`}>
+              <span className="list-title">↳ {row.title}</span>
+              <Elapsed since={row.startedAt} />
+              <button type="button" className="ghost" title="Stop this subagent; the chat's run goes on" onClick={() => void window.desk.stopSubagent(row.chatId, row.taskId)}>
+                Stop
+              </button>
+            </div>
+          );
+        }
         if (row.kind === "other" && (row.id.startsWith("older:") || row.id.startsWith("harch:"))) {
           const archive = row.id.startsWith("harch:");
           const key = archive ? row.id : row.id.slice("older:".length);
@@ -321,4 +332,15 @@ export function ProjectsPanel({ addFolder, newAgent, filter, setFilter, sideRows
     )}
     </>
   );
+}
+
+// Running time, ticking on its own so the whole list does not re-render every second.
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const s = Math.max(0, Math.floor((now - since) / 1000));
+  return <span>{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</span>;
 }

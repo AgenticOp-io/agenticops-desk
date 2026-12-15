@@ -69,3 +69,11 @@ export function percentUsed(value: number | null | undefined, scale: "fraction" 
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return Math.max(0, Math.min(100, scale === "fraction" ? value * 100 : value));
 }
+
+// Why a new worker may not start: the 5-hour window is at or over the Settings line and the user has not
+// lifted the gate for this window. null when it may start, including when the window is unknown.
+export function workerGateText(window: { percent: number; resetsAt: number | null } | null, stopAt: number, liftedUntil: number, now: number): string | null {
+  if (!window || window.percent < stopAt || now < liftedUntil) return null;
+  const reset = window.resetsAt ? ` It resets at ${new Date(window.resetsAt).toLocaleTimeString()}.` : "";
+  return `No worker started: ${Math.round(window.percent)}% of the 5-hour limit is used, and Settings stops new workers at ${stopAt}%.${reset} Wait for running workers, use a "direct:" model, or ask the user to press "Resume anyway" under the sidebar meter.`;
+}

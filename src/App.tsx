@@ -28,6 +28,8 @@ import { OpenWork } from "./OpenWork";
 import { KeyAskModal, ManagerPickModal, MoveChatModal, ReplayModal, StorageAskModal, type KeyAsk, type MgrPick } from "./AppModals";
 import { buildGroups, buildSideRows } from "./sideGroups";
 import { useClaudeEvents } from "./hooks/useClaudeEvents";
+import { useSubagents } from "./hooks/useSubagents";
+import { UsageMeter } from "./UsageMeter";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useUpdateCheck } from "./hooks/useUpdateCheck";
 import type { ApprovalRequest, BriefingItem, Team, CursorChat, CursorProject, ImageAttachment, ModelOption, PluginCommand, UsageInfo, WatchInfo } from "./vite-env";
@@ -1025,10 +1027,13 @@ export function App() {
     if (back && !back.github && back.chats.length === 0) setOtherOpen(true);
   };
   const sideHeight = useMemo(() => (row: SideRow) => sideRowHeight(row, prefs.itemFont), [prefs.itemFont]);
+  const subagents = useSubagents();
   const sideRows = useMemo(
     () =>
-      buildSideRows({ visibleGroups, groups, gitLogins, chats, q, prefs, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat, otherOpen, archiveOpen, olderOpen, hiddenOpen, team, archivedKeys }),
-    [visibleGroups, groups, gitLogins, chats, q, prefs.expanded, prefs.projectArchive, prefs.chatArchiveDays, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat?.id, otherOpen, archiveOpen, olderOpen, hiddenOpen, team.managers],
+      buildSideRows({ visibleGroups, groups, gitLogins, chats, q, prefs, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat, otherOpen, archiveOpen, olderOpen, hiddenOpen, team, archivedKeys }).flatMap(
+        (r): SideRow[] => (r.kind === "chat" ? [r, ...(subagents[r.chat.id] ?? []).map((s) => ({ kind: "subagent" as const, id: `s:${r.id}:${s.id}`, chatId: r.chat.id, taskId: s.id, title: s.title, startedAt: s.startedAt }))] : [r]),
+      ),
+    [visibleGroups, groups, gitLogins, chats, q, prefs.expanded, prefs.projectArchive, prefs.chatArchiveDays, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat?.id, otherOpen, archiveOpen, olderOpen, hiddenOpen, team.managers, subagents],
   );
 
   // A newly opened chat shows in the list, once: collapsing its project afterwards stays collapsed.
@@ -1358,6 +1363,7 @@ export function App() {
                 <aside className="sidebar">
                   <div className="side-panel">
                     {panel(inSide)}
+                    <UsageMeter stopAt={prefs.stopWorkersAt} />
                     <div className="side-foot">
                       <img className="brand-mark" src="/logo.svg" alt="AgenticOps" />
                       <button className="settings-item" title="Help (F1)" onClick={() => (popped("help") && showHelp ? focusPopout("help") : setShowHelp(true))}>

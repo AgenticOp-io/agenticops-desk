@@ -31,7 +31,8 @@ export type UsageInfo = {
   sessionResetsAt?: number | null;
 };
 export type UsageTally = { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; calls: number };
-export type UsageRow = { source: string; model: string; today: UsageTally; week: UsageTally; month: UsageTally; daily: number[] };
+export type WorkerGate = { window: { percent: number; resetsAt: number | null } | null; lifted: boolean; note: string | null };
+export type UsageRow ={ source: string; model: string; today: UsageTally; week: UsageTally; month: UsageTally; daily: number[] };
 export type PlanWindow = { id: string; label: string; percent: number | null; resetsAt: number | null };
 export type PlanLimits = { updatedAt: number; subscription: string | null; windows: PlanWindow[]; note?: string };
 export type UsageReport = { rows: UsageRow[]; plan: PlanLimits | null };
@@ -129,7 +130,7 @@ export type BriefingItem = {
 };
 
 export type ClaudeEvent = {
-  kind: "status" | "line" | "thinking" | "tool" | "error" | "done" | "approval" | "approval_done" | "changes" | "usage" | "models" | "todos" | "plan" | "note" | "route";
+  kind: "status" | "line" | "thinking" | "tool" | "error" | "done" | "approval" | "approval_done" | "changes" | "usage" | "models" | "todos" | "plan" | "note" | "route" | "subagent";
   model?: string;
   learned?: boolean;
   todos?: Array<{ content: string; status: string }>;
@@ -241,6 +242,9 @@ declare global {
       autoStatus: () => Promise<AutoStatus>;
       wakeAuto: (model?: string) => Promise<AutoStatus>;
       usageReport: () => Promise<UsageReport>;
+      workerGate: () => Promise<WorkerGate>;
+      liftWorkerGate: () => Promise<WorkerGate>;
+      stopSubagent: (chatId: string, taskId: string) => Promise<void>;
       activityReport: () => Promise<ActivityEvent[]>;
       opsTriage: (command: string) => Promise<{ ok: boolean; command: string; summary: string | null; raw: string }>;
       describeImage: (img: { mediaType: string; data: string; name?: string }) => Promise<string | null>;

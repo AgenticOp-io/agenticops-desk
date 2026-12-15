@@ -175,6 +175,10 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
           const text = `${count} background task${count === 1 ? "" : "s"} running`;
           send(win, { kind: "status", text, sessionId, chatId, running: true });
         }
+      } else if (subtype === "task_started" && (msg.task_type === "local_agent" || typeof msg.subagent_type === "string") &&!msg.ambient && typeof msg.task_id === "string") {
+        send(win, { kind: "subagent", chatId, id: msg.task_id, text: String(msg.description || msg.subagent_type || "Subagent") });
+      } else if (subtype === "task_notification" && typeof msg.task_id === "string") {
+        send(win, { kind: "subagent", chatId, id: msg.task_id });
       }
       return;
     }
@@ -508,6 +512,13 @@ export function stopClaude(win: BrowserWindow | null, chatId?: string) {
     return;
   }
   for (const id of [...sessions.keys()]) stopClaude(win, id);
+}
+
+// Stops one subagent; the run goes on. The engine then sends its task_notification (status "stopped").
+export async function stopSubagent(win: BrowserWindow | null, chatId: string, taskId: string) {
+  const query = sessions.get(chatId)?.query;
+  if (!query) return send(win, { kind: "subagent", chatId, id: taskId }); // run already over: drop the stale row
+  await query.stopTask(taskId);
 }
 
 // Called on quit: kill the CLIs but keep their pending marker so the next launch resumes them.

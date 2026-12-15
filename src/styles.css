@@ -1263,7 +1263,13 @@ select.pill { appearance: auto; }
 .usage-meter { width: 46px; height: 4px; border-radius: 2px; background: #333; overflow: hidden; }
 .usage-meter span { display: block; height: 100%; background: #6b9eff; }
 .usage-meter span.hot { background: #f59e0b; }
-.usage .session-hot { color: #f59e0b; }
+.usage .session-hot,
+.side-usage .session-hot { color: #f59e0b; }
+.side-usage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.side-usage button { margin-left: auto; padding: 1px 6px; font-size: 11px; }
+.subagent-row { height: 100%; display: flex; align-items: center; gap: 6px; margin: 0 8px 0 40px; font-size: 12px; color: var(--muted); }
+.subagent-row .list-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.subagent-row button { padding: 0 6px; font-size: 11px; }
 
 /* Settings: Claude Code sign-in and Direct providers */
 .settings { width: min(620px, 94vw); max-height: 88vh; overflow: auto; }

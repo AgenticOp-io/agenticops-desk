@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { readJson, serialized, writeJsonAtomic } from "./jsonStore";
-import { addUsage, summarizeUsage, type UsageLog, type UsageRow, type UsageTally } from "./pureFeatures";
+import { addUsage, summarizeUsage, workerGateText, type UsageLog, type UsageRow, type UsageTally } from "./pureFeatures";
 
 // Tokens and estimated cost per day, per engine or Direct provider, per model, plus the last plan-limit
 // readings from the default engine. Only counts; no prompts or replies are stored here.
@@ -141,4 +141,16 @@ export function fiveHourWindow(now = Date.now()): { percent: number; resetsAt: n
   if (!window || window.percent == null) return null;
   if (window.resetsAt != null && window.resetsAt <= now) return null;
   return { percent: window.percent, resetsAt: window.resetsAt };
+}
+
+// "Resume anyway" lets workers start again until the current 5-hour window resets. Not saved: a restart re-arms it.
+let gateLiftedUntil = 0;
+export function liftWorkerGate() {
+  gateLiftedUntil = fiveHourWindow()?.resetsAt ?? Date.now() + 5 * 3_600_000;
+}
+export function workerGate(stopAt: number): string | null {
+  return workerGateText(fiveHourWindow(), stopAt, gateLiftedUntil, Date.now());
+}
+export function workerGateState() {
+  return { window: fiveHourWindow(), lifted: Date.now() < gateLiftedUntil, note: peekPlan()?.note ?? null };
 }

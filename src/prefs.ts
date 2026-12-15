@@ -31,6 +31,7 @@ export type UiPrefs = {
   memoryLearner: boolean;
   // How many of one manager's workers may run at once.
   maxWorkers: number;
+  stopWorkersAt: number;
   gpuPerWorkerMb: number;
   privacy: "standard" | "protect" | "local";
   /** off leaves Cursor alone. partial archives its chats. full also adds them to Cursor's list. */
@@ -90,6 +91,7 @@ export const defaultPrefs = (): UiPrefs => ({
   memoryWriter: true,
   memoryLearner: true,
   maxWorkers: 3,
+  stopWorkersAt: 80,
   gpuPerWorkerMb: 12_288,
   privacy: "protect",
   cursorIntegration: "off",

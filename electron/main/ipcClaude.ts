@@ -11,7 +11,7 @@ import { completeAt, quickEdit, type QuickEditRequest } from "../quickEdit";
 import { addMarketplace, installPlugin, listMarketplaces, listPlugins, pluginCommands, pluginDetails, removeMarketplace, setPluginEnabled, signInPlugin, uninstallPlugin, updateMarketplace, updatePlugin } from "../plugins";
 import { apiModelFor, claudeCodeOff, parseDirectModel } from "../providers";
 import { chooseLearned } from "../modelLearn";
-import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude } from "../claude";
+import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude, stopSubagent } from "../claude";
 import { deleteChat, patchChat, searchMessages } from "../library";
 import { releaseGpu } from "../gpuLedger";
 import { ensureClaudeBinary } from "../claudeBinary";
@@ -229,6 +229,7 @@ export function registerClaudeIpc() {
     stopClaude(state.win, chatId);
     return true;
   });
+  ipcMain.handle("claude:stopSubagent", (_e, chatId: string, taskId: string) => stopSubagent(state.win, String(chatId), String(taskId)));
 
   ipcMain.handle(
     "claude:approve",
