@@ -151,6 +151,8 @@ contextBridge.exposeInMainWorld("desk", {
   autoStatus: () => ipcRenderer.invoke("auto:status"),
   wakeAuto: (model?: string) => ipcRenderer.invoke("auto:wake", model),
   usageReport: () => ipcRenderer.invoke("usage:get"),
+  workerGate: () => ipcRenderer.invoke("usage:gate"),
+  liftWorkerGate: () => ipcRenderer.invoke("usage:lift"),
   activityReport: () => ipcRenderer.invoke("activity:get"),
   opsTriage: (command: string) =>
     ipcRenderer.invoke("ops:triage", command) as Promise<{ ok: boolean; command: string; summary: string | null; raw: string }>,
@@ -181,6 +183,7 @@ contextBridge.exposeInMainWorld("desk", {
   deletePath: (target: string) => ipcRenderer.invoke("fs:delete", target) as Promise<boolean>,
   runningChats: () => ipcRenderer.invoke("claude:running") as Promise<string[]>,
   stopClaude: (chatId?: string) => ipcRenderer.invoke("claude:stop", chatId) as Promise<boolean>,
+  stopSubagent: (chatId: string, taskId: string) => ipcRenderer.invoke("claude:stopSubagent", chatId, taskId),
   answerApproval: (payload: {
     chatId: string;
     requestId: string;

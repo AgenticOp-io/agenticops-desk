@@ -133,6 +133,17 @@ test("a follow-up hands off and a run with no history keeps its session", async 
   assert.equal(shouldHandOff(4), true);
 });
 
+test("the worker gate stops at the Settings line until lifted, and never on an unknown window", async () => {
+  const { workerGateText } = await import("./pureFeatures.ts");
+  const w = { percent: 85, resetsAt: 10_000 };
+  assert.equal(workerGateText(null, 80, 0, 1), null);
+  assert.equal(workerGateText({ percent: 79, resetsAt: null }, 80, 0, 1), null);
+  assert.match(workerGateText(w, 80, 0, 1) ?? "", /85% of the 5-hour limit/);
+  assert.match(workerGateText({ percent: 80, resetsAt: null }, 80, 0, 1) ?? "", /stops new workers at 80%/);
+  assert.equal(workerGateText(w, 80, 5_000, 1), null); // "Resume anyway"
+  assert.notEqual(workerGateText(w, 80, 5_000, 6_000), null); // lift ended
+});
+
 test("usage adds up per model, by day, and old days drop out", async () => {
   const { addUsage, summarizeUsage, percentUsed, USAGE_DAYS } = await import("./pureFeatures.ts");
   const now = new Date(2026, 10, 11, 22).getTime();

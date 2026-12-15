@@ -34,11 +34,13 @@ export type SideRow =
   | { kind: "chat"; id: string; group: SideGroup; chat: CursorChat }
   | { kind: "note"; id: string; text: string }
   | { kind: "login"; id: string; label: string }
-  | { kind: "other"; id: string; count: number; open: boolean };
+  | { kind: "other"; id: string; count: number; open: boolean }
+  | { kind: "subagent"; id: string; chatId: string; taskId: string; title: string; startedAt: number };
 
 // Rows grow with the list's font size, so a larger font is not clipped.
 export function sideRowHeight(row: SideRow, font: number) {
   if (row.kind === "chat") return Math.ceil(font * 2.5) + 18;
+  if (row.kind === "subagent") return Math.ceil(font * 1.35) + 10;
   if (row.kind === "project") return Math.ceil(font * 1.35) + 18;
   return 32;
 }

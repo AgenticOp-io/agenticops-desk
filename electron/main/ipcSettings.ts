@@ -4,7 +4,7 @@ import { readCrashLogs } from "../crashLogCore";
 import { fleetAddAgent, fleetAddUser, fleetCancel, fleetExportCsv, fleetRemoveAgent, fleetReport, fleetSetup, fleetState, fleetSubmit, fleetUpdateUser } from "../fleet";
 import { poolJoin, poolLeave, poolState } from "../pool";
 import { addCustomProvider, setClaudeCodeOff, providerStatus, pruneDeadLocal, pullProviderModels, removeCustomProvider, setProvider } from "../providers";
-import { usageReport } from "../usageLog";
+import { liftWorkerGate, usageReport, workerGateState } from "../usageLog";
 import { recentActivity } from "../activityLog";
 import { opsTriage } from "../opsTriage";
 import { describeImage } from "../imageVision";
@@ -45,6 +45,8 @@ export function registerSettingsIpc() {
   ipcMain.handle("privacy:forget", () => forgetPlaceholders());
 
   ipcMain.handle("usage:get", () => usageReport());
+  ipcMain.handle("usage:gate", () => workerGateState());
+  ipcMain.handle("usage:lift", () => (liftWorkerGate(), workerGateState()));
   // Enough rows that runs, git and approvals still show once the view hides the many tool calls.
   ipcMain.handle("activity:get", () => recentActivity(2000));
   ipcMain.handle("ops:triage", (_e, command: string) => opsTriage(String(command ?? "")));

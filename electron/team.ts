@@ -17,6 +17,7 @@ import { generateLocally } from "./localModel";
 import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
+import { workerGate } from "./usageLog";
 import { execFile } from "node:child_process";
 import { runGit } from "./features";
 import { createWorktree, linkModules, mergeWorktree, removeWorktree, unmergedWork, worktreeCwd, worktreeFor } from "./worktrees";
@@ -472,6 +473,9 @@ export function initTeam(window: () => BrowserWindow | null) {
       if (!existsSync(folder)) return fail(`${folder} is not on this computer.`);
       const project = folder === me.projectPath ? undefined : projects.find((p) => p.path && same(p.path, folder));
       const useModel = model ?? me.model ?? "";
+      // API-key ("direct:") models don't draw on the 5-hour allowance.
+      const gate = useModel.startsWith("direct:") ? null : workerGate((await loadSettings()).stopWorkersAt);
+      if (gate) return fail(gate);
       const id = randomUUID();
       // The manager reserves the worker's GPU share up front; it ends with the worker's run (gpuLedger.ts).
       const gpuNote = gpu ? await reserveGpu(id, "worker", gpu.target, gpu.mb) : null;

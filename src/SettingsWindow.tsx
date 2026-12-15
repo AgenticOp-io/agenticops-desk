@@ -454,6 +454,16 @@ export function SettingsWindow({ look, popped, settingsSection, setSettingsSecti
                   </select>
                 </label>
                 <label className="settings-row">
+                  <span>Stop starting workers at this % of the 5-hour limit. A manager's new workers are refused once the window is this full; "Resume anyway" under the sidebar meter lifts it until the window resets. Workers on API-key models are not stopped.</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={prefs.stopWorkersAt}
+                    onChange={(e) => Number(e.target.value) >= 1 && Number(e.target.value) <= 100 && patchPrefs({ stopWorkersAt: Math.round(Number(e.target.value)) })}
+                  />
+                </label>
+                <label className="settings-row">
                   <span>Max GPU per worker (MB). The most GPU memory one chat, manager or worker may reserve on a GPU (local or a GPU machine) through gpu_reserve. A GPU's total is shared by everyone holding a reservation, the desk's own training included.</span>
                   <input
                     type="number"
