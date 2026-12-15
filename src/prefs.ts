@@ -89,7 +89,7 @@ export const defaultPrefs = (): UiPrefs => ({
   memoryReader: true,
   memoryWriter: true,
   memoryLearner: true,
-  maxWorkers: 3,
+  maxWorkers: 2,
   gpuPerWorkerMb: 12_288,
   privacy: "protect",
   cursorIntegration: "off",

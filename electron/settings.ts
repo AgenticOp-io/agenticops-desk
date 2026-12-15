@@ -100,7 +100,7 @@ const defaults = (): UiPrefs => ({
   memoryReader: true,
   memoryWriter: true,
   memoryLearner: true,
-  maxWorkers: 3,
+  maxWorkers: 2,
   gpuPerWorkerMb: DEFAULT_GPU_PER_WORKER_MB,
   privacy: "protect",
   cursorIntegration: "off",
