@@ -40,7 +40,7 @@ export function ProjectsPanel({ addFolder, newAgent, filter, setFilter, sideRows
   openChat: (chat: CursorChat) => Promise<void>;
   setRenamingId: Setter<string | null>;
   commitRename: (chat: CursorChat, raw: string) => void;
-  removeChat: (chat: CursorChat) => Promise<void>;
+  removeChat: (chat: CursorChat) => Promise<unknown>;
   workspace: string;
   toggleGroup: (key: string) => void;
   moveProject: (from: string, to: string) => void;

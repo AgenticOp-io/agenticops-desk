@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import type { LayoutRequest } from "../electron/pure/layout";
 
 export type TermRunView = { id: string; command: string; background: boolean; status: "running" | "done" | "failed"; output: string; startedAt: number };
 export type RunPhase = "starting" | "thinking" | "tool" | "writing" | "waiting" | "pushing" | "approval";
@@ -198,7 +199,9 @@ declare global {
       pickFile: () => Promise<string | null>;
       revealInFolder: (filePath: string) => Promise<boolean>;
       listCursorProjects: () => Promise<CursorProject[]>;
-      addProject: () => Promise<CursorProject[]>;
+      addProject: (dir?: string) => Promise<CursorProject[]>;
+      onLayoutDo: (cb: (id: string, req: LayoutRequest | { action: "view" }) => void) => () => void;
+      layoutDone: (id: string, reply: { ok: boolean; text: string }) => void;
       removeProject: (dir: string) => Promise<CursorProject[]>;
       listCursorChats: (projectPath?: string) => Promise<CursorChat[]>;
       readCursorChat: (slug: string, id: string) => Promise<CursorChatDetail | null>;

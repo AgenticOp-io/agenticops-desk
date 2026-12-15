@@ -2,6 +2,7 @@ import { app, dialog, ipcMain, shell } from "electron";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { deleteFolderRefusal, deleteWarnings } from "../pureFeatures";
+import { addProjectProblem } from "../pure/layout";
 import { runningChats, runClaude } from "../claude";
 import { catchupBriefing, listCursorChats, readCursorChat } from "../cursor";
 import { addProject, applyProjectCleanup, chatLastUsedMap, moveChatToProject, projectCleanupPlan, listLibraryProjects, deletedChatIds, loadThread, rememberChats, rememberedChats, removeProject, saveThread, touchChat, upsertChat } from "../library";
@@ -32,13 +33,22 @@ export function registerProjectsIpc() {
   });
 
   ipcMain.handle("cursor:projects", () => listLibraryProjects());
-  ipcMain.handle("projects:add", async () => {
-    const result = await dialog.showOpenDialog(state.win!, {
-      title: "Add folder",
-      properties: ["openDirectory"],
-    });
-    if (result.canceled || !result.filePaths[0]) return listLibraryProjects();
-    const dir = await addProject(result.filePaths[0], await remoteOfPath(result.filePaths[0]));
+  // given: a folder an agent named through desk_project; the mouse leaves it out and picks in the dialog.
+  ipcMain.handle("projects:add", async (_e, given?: unknown) => {
+    let picked = "";
+    if (typeof given === "string") {
+      const problem = addProjectProblem(given, app.getPath("userData"));
+      if (problem) throw new Error(problem);
+      picked = given;
+    } else {
+      const result = await dialog.showOpenDialog(state.win!, {
+        title: "Add folder",
+        properties: ["openDirectory"],
+      });
+      if (result.canceled || !result.filePaths[0]) return listLibraryProjects();
+      picked = result.filePaths[0];
+    }
+    const dir = await addProject(picked, await remoteOfPath(picked));
     setWorkspace(dir);
     return listLibraryProjects();
   });

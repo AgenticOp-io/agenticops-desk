@@ -15,7 +15,8 @@ import { Briefing, Inbox, WatchChips } from "./Extras";
 import { isStale } from "./sideChats";
 import type { Login } from "./GitLogins";
 import { defaultPrefs, moveKey, type PanelKey, type UiPrefs } from "./prefs";
-import { baseName, phaseWord, portalTo, samePath, sideRowHeight, type CtxMenu, type Entry, type Msg, type RunProgress, type SideGroup, type SideRow } from "./appLib";
+import { baseName, phaseWord, portalTo, samePath, sideRowHeight, type CtxMenu, type Entry, type Msg, type RunProgress, type Setter, type SideGroup, type SideRow } from "./appLib";
+import type { LayoutRequest } from "../electron/pure/layout";
 import { PermissionDialog } from "./PermissionDialog";
 import { SettingsWindow } from "./SettingsWindow";
 import { ProjectsPanel } from "./ProjectsPanel";
@@ -207,8 +208,8 @@ export function App() {
     await refreshTree(ws);
   };
 
-  const addFolder = async () => {
-    const list = await window.desk.addProject();
+  const addFolder = async (dir?: string) => {
+    const list = await window.desk.addProject(dir);
     setProjects(list);
     const ws = await window.desk.getWorkspace();
     setWorkspace(ws);
@@ -740,11 +741,12 @@ export function App() {
   const moveChatTo = async (chat: CursorChat, projectId: string | null) => {
     setMovingChat(null);
     const moved = await window.desk.moveChat(chat.id, projectId);
-    if (!moved) return;
+    if (!moved) return null;
     const list = await reloadCursor();
     setChats(list);
     setActiveChat((cur) => (cur?.id === chat.id ? list.find((c) => c.id === chat.id) ?? cur : cur));
     setStatus(`Moved “${chat.title}” to ${moved.projectName}`);
+    return moved;
   };
 
   // Electron has no window.prompt, so renaming edits the title in place in the sidebar.
@@ -760,7 +762,7 @@ export function App() {
   const togglePin = (chat: CursorChat) => storeChat({ ...chat, pinned: !chat.pinned });
 
   const removeChat = async (chat: CursorChat) => {
-    if (!window.confirm(`Delete “${chat.title}”?`)) return;
+    if (!window.confirm(`Delete “${chat.title}”?`)) return false;
     await window.desk.stopClaude(chat.id);
     await window.desk.deleteChat(chat.id);
     setChats((all) => all.filter((c) => c.id !== chat.id));
@@ -771,6 +773,7 @@ export function App() {
       return next;
     });
     if (activeChatRef.current?.id === chat.id) setActiveChat(null);
+    return true;
   };
 
   const branchFrom = async (chat: CursorChat, messages: Msg[]) => {
@@ -1064,16 +1067,17 @@ export function App() {
   const trashProject = async (g: SideGroup) => {
     if (g.chats.some((c) => runningByChat[c.id])) {
       setStatus(`A chat is running in ${g.name}. Stop it first.`);
-      return;
+      return { ok: false, note: `A chat is running in ${g.name}. Stop it first.` };
     }
     const result = await window.desk.trashProject(g.path);
-    if (!result) return;
+    if (!result) return null;
     if (result.ok) markArchive(g.key, "in");
     setStatus(result.note);
-    if (!result.ok) return;
+    if (!result.ok) return result;
     if (activeChat && g.chats.some((c) => c.id === activeChat.id)) setActiveChat(null);
     setWorkspace(await window.desk.getWorkspace());
     setProjects(await window.desk.listCursorProjects());
+    return result;
   };
 
   const moveChat = (projectKey: string, fromId: string, toId: string) => {
@@ -1088,6 +1092,152 @@ export function App() {
       chatOrder: { ...prefs.chatOrder, [projectKey]: moveKey(seeded, fromId, toId) },
     });
   };
+
+  // An agent's layout tools (electron/main/layout.ts, already checked there). Each runs the handler the mouse uses.
+  const runLayout = async (req: LayoutRequest | { action: "view" }): Promise<{ ok: boolean; text: string }> => {
+    const done = (text: string) => ({ ok: true, text });
+    const fail = (text: string) => ({ ok: false, text });
+    if (req.action === "view") {
+      return done(JSON.stringify({
+        workspace,
+        activeChatId: activeChat?.id ?? null,
+        filter,
+        view: { theme: prefs.theme, windowFont: prefs.windowFont, itemFont: prefs.itemFont, popOut: prefs.popOut, chatWidth },
+        panels: {
+          dock, dockWindow: dockPopout, projectTerminal: termOpen, inbox: inboxOpen, dashboard: dashOpen, status: Boolean(briefing),
+          settings: showSettings, help: showHelp, chatsWindow: winShown("chats"), filesWindow: winShown("files"),
+          sections: { archive: archiveOpen, hidden: hiddenOpen, other: otherOpen },
+        },
+        projects: groups.map((g) => ({
+          key: g.key, projectId: g.projectId, name: g.name, path: g.path, exists: g.exists,
+          expanded: Boolean(prefs.expanded[g.key]), hidden: hiddenProjectSet.has(g.key), archived: archivedKeys.has(g.key),
+          chats: g.chats.map((c) => ({ id: c.id, title: c.title, pinned: Boolean(c.pinned), hidden: hiddenChatSet.has(c.id), running: Boolean(runningByChat[c.id]) })),
+        })),
+      }));
+    }
+    const chat = req.chatId ? chatsRef.current.find((c) => c.id === req.chatId) : undefined;
+    if (req.chatId && !chat) return fail(`No chat ${req.chatId}. Read the ids with desk_layout.`);
+    const g = req.projectKey ? groups.find((x) => x.key === req.projectKey) : undefined;
+    if (req.projectKey && !g) return fail(`No project ${req.projectKey}. Read the keys with desk_layout.`);
+    const on = Boolean(req.on);
+    switch (req.action) {
+      case "open_chat":
+        await openChat(chat!);
+        return done(`Opened ${chat!.title}.`);
+      case "new_chat":
+        newAgent();
+        return done(`New chat in ${workspace || "no project"}.`);
+      case "rename_chat":
+        commitRename(chat!, req.title!);
+        return done(`Renamed to ${req.title!.trim()}.`);
+      case "pin_chat":
+        if (Boolean(chat!.pinned) !== on) togglePin(chat!);
+        return done(on ? "Pinned." : "Unpinned.");
+      case "hide_chat":
+        if (on) hideChat(chat!.id);
+        else unhideChat(chat!.id);
+        return done(on ? "Hidden." : "Shown.");
+      case "move_chat": {
+        if (!projects.some((p) => p.id === req.targetId)) return fail(`No project with id ${req.targetId}. Use a projectId from desk_layout.`);
+        const moved = await moveChatTo(chat!, req.targetId!);
+        return moved ? done(`Moved to ${moved.projectName}.`) : fail("The chat was not moved.");
+      }
+      case "reorder_chat": {
+        const host = groups.find((x) => x.chats.some((c) => c.id === chat!.id));
+        if (!host?.chats.some((c) => c.id === req.targetId)) return fail("Both chats must be in the same project.");
+        moveChat(host.key, chat!.id, req.targetId!);
+        return done("Reordered.");
+      }
+      case "branch_chat": {
+        const loaded = threadsRef.current[chat!.id] ?? (await window.desk.readCursorChat(chat!.slug, chat!.id))?.messages ?? [];
+        const copy = await branchFrom(chat!, loaded);
+        return done(`Branched as ${copy.id}.`);
+      }
+      case "delete_chat":
+        // removeChat asks the user first, the same as the menu's Delete.
+        return (await removeChat(chat!)) ? done("Deleted.") : fail("The user kept the chat.");
+      case "open_project":
+        await openProjectLatest(g!.path, g!.chats);
+        return done(`Opened ${g!.name}.`);
+      case "add_project":
+        await addFolder(req.path);
+        return done(`Added ${req.path}.`);
+      case "expand_project":
+        if (Boolean(prefs.expanded[g!.key]) !== on) toggleGroup(g!.key);
+        return done(on ? "Expanded." : "Collapsed.");
+      case "hide_project":
+        if (on) hideProject(g!.key);
+        else unhideProject(g!.key);
+        return done(on ? "Hidden." : "Shown.");
+      case "archive_project":
+        if (on) markArchive(g!.key, "in");
+        else bringOut(g!.key);
+        return done(on ? "Moved to the archive." : "Brought out of the archive.");
+      case "reorder_project":
+        if (!visibleGroups.some((x) => x.key === req.targetId)) return fail(`No shown project ${req.targetId}.`);
+        moveProject(g!.key, req.targetId!);
+        return done("Reordered.");
+      case "trash_project": {
+        if (!g!.path || !g!.exists) return fail("That project has no folder on this computer.");
+        // trashProject's main-process side shows the user what would be lost and asks first.
+        const r = await trashProject(g!);
+        return r ? { ok: r.ok, text: r.note } : fail("The user kept the folder.");
+      }
+      case "open_file":
+        await openFilePath(req.path!);
+        return done(`Opened ${req.path} in the Code window.`);
+      case "filter":
+        setFilter(req.text!);
+        return done(req.text ? `Filtered by ${req.text}.` : "Filter cleared.");
+      case "set_view":
+        patchPrefs({
+          ...(req.theme ? { theme: req.theme } : {}),
+          ...(req.windowFont !== undefined ? { windowFont: req.windowFont } : {}),
+          ...(req.itemFont !== undefined ? { itemFont: req.itemFont } : {}),
+          ...(req.popOut ? { popOut: req.popOut as PanelKey[] } : {}),
+        });
+        return done("View updated.");
+      case "show_panel": {
+        const p = req.panel!;
+        const toggle = <T,>(set: Setter<T | null>, v: T) => set((cur) => (on ? v : cur === v ? null : cur));
+        if (p === "terminal" || p === "git" || p === "preview" || p === "notes" || p === "rules") {
+          if (on && !workspace) return fail("Open a project first.");
+          toggle(setDock, p);
+        } else if (p === "terminal_window" || p === "git_window" || p === "preview_window") toggle(setDockPopout, p.replace("_window", "") as DockTab);
+        else if (p === "project_terminal") setTermOpen(on);
+        else if (p === "canvas" || p === "code") {
+          if (!on) return fail(`Ask the user to close the ${p} window.`);
+          if (p === "canvas" && !activeChatId) return fail("Open a chat first.");
+          if (p === "canvas") openCanvas();
+          else void window.desk.codeOpen();
+        } else if (p === "inbox") setInboxOpen(on);
+        else if (p === "dashboard") setDashOpen(on);
+        else if (p === "status") on ? showBriefing() : setBriefing(null);
+        else if (p === "settings") on ? openSettingsAt(req.text ?? "") : setShowSettings(false);
+        else if (p === "help") setShowHelp(on);
+        else if (p === "chats_window" || p === "files_window") {
+          const view = p === "chats_window" ? "chats" : "files";
+          if (!popped(view)) return fail("Chats is in the sidebar. Use set_view popOut to give it its own window.");
+          setWinClosed((c) => ({ ...c, [view]: !on }));
+        } else if (p === "archive_section") setArchiveOpen(on);
+        else if (p === "hidden_section") setHiddenOpen(on);
+        else setOtherOpen(on);
+        return done(`${p} ${on ? "shown" : "hidden"}.`);
+      }
+    }
+    return fail("Unknown action.");
+  };
+  const runLayoutRef = useRef(runLayout);
+  runLayoutRef.current = runLayout;
+  useEffect(
+    () =>
+      window.desk.onLayoutDo((id, req) => {
+        void runLayoutRef.current(req)
+          .catch((err: unknown) => ({ ok: false, text: ipcText(err) }))
+          .then((reply) => window.desk.layoutDone(id, reply));
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!menu) return;

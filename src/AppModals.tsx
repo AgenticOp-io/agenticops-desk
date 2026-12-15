@@ -125,7 +125,7 @@ export function MoveChatModal({ movingChat, setMovingChat, projects, moveChatTo 
   movingChat: CursorChat;
   setMovingChat: Setter<CursorChat | null>;
   projects: CursorProject[];
-  moveChatTo: (chat: CursorChat, projectId: string | null) => Promise<void>;
+  moveChatTo: (chat: CursorChat, projectId: string | null) => Promise<unknown>;
 }) {
   return (
     <div className="modal" onClick={() => setMovingChat(null)}>

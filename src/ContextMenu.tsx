@@ -25,11 +25,11 @@ export function ContextMenu({ menu, setMenu, chats, setChats, setActiveChat, gro
   hideProject: (key: string) => void;
   toggleManager: (chat: CursorChat, repos?: string[]) => Promise<void>;
   setMovingChat: Setter<CursorChat | null>;
-  removeChat: (chat: CursorChat) => Promise<void>;
+  removeChat: (chat: CursorChat) => Promise<unknown>;
   watchLog: (chatId: string) => void;
   bringOut: (key: string) => void;
   markArchive: (key: string, mark: "in" | number | null) => void;
-  trashProject: (g: SideGroup) => Promise<void>;
+  trashProject: (g: SideGroup) => Promise<unknown>;
   reloadCursor: () => Promise<CursorChat[]>;
   openSettingsAt: (id: string) => void;
   setStatus: Setter<string>;

@@ -418,6 +418,17 @@ Settings → **Cloud agents** makes this desk the superadmin for agents that run
 
 **Jobs and reports.** The superadmin only controls access to the agents. Workers' prompts and results stay with them. You can start your own jobs from the page too, and each one shows its log, result and cost. **Report** totals jobs, failures, tokens, cost and minutes per user and per agent for a month. **Export CSV** saves the report as a CSV file.
 
+## Ask the agent to arrange the desk
+
+Anything you do with the mouse to arrange projects, chats and windows, you can also ask the agent to do: "pin this chat", "move my old chats into the archive", "put the API project at the top", "open the Git panel", "show demo.js", "use the light theme". The agent first reads the current layout, then makes the change with the same buttons you use, so the result is the same as if you had clicked.
+
+- **Chats:** open, new, rename, pin, hide, move to another project, reorder, branch, delete.
+- **Projects:** open, add a folder, expand or collapse, hide, archive, reorder, move the folder to the Recycle Bin.
+- **Panels and windows:** Terminal, Git, Preview, Instructions and Standing orders under the chat or in their own windows; the project terminal, Canvas, Code, Waiting on you, Dashboard, Status, Settings, Help; the archive, hidden and other-folders rows in the sidebar.
+- **Look:** theme, font sizes, which panels get their own window, and the sidebar search.
+
+Deleting a chat or moving a folder to the Recycle Bin still asks you first, and the agent is told when you say no. Files open only from inside your projects, never key or credential files, and the app data folder cannot be added as a project. The agent cannot close the Canvas or Code window. This works in chats on the default engine; Direct chats do not have these tools.
+
 ## Canvas
 
 **Canvas** is where the agent shows what it makes for you: reports, network and architecture diagrams, charts, tables and one-page summaries. Ask for one ("draw a network diagram of these servers", "write this up as a report") and it opens in its own window. The agent fills it with its `show_canvas` tool, as an HTML page, an SVG picture or Markdown.

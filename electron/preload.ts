@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 type PrivacyStatus = ReturnType<typeof import("./privacy").privacyStatus>;
+type LayoutRequest = import("./pure/layout").LayoutRequest;
 type CanvasDoc = { chatId: string; title: string; kind: "html" | "svg" | "markdown"; content: string };
 type TeamOrder = {
   id: string;
@@ -92,7 +93,14 @@ contextBridge.exposeInMainWorld("desk", {
   pickFile: () => ipcRenderer.invoke("fs:pickFile") as Promise<string | null>,
   revealInFolder: (filePath: string) => ipcRenderer.invoke("fs:reveal", filePath) as Promise<boolean>,
   listCursorProjects: () => ipcRenderer.invoke("cursor:projects") as Promise<CursorProject[]>,
-  addProject: () => ipcRenderer.invoke("projects:add") as Promise<CursorProject[]>,
+  addProject: (dir?: string) => ipcRenderer.invoke("projects:add", dir) as Promise<CursorProject[]>,
+  // An agent's desk_layout/desk_chat/desk_project/desk_panel call (electron/main/layout.ts); App.tsx runs it and answers.
+  onLayoutDo: (cb: (id: string, req: LayoutRequest | { action: "view" }) => void) => {
+    const listener = (_: unknown, id: string, req: LayoutRequest | { action: "view" }) => cb(id, req);
+    ipcRenderer.on("layout:do", listener);
+    return () => ipcRenderer.removeListener("layout:do", listener);
+  },
+  layoutDone: (id: string, reply: { ok: boolean; text: string }) => ipcRenderer.send("layout:done", id, reply),
   removeProject: (dir: string) => ipcRenderer.invoke("projects:remove", dir) as Promise<CursorProject[]>,
   listCursorChats: (projectPath?: string) =>
     ipcRenderer.invoke("cursor:chats", projectPath) as Promise<CursorChat[]>,

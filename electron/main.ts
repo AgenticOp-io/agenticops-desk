@@ -9,6 +9,7 @@ import { registerProjectsIpc } from "./main/ipcProjects";
 import { registerFilesIpc } from "./main/ipcFiles";
 import { registerGitIpc } from "./main/ipcGit";
 import { registerClaudeIpc } from "./main/ipcClaude";
+import { registerLayoutIpc } from "./main/layout";
 
 app.setPath("userData", dataFolder());
 // A stray error in one chat or tool must not take the whole app down; each one, and every crash, goes to the crash log.
@@ -29,3 +30,4 @@ registerProjectsIpc();
 registerFilesIpc();
 registerGitIpc();
 registerClaudeIpc();
+registerLayoutIpc();
