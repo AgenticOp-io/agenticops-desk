@@ -13,6 +13,7 @@ import {
   lessonVerdict,
   modelTier,
   nextTier,
+  tierForAgent,
   tierFromWord,
   type ModelLesson,
   type ModelTier,
@@ -103,7 +104,8 @@ export async function chooseLearned(chatId: string, prompt: string, requested: s
     const heard = await askTier(lesson, prompt);
     if (heard !== null) tier = heard;
   }
-  const model = override ? asked : modelForTier(tier);
+  // Routed chats never start on Haiku: the cheap tier is only reached by an explicit pick.
+  const model = override ? asked : modelForTier(tierForAgent(tier));
   all[chatId] = { ...lesson, assigned: model, lastCost: row?.lastCost };
   save(all);
   return { model, label: tierLabel(model) };
