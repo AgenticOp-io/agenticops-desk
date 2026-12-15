@@ -10,6 +10,8 @@ import { startMemoryBrain } from "./memoryBrain";
 import { startLearner } from "./trainModel";
 import { gpuStatus, releaseGpu, reserveGpu, startGpuLedger } from "./gpuLedger";
 import { teamView } from "./team";
+import { askLayout } from "./main/layout";
+import { LAYOUT_PANELS, type LayoutRequest } from "./pure/layout";
 
 // The ops desk tool, available to every chat. It runs ONE read-only git or gh status command and hands the
 // output to the local Ollama model for a short triage summary, so busywork (build status, repo state) is
@@ -116,9 +118,58 @@ export function initOpsTools() {
       return text({ ok: true, text: `Released your GPU reservation on ${args.target}.` });
     });
     const gpuStat = tool("gpu_status", "Show every known GPU: its memory, how much is reserved, and by whom.", {}, async () => text({ ok: true, text: gpuStatus() }));
+    // Layout: what the user does with the mouse in the sidebar and windows. Only when the user asks for it.
+    const only = "Change the desk's layout only when the user asks you to.";
+    const layoutView = tool(
+      "desk_layout",
+      "Read the desk's current layout as JSON: open project and chat, every project (key, projectId, path, expanded, hidden, archived) with its chats (id, title, pinned, hidden, running), which panels and windows are open, theme and font sizes. Read it before desk_chat, desk_project or desk_panel, and use the ids and keys it gives.",
+      {},
+      async () => text(await askLayout({ action: "view" })),
+    );
+    const layoutChat = tool(
+      "desk_chat",
+      `Change a chat in the desk's sidebar, the way the user would with the mouse. ${only} open: show it. new: a new chat in the open project (open_project first to pick one). rename (title). pin/hide (on). move: to another project (targetId = its projectId). reorder: put it before targetId (a chat in the same project). branch: copy it into a new chat. delete: the user is asked to confirm and may say no.`,
+      {
+        action: z.enum(["open", "new", "rename", "pin", "hide", "move", "reorder", "branch", "delete"]),
+        chatId: z.string().max(200).optional(),
+        targetId: z.string().max(200).optional(),
+        title: z.string().max(200).optional(),
+        on: z.boolean().optional(),
+      },
+      async ({ action, ...rest }) => text(await askLayout({ action: action === "new" ? "new_chat" : `${action}_chat`, ...rest } as LayoutRequest)),
+    );
+    const layoutProject = tool(
+      "desk_project",
+      `Change a project in the desk's sidebar, the way the user would with the mouse. ${only} projectKey is the key from desk_layout. open: switch to it and its last chat. add: add the folder at path as a project. expand/hide/archive (on). reorder: put it before targetId (another project key). trash: move its folder to the Recycle Bin; the user sees what would be lost and must confirm.`,
+      {
+        action: z.enum(["open", "add", "expand", "hide", "archive", "reorder", "trash"]),
+        projectKey: z.string().max(1000).optional(),
+        targetId: z.string().max(1000).optional(),
+        path: z.string().max(1000).optional(),
+        on: z.boolean().optional(),
+      },
+      async ({ action, ...rest }) => text(await askLayout({ action: `${action}_project`, ...rest } as LayoutRequest)),
+    );
+    const layoutPanel = tool(
+      "desk_panel",
+      `Show or hide the desk's panels and windows, open a file, filter the sidebar or change the look. ${only} show: panel + on. terminal/git/preview/notes/rules are tabs under the chat; *_window are their own windows; project_terminal is the project's terminal window; canvas and code only open; settings takes an optional section in text (e.g. "plugins", "models", "projects"); *_section fold the sidebar's archive, hidden and other-folders rows. open_file: path of a file inside a project, shown in the Code window. filter: text in the sidebar search ("" clears it). view: theme, windowFont (12-28), itemFont (10-22), popOut (panels that get their own window: chats, inbox, status, help, settings).`,
+      {
+        action: z.enum(["show", "open_file", "filter", "view"]),
+        panel: z.enum(LAYOUT_PANELS).optional(),
+        on: z.boolean().optional(),
+        path: z.string().max(1000).optional(),
+        text: z.string().max(200).optional(),
+        theme: z.enum(["dark", "light"]).optional(),
+        windowFont: z.number().int().optional(),
+        itemFont: z.number().int().optional(),
+        popOut: z.array(z.string()).max(10).optional(),
+      },
+      async ({ action, ...rest }) =>
+        text(await askLayout({ action: action === "show" ? "show_panel" : action === "view" ? "set_view" : action, ...rest } as LayoutRequest)),
+    );
     return {
-      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, gen, canvas, mem, gpuRes, gpuRel, gpuStat] }) },
-      allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__generate_image", "mcp__ops__show_canvas", "mcp__ops__recall", "mcp__ops__gpu_reserve", "mcp__ops__gpu_release", "mcp__ops__gpu_status"],
+      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, gen, canvas, mem, gpuRes, gpuRel, gpuStat, layoutView, layoutChat, layoutProject, layoutPanel] }) },
+      allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__generate_image", "mcp__ops__show_canvas", "mcp__ops__recall", "mcp__ops__gpu_reserve", "mcp__ops__gpu_release", "mcp__ops__gpu_status", "mcp__ops__desk_layout", "mcp__ops__desk_chat", "mcp__ops__desk_project", "mcp__ops__desk_panel"],
     };
   });
 }
