@@ -774,7 +774,8 @@ session.finalText = "";
       // Inside the try: if these throw, the run still ends with an error and done instead of sticking as "running".
       await loadGitIdentity();
       Object.assign(env, gitIdentityEnv(), await accountEnv());
-      const memory = prepareMemory(cwd);
+      const { runBudgetUsd, memoryReader } = await loadSettings();
+      const memory = prepareMemory(cwd, memoryReader);
       const orders = runOrders(cwd);
       const standing = ordersPrompt(orders);
       send(opts.win, {
@@ -818,7 +819,6 @@ session.finalText = "";
         exe = js ?? external;
       }
       const { query } = await loadAgentSdk();
-      const { runBudgetUsd } = await loadSettings();
       const extra = await mergedToolServers(chatId, abort.signal, cwd);
       if (session.abort !== abort) return;
       q = query({
@@ -834,7 +834,8 @@ session.finalText = "";
       permissionPrompts: "host",
       // Commits and PRs are the user's (login-desktop), so no agent co-author line.
       // The engine compacts in place, so background agents keep running.
-      settings: { attribution: { commit: "", pr: "" }, autoCompactWindow: AUTO_COMPACT_TOKENS },
+      // Its own memory is off: prepareMemory already sends the same notes, and both would pay for them twice.
+      settings: { attribution: { commit: "", pr: "" }, autoCompactWindow: AUTO_COMPACT_TOKENS, autoMemoryEnabled: false },
       includePartialMessages: true,
       forwardSubagentText: true,
       // Recorded once per session: a prompt rebuilt on resume (git status, memory) would miss the cache.

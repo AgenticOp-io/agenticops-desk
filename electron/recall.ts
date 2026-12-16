@@ -3,11 +3,11 @@
 // Keyword search always works. For search by meaning, nomic-embed-text turns exchanges into vectors on this
 // computer (the app's own llama.cpp server), or on the GPU machine when one is set up. Vectors live in
 // %APPDATA%/AgenticOps Desk/recall, never in a project.
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import EMBED_PY from "../scripts/eval/recall-embed.py?raw";
-import { withJobModel } from "./localModel";
+import { jobModelFile, withJobModel } from "./localModel";
 import { privacyMode } from "./privacy";
 import { applyRanker, DIM, indexPieces, normalize, RANKER_FILE, rank, rankerFromFile, readVectors, recallText, writeVector, type Piece } from "./recallCore";
 import { collectChats } from "./trainData";
@@ -154,9 +154,9 @@ async function ollamaEmbed(input: string[], timeout = 8_000): Promise<Float32Arr
 async function embedQuery(q: string, quick = false): Promise<Float32Array | null> {
   const v = (await ollamaEmbed([`search_query: ${q}`]))?.[0];
   if (v) return v;
-  if (quick) return null; // the Reader never starts a model or waits on one
+  if (quick && !existsSync(jobModelFile(LOCAL_EMBED.model))) return null; // the Reader never waits on a download
   // A first download or a Writer job ahead in the queue must not hold up the chat: keywords answer meanwhile.
-  const slow = new Promise<null>((r) => setTimeout(() => r(null), 20_000));
+  const slow = new Promise<null>((r) => setTimeout(() => r(null), quick ? 8_000 : 20_000));
   return Promise.race([embedLocally([`search_query: ${q}`]).then((v) => v[0], () => null), slow]);
 }
 
@@ -184,29 +184,37 @@ const tuned = (v: Float32Array | null) => {
   return v && w ? applyRanker(w, v) : v;
 };
 
-// The Reader (memoryReader.ts): the query vector (through the ranker, if any) and the closest exchanges by meaning.
-// Never builds the index, starts a model or waits long.
+// The Reader (memoryReader.ts): the plain query vector, and the closest exchanges by meaning (through the ranker, if any).
+// Never builds the index, downloads a model or waits long.
 export async function recallQuick(query: string, limit: number): Promise<{ qvec: Float32Array | null; pieces: Piece[] }> {
   if (!builtAt) void refresh();
   const vecs = loadVectors();
-  // The query is embedded for notes too once a ranker exists, even before the chat index is built.
-  const qvec = (builtAt && vecs.size) || loadRanker() ? tuned(await embedQuery(query, true)) : null;
-  return { qvec, pieces: builtAt && qvec ? rank(pieces, lower, query, { qvec, vectors: vecs, limit }).map((h) => h.p) : [] };
+  const qvec = await embedQuery(query, true);
+  return { qvec, pieces: builtAt && qvec ? rank(pieces, lower, query, { qvec: tuned(qvec), vectors: vecs, limit }).map((h) => h.p) : [] };
 }
 
-// Memory note vectors, only used with a ranker. Kept in memory (a few dozen short files); missing ones are embedded in
-// the background, so a note joins ranking by meaning from the next prompt on.
+// Memory note vectors. Kept in memory (a few dozen short files); missing ones are embedded in
+// the background, and keywords rank the notes until every one has a vector.
 const noteVecs = new Map<string, Float32Array>();
 let embeddingNotes = false;
 export function noteVectors(ps: Piece[]): Map<string, Float32Array> {
   const missing = ps.filter((p) => !noteVecs.has(p.id));
   if (missing.length && !embeddingNotes) {
     embeddingNotes = true;
-    void ollamaEmbed(missing.map((p) => `search_document: ${p.text}`), 60_000)
-      .then((vs) => vs?.forEach((v, i) => noteVecs.set(missing[i].id, v)))
+    void (async () => {
+      // Small batches, so a message's own lookup is not stuck behind hundreds of notes in the local server's queue.
+      for (let i = 0; i < missing.length; i += LOCAL_BATCH) {
+        const part = missing.slice(i, i + LOCAL_BATCH);
+        const texts = part.map((p) => `search_document: ${p.text}`);
+        const vs = (await ollamaEmbed(texts, 60_000)) ?? (await embedLocally(texts));
+        vs.forEach((v, j) => noteVecs.set(part[j].id, v));
+      }
+    })()
+      .catch((e) => console.error("AgenticOps Desk could not embed memory notes on this computer", e))
       .finally(() => (embeddingNotes = false));
   }
-  return noteVecs;
+  // All or none: a note with a vector outscores one without, so a half-loaded set would favour whichever came first.
+  return missing.length ? new Map() : noteVecs;
 }
 
 // Index soon after start so the first recall is quick, then embed a batch every ten minutes.

@@ -961,8 +961,6 @@ export function runDirect(opts: {
   clearClaudeSession(chatId, session);
   const abort = new AbortController();
   session.abort = abort;
-  const memory = prepareMemory(cwd);
-  const system = systemPrompt(cwd, privateAppend([memory.append, ordersPrompt(runOrders(cwd))].filter(Boolean).join("\n\n")));
   session.lastPrompt = opts.prompt;
   const prior = loadSaved(chatId);
   // A follow-up gets a short summary. Continuing the saved messages would send the earlier tokens again.
@@ -976,7 +974,7 @@ export function runDirect(opts: {
     win,
     chatId,
     cwd,
-    roots: [cwd, ...memory.directories],
+    roots: [cwd],
     mode: opts.permissionMode ?? "default",
     signal: abort.signal,
     session,
@@ -986,6 +984,9 @@ export function runDirect(opts: {
   void (async () => {
     let failed = "";
     try {
+      const memory = prepareMemory(cwd, (await loadSettings()).memoryReader);
+      ctx.roots.push(...memory.directories);
+      const system = systemPrompt(cwd, privateAppend([memory.append, ordersPrompt(runOrders(cwd))].filter(Boolean).join("\n\n")));
       if (isLocalProvider(opts.provider)) await assertChatContext(opts.provider);
       send(win, { kind: "status", running: true, phase: "starting", text: "Reading the project locally…", chatId });
       const [seen, packet, summary] = await Promise.all([

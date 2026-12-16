@@ -11,11 +11,14 @@ export const DIM = 768; // nomic-embed-text
 const ID_BYTES = 16;
 export const RECORD = ID_BYTES + DIM * 4;
 
+// Both wrappers in claude/history.ts (withHistory, withBrief) end with this, right before the message.
+const NEW_MESSAGE = "the user's new message:";
+
 // The user's own words in the app's continue/compact prompts (claude.ts): the wrapped history would otherwise
 // make every resumed turn look alike and crowd out real matches.
 export function ownWords(user: string): string {
-  const i = user.toLowerCase().lastIndexOf("reply to the user's new message:");
-  const words = i >= 0 ? user.slice(i + 32).trim()
+  const i = user.toLowerCase().lastIndexOf(NEW_MESSAGE);
+  const words = i >= 0 ? user.slice(i + NEW_MESSAGE.length).trim()
     : user.startsWith("This run was compacted") ? (user.match(/\nRequest:\n([\s\S]*?)(?:\n\n|$)/)?.[1] ?? user).trim()
     : user.trim();
   // The git-state packet (gather.ts; "Local findings" in older builds) sits before the message, ended by a blank line.
@@ -95,6 +98,25 @@ export function writeVector(id: string, v: ArrayLike<number>): Buffer {
   b.write(id.padEnd(ID_BYTES).slice(0, ID_BYTES), 0, "latin1");
   for (let i = 0; i < DIM; i++) b.writeFloatLE(v[i] ?? 0, ID_BYTES + i * 4);
   return b;
+}
+
+// The top of a long memory index, cut at a line end: the Reader picks from the rest, so sending it all is waste.
+export function indexTop(text: string, limit: number): { text: string; cut: boolean } {
+  if (text.length <= limit) return { text, cut: false };
+  const end = text.lastIndexOf("\n", limit);
+  return { text: text.slice(0, end > 0 ? end : limit).trimEnd(), cut: true };
+}
+
+// Index lines for the user's corrections and preferences that `shown` left out. They are rules, so they go out every
+// time instead of waiting for a message that happens to match. `notes` are whole files, frontmatter included.
+export function ruleLines(index: string, shown: string, notes: { name: string; text: string }[]): string[] {
+  const lines = index.split(/\r?\n/);
+  return notes.flatMap(({ name, text }) => {
+    const head = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+    if (!/^\s*type:\s*["']?(feedback|user)\b/m.test(head) || shown.includes(`](${name})`)) return [];
+    const about = head.match(/^description:\s*(.+)$/m)?.[1].trim().replace(/^(["'])(.*)\1$/, "$2") ?? "";
+    return [lines.find((l) => /^\s*[-*] \[/.test(l) && l.includes(`](${name})`))?.trim() ?? `- [${name.replace(/\.md$/, "")}](${name}) — ${about}`];
+  });
 }
 
 // The text the Reader adds before a prompt: the closest notes and past exchanges, each cut short, within one budget.

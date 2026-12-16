@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { buildLabel } from "./buildInfo";
 import { claudeMemoryDir, memoryDirsAt, projectFolderAt } from "./memoryPath";
-import { dropWorkerLine, titleWords } from "./recallCore";
+import { dropWorkerLine, indexTop, ruleLines, titleWords } from "./recallCore";
 
 // Claude's long-term memory: plain markdown files that outlive every chat, CLI session and app restart.
 // global/ holds what applies everywhere (who the user is, how they like to work); projects/<slug>/ holds
@@ -14,6 +14,9 @@ import { dropWorkerLine, titleWords } from "./recallCore";
 
 const INDEX = "MEMORY.md";
 const INDEX_LIMIT = 12_000;
+// With the Reader on, the closest notes arrive with each message, so only the top of the project index is sent,
+// plus the line of every rule (feedback and user notes) below the cut.
+const READER_INDEX_LIMIT = 2_000;
 
 // The project scope is the folder Claude Code already reads (~/.claude/projects/<encoded-cwd>/memory), so notes
 // show up where the agent looks. The memory MCP server (memoryServer.ts) resolves the same folders.
@@ -138,6 +141,22 @@ function readIndex(dir: string) {
   }
 }
 
+function projectIndex(dir: string, reader: boolean) {
+  let full = "";
+  const notes: { name: string; text: string }[] = [];
+  try {
+    full = readFileSync(path.join(dir, INDEX), "utf8").trim();
+    for (const name of readdirSync(dir)) {
+      if (name.endsWith(".md") && name !== INDEX && name !== CHAT_INDEX) notes.push({ name, text: readFileSync(path.join(dir, name), "utf8") });
+    }
+  } catch {
+    // no folder yet, or a note went away while reading: send what was read
+  }
+  const top = indexTop(full, reader ? READER_INDEX_LIMIT : INDEX_LIMIT);
+  const rules = top.cut ? ruleLines(full, top.text, notes) : [];
+  return { cut: top.cut, text: rules.length ? `${top.text}\n\nThe user's rules from further down the index (they always apply; open the note before work it covers):\n${rules.join("\n")}` : top.text };
+}
+
 // A chat that ends with work left saves it here; the next run's system prompt shows it. Empty list removes the file.
 const OPEN_WORK = "open-work.md";
 export function saveOpenWork(workspace: string, items: string[]) {
@@ -167,7 +186,8 @@ export function removeWorkerOpenWork(workspace: string, id: string) {
   if (kept.length !== items.length) saveOpenWork(workspace, kept);
 }
 
-function instructions(dirs: ReturnType<typeof memoryDirs>, workspace: string) {
+function instructions(dirs: ReturnType<typeof memoryDirs>, workspace: string, reader: boolean) {
+  const project = projectIndex(dirs.project, reader);
   let open = "";
   try {
     open = readFileSync(path.join(dirs.project, OPEN_WORK), "utf8").replace(/^---[\s\S]*?---\n/, "").trim();
@@ -232,12 +252,12 @@ Running build: AgenticOps Desk ${buildLabel()}. It can differ from the repo chec
 ${readIndex(dirs.global) || "(empty)"}
 
 ${dirs.org ? `## Organization (${dirs.orgName}) memory index\n${readIndex(dirs.org) || "(empty)"}\n\n` : ""}## Project memory index
-${readIndex(dirs.project) || "(empty)"}
-${open ? `\n## Open work left by the last manager chat (${path.join(dirs.project, OPEN_WORK)}; delete lines as they are done)\n${open}\n` : ""}`;
+${project.text || "(empty)"}
+${project.cut ? `\n(Top of the index only. ${reader ? "The notes closest to each message are added to it automatically. Before work those do not cover, search" : "Search"} ${dirs.project} with Grep; read its ${INDEX} before adding a line.)\n` : ""}${open ? `\n## Open work left by the last manager chat (${path.join(dirs.project, OPEN_WORK)}; delete lines as they are done)\n${open}\n` : ""}`;
 }
 
 // Prepares both memory folders and returns the system-prompt addendum for this run.
-export function prepareMemory(workspace: string): { append: string; directories: string[] } {
+export function prepareMemory(workspace: string, reader = false): { append: string; directories: string[] } {
   const dirs = memoryDirs(workspace);
   try {
     ensureScope(dirs.global, "Global memory");
@@ -245,7 +265,7 @@ export function prepareMemory(workspace: string): { append: string; directories:
     if (dirs.org) ensureScope(dirs.org, `Organization memory: ${dirs.orgName}`);
     void writeChatIndex(projectFolder(workspace), dirs.project).catch((err) => console.error("chat index failed", err));
     return {
-      append: instructions(dirs, workspace),
+      append: instructions(dirs, workspace, reader),
       directories: [dirs.global, ...(dirs.org ? [dirs.org] : []), dirs.project],
     };
   } catch (err) {

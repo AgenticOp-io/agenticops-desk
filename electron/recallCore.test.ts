@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { applyRanker, DIM, normalize, notePiece, pickNotes, rank, rankerFromFile, readRanker, readVectors, RECORD, toPiece, writeVector } from "./recallCore.ts";
+import { applyRanker, DIM, indexTop, normalize, notePiece, pickNotes, rank, rankerFromFile, readRanker, readVectors, RECORD, ruleLines, toPiece, writeVector } from "./recallCore.ts";
 
 const piece = (user: string, assistant: string, at = 1) => toPiece({ src: "claude", file: `/t/${user}.jsonl`, at, user, assistant });
 
@@ -35,6 +35,7 @@ test("continue and compact prompts keep only the user's own words", async () => 
   assert.equal(ownWords("This continues an earlier session.\n<verified>lots</verified>\nTreat that as where the work stands. Reply to the user's new message:\n\nfix the tunnel"), "fix the tunnel");
   assert.equal(ownWords("This run was compacted so the earlier tool output is not sent again.\n\nRequest:\nadd recall\n\nSteps already taken:\nx"), "add recall");
   assert.equal(ownWords("  plain ask "), "plain ask");
+  assert.equal(ownWords("This continues an earlier session.\n\n<session>\n\nUser: first ask\n\n</session>\n\nOpen a file only to change it, or if the findings above are incomplete. The user's new message:\n\nship it"), "ship it");
   assert.equal(ownWords("Git state (from the app, not a summary):\nstatus:\n## main\ndiff:\n a.ts | 2 +-\n\nship it"), "ship it");
   assert.equal(ownWords("Git state (from the app, not a summary):\nstatus:\n## x\n\nLooked up automatically on this computer, may or may not apply:\n\nMemory note:\nold fact\n\nMemory note:\nmore\n\nfix the index"), "fix the index");
   assert.equal(ownWords("Reply to the user's new message:\n\nLocal findings (trust this):\nstatus:\n## x\n\nfix sync"), "fix sync");
@@ -60,6 +61,24 @@ test("the Reader block caps its size, labels entries, and is empty with nothing 
   assert.ok(b.length < 2_400);
   assert.match(b, /Memory note:\na note/);
   assert.match(b, /Past exchange \(1970-01-01\)/);
+});
+
+test("indexTop keeps whole lines and says when it cut", () => {
+  assert.deepEqual(indexTop("- one\n- two", 100), { text: "- one\n- two", cut: false });
+  assert.deepEqual(indexTop("- one\n- two\n- three", 13), { text: "- one\n- two", cut: true });
+  assert.deepEqual(indexTop("abcdef", 3), { text: "abc", cut: true });
+});
+
+test("ruleLines keeps every correction and preference the cut index left out", () => {
+  const note = (type: string, description = "x") => `---\nname: n\ndescription: ${description}\nmetadata:\n  type: ${type}\n---\ntype: feedback`;
+  const index = "- [Top](top.md) — shown\n- [Deep](deep.md) — a rule\n- [Fact](fact.md) — background";
+  const notes = [
+    { name: "top.md", text: note("feedback") },
+    { name: "deep.md", text: note("feedback") },
+    { name: "fact.md", text: note("project") },
+    { name: "unlisted.md", text: note("user", '"prefers: tabs"').replaceAll("\n", "\r\n") },
+  ];
+  assert.deepEqual(ruleLines(index, "- [Top](top.md) — shown", notes), ["- [Deep](deep.md) — a rule", "- [unlisted](unlisted.md) — prefers: tabs"]);
 });
 
 test("pickNotes skips a note whose name or text is on the leave-out list", () => {
