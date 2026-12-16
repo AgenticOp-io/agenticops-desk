@@ -335,7 +335,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           : "";
         setTimeout(() => getWindow?.()?.webContents.send("team:send", {
           id,
-          text: `Plan not finished: ${left} step(s) left, next is step ${next + 1}: ${steps[next].text}. If it is small (about 1-3 files, or a quick lookup), do it yourself. Otherwise start a worker chat for it (start_chat or submit_work), and one for each other larger open step that doesn't depend on it, up to the ${s.maxWorkers}-worker limit; wait_for them and check their work. Call plan_done for each step that is truly complete. Do not stop until every step is done.${vibe}`,
+          text: `Plan not finished: ${left} step(s) left, next is step ${next + 1}: ${steps[next].text}. If it is small (about 1-3 files, or a quick lookup), do it yourself. If it is read-only (research, inventory, checks), use a helper (the Agent tool). Otherwise start a worker chat for it (start_chat or submit_work), and one for each other larger open step that doesn't depend on it, up to the ${s.maxWorkers}-worker limit; wait_for them and check their work. Call plan_done for each step that is truly complete. Do not stop until every step is done.${vibe}`,
         }), 500);
       });
     }
@@ -597,7 +597,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       ),
       tool(
         "start_chat",
-        `Start a worker chat in this project with its own task, for steps too big to do yourself (more than about 3 files). In the prompt, name the exact files and the goal, and say "don't explore beyond these". For read-only research or inventory, pick a cheap model (Haiku or Sonnet). It runs in its own git worktree by default, so workers don't edit the same files. Only a limited number of your workers run at once (set in Settings; start_chat says when you hit it). Returns the worker's id; then call wait_for. When you are done with a worker (its result read), call close_worker so it is cleaned up rather than left around.`,
+        `Start a worker chat in this project with its own task, for steps too big to do yourself (more than about 3 files). In the prompt, name the exact files and the goal, and say "don't explore beyond these". Read-only research, inventory or checks go to a helper (the Agent tool) instead, if you have that tool. It runs in its own git worktree by default, so workers don't edit the same files. Only a limited number of your workers run at once (set in Settings; start_chat says when you hit it). Returns the worker's id; then call wait_for. When you are done with a worker (its result read), call close_worker so it is cleaned up rather than left around.`,
         {
           title: z.string().min(1).max(80).describe("Short title shown in the sidebar"),
           prompt: z.string().min(1).describe("The full task. The worker can't see your chat, so include everything it needs."),
@@ -927,6 +927,7 @@ export function initTeam(window: () => BrowserWindow | null) {
         },
       ),
     ];
+    const cutoff = workerGate(await currentPlan(10 * 60_000), (await loadSettings()).stopWorkersAt);
     return {
       servers: { desk: createSdkMcpServer({ name: "desk", version: "1.0.0", tools }) },
       allowed: tools.map((x) => `mcp__desk__${x.name}`),
@@ -936,8 +937,10 @@ export function initTeam(window: () => BrowserWindow | null) {
           : "AgenticOps Desk: this chat is a manager. Before any other work, read the plan files in your repos (docs/*PLAN*.md, ROADMAP.md and similar) and call mcp__desk__set_plan with their open items, in order. " +
             "If every item is already done, tell the user the plan is complete and stop. ") +
         "Do small work yourself: a fix touching about 1-3 files, or a quick lookup, costs less done directly than briefing a worker. " +
-        `Larger independent steps go to worker chats (mcp__desk__start_chat, or submit_work for a cloud agent), up to ${await maxRunning()} at once. ` +
-        "Each brief names the exact files and the goal and says \"don't explore beyond these\"; pick a cheap model (Haiku or Sonnet) for read-only research and inventory jobs. " +
+        "Read-only work that would fill your chat (research across many files, inventory, checks) goes to helpers: the Agent tool on a cheap model (haiku or sonnet), at most 3 at once, never to edit files. Without that tool, use a worker on a cheap model. " +
+        `Larger independent code changes go to worker chats (mcp__desk__start_chat, or submit_work for a cloud agent), up to ${await maxRunning()} at once. ` +
+        "Each brief names the exact files and the goal and says \"don't explore beyond these\". " +
+        (cutoff ? "The 5-hour usage limit is at its cutoff: start no helpers or workers until it resets. " : "If start_chat is refused because of the 5-hour limit, start no helpers either. ") +
         "Then mcp__desk__wait_for them, check what they did, and call plan_done for each step that is truly complete. " +
         "When a worker finishes or writes to you while you are idle, you get one message saying so; no timed reminders come while workers run.",
     };
