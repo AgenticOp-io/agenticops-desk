@@ -7,7 +7,6 @@ import { contextTokens, percentUsed, PLAN_LABELS, planFromAnswer, type PlanLimit
 import { loadSettings } from "../settings";
 import { recordPlan, recordUsage, usageReport } from "../usageLog";
 import type { UsageInfo, Session } from "./types";
-import { patchStored } from "./store";
 import { findClaudeCli, findClaudeJs, spawnHidden } from "./cli";
 
 export type ModelUsageRow = {
@@ -20,7 +19,7 @@ export type ModelUsageRow = {
 };
 
 // A run's result repeats the totals so far, and a guided run can report more than once. Log only what is new.
-export function logRunUsage(msg: Record<string, unknown>, session: Session, chatId: string) {
+export function logRunUsage(msg: Record<string, unknown>, session: Session) {
   const seen = (session.loggedUsage ??= {});
   for (const [model, row] of Object.entries((msg.modelUsage ?? {}) as Record<string, ModelUsageRow>)) {
     const now = {
@@ -39,13 +38,9 @@ export function logRunUsage(msg: Record<string, unknown>, session: Session, chat
       costUsd: Math.max(0, now.costUsd - before.costUsd),
     };
     seen[model] = now;
-    if (add.cacheRead) session.reread = (session.reread ?? 0) + add.cacheRead;
     if (add.costUsd) session.spentUsd = (session.spentUsd ?? 0) + add.costUsd;
     if (add.input + add.output + add.cacheRead + add.cacheWrite > 0) recordUsage("claude-code", model, add);
   }
-  if (session.reread) patchStored(chatId, (s) => {
-    s.reread = session.reread;
-  });
 }
 
 // Many stream events name a window without saying how full it is. Those are skipped: pairing the last known

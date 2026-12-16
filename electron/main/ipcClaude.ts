@@ -11,7 +11,7 @@ import { completeAt, quickEdit, type QuickEditRequest } from "../quickEdit";
 import { addMarketplace, installPlugin, listMarketplaces, listPlugins, pluginCommands, pluginDetails, removeMarketplace, setPluginEnabled, signInPlugin, uninstallPlugin, updateMarketplace, updatePlugin } from "../plugins";
 import { apiModelFor, claudeCodeOff, parseDirectModel } from "../providers";
 import { chooseLearned } from "../modelLearn";
-import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, stopClaude, stopSubagent } from "../claude";
+import { answerApproval, changeBase, changedFiles, chatState, findClaudeCli, forgetSession, guidingRun, keepChanges, liveEngine, runningChats, listModels, probeClaude, revertChanges, runClaude, send, sessionFor, stopClaude, stopSubagent } from "../claude";
 import { deleteChat, patchChat, searchMessages } from "../library";
 import { releaseGpu } from "../gpuLedger";
 import { ensureClaudeBinary } from "../claudeBinary";
@@ -189,9 +189,10 @@ export function registerClaudeIpc() {
   ipcMain.handle("team:get", () => teamView());
   ipcMain.handle("team:plan", (_e, chatId: string, text: string) => setPlan(String(chatId ?? ""), String(text ?? "")));
   // The window asks which repos (project ids) the manager may delegate to; none means this repo only.
-  ipcMain.handle("team:manager", (_e, chatId: string, on: boolean, repos?: string[]) =>
-    setManager(String(chatId ?? ""), Boolean(on), Array.isArray(repos) ? [...new Set(repos.map(String))] : []),
-  );
+  ipcMain.handle("team:manager", (_e, chatId: string, on: boolean, repos?: string[]) => {
+    sessionFor(String(chatId ?? "")).setup = undefined; // manager instructions reach only a fresh session
+    return setManager(String(chatId ?? ""), Boolean(on), Array.isArray(repos) ? [...new Set(repos.map(String))] : []);
+  });
 
   ipcMain.handle("claude:models", () => listModels());
   ipcMain.handle("edit:quick", (_e, req: QuickEditRequest) => quickEdit(req));

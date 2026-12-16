@@ -67,11 +67,19 @@ export function autoStep(
 // Claude Code's prompt cache lasts about an hour. Resuming an interrupted run after that resends its history.
 export const RESUME_TTL_MS = 45 * 60_000;
 
-// A follow-up never resumes the paid session and never resends the transcript. The local model
-// carries a short summary, or the short brief when it cannot. A run with no history — a review
-// round, or resuming an interrupted run — keeps its session.
-export function shouldHandOff(historyMessages: number): boolean {
-  return historyMessages > 0;
+// Past this size, re-sending the session on every call soon costs more than starting fresh (about 60k tokens).
+const RESUME_MAX_TOKENS = 120_000;
+
+// A follow-up resumes its session only while that is cheap: warm cache, same model and prompt, small context.
+// Otherwise a short summary carries the chat. A run with no history (a review round, or resuming an
+// interrupted run) keeps its session.
+export function shouldHandOff(
+  historyMessages: number,
+  session?: { context?: number; idleMs?: number; sameSetup: boolean },
+): boolean {
+  if (!historyMessages) return false;
+  if (!session?.sameSetup || !session.context || session.idleMs === undefined) return true;
+  return session.idleMs > RESUME_TTL_MS || session.context > RESUME_MAX_TOKENS;
 }
 
 // Rate limits and quota errors last a while; anything else gets a short rest.

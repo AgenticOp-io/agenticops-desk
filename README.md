@@ -15,7 +15,7 @@ Each chat runs on one of two engines, picked in the composer's model menu:
 
 **AIs checking each other:** with a **Second opinion** model set, a model from another provider reviews every change against your request, and its notes appear in the chat once the run is done.
 
-**Cheaper follow-ups:** every follow-up continues from a short summary written by a local model, the last two replies word for word, and work already verified in the chat. The earlier transcript is not sent again. **Set up local model** under **Settings → AI models → Summaries**, or the box in the Windows setup, downloads a small llama.cpp server and a free 7B coding model (about 4.5 GB, no Ollama install). A chat left idle past its cache lifetime warns you that continuing costs more.
+**Cheaper follow-ups:** a quick follow-up continues the same session from its cache. A later one continues from a short summary written by a local model, the last two replies word for word, and work already verified in the chat. The earlier transcript is not sent again. **Set up local model** under **Settings → AI models → Summaries**, or the box in the Windows setup, downloads a small llama.cpp server and a free 7B coding model (about 4.5 GB, no Ollama install). A chat left idle past its cache lifetime warns you that continuing costs more.
 
 **Manager chats:** right-click a chat → **Make manager**, and it can start worker chats, each in its own git worktree, and collect their results. Set how many run at once under **Settings → AI models → Manager chats**. Workers can be moved to cheaper or stronger models as the work needs.
 
@@ -51,7 +51,7 @@ Each chat runs on one of two engines, picked in the composer's model menu:
 
 **Private beta, in daily use.** Built and used daily on Windows. macOS and Linux builds ship with every release; they get full installers but not code patches.
 
-- **Chats:** a follow-up continues from a short local summary instead of resending the session. A message sent while a run is still going joins that run. A run cut off by quitting resumes on the next launch if it is still recent.
+- **Chats:** a quick follow-up continues the session; a later one continues from a short local summary. A message sent while a run is still going joins that run. A run cut off by quitting resumes on the next launch if it is still recent.
 - **Permissions:** the first action in a folder asks once. After that, edits, tests, git and network commands run without a prompt. Disk format, administrator commands and shutdown still ask. Questions and plans always ask.
 - **Memory:** a global index under `%APPDATA%\AgenticOps Desk\memory` and the project's Claude Code memory folder go into every run.
 - **Imports:** chats and projects from the editor you used before show up in the sidebar and can be handed to the agent with **Catch up**.

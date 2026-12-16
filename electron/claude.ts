@@ -10,9 +10,8 @@ import { capsulesBrief, ensureSummary, forgetCapsules, recordCapsule, refreshSum
 import { paidPacket } from "./gather";
 import { readerContext } from "./memoryReader";
 import { imagesToText } from "./imageVision";
-import { generateLocally } from "./localModel";
 import { noteLearned } from "./modelLearn";
-import { cliPromptEnv, GUIDE_PRIORITY, commandDetachedForGui, COMPACT_REREAD, contextTokens, modelTier, gateCommand, gateExit, RESUME_TTL_MS, shouldHandOff, shrinkGatherResult, turnIsOver } from "./pureFeatures";
+import { cliPromptEnv, GUIDE_PRIORITY, commandDetachedForGui, AUTO_COMPACT_TOKENS, contextTokens, modelTier, gateCommand, gateExit, RESUME_TTL_MS, shouldHandOff, shrinkGatherResult, turnIsOver } from "./pureFeatures";
 import { fiveHourWindow } from "./usageLog";
 import { ordersPrompt, protectedBy, runChecks, runOrders } from "./orders";
 import { secondOpinion } from "./review";
@@ -49,7 +48,6 @@ export { realStorePwsh } from "./claude/runEnv";
 
 
 
-const frozenMemory = new Map<string, ReturnType<typeof prepareMemory>>();
 let shuttingDown = false;
 import { termLive, termResult, termStart, teeCommand } from "./pure/termRuns";
 
@@ -132,9 +130,6 @@ function announceTool(
     (session.toolNames ??= new Map()).set(id, name);
   }
   const activity = describeTool(name, input);
-  const trace = (session.trace ??= []);
-  trace.push(activity.text);
-  if (trace.length > 40) trace.shift();
   if (session.block) session.block.label = activity.text;
   session.lastWasText = false;
   sendPhase(win, chatId, session, activity.phase, activity.text, true);
@@ -350,6 +345,7 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
       const result = typeof msg.result === "string" ? msg.result : "";
       const err = typeof msg.is_error === "boolean" && msg.is_error;
       if (result && !err) session.finalText = result;
+      if (err) session.lastTurnAt = undefined; // same as a failed run: the next message starts fresh
       // The result repeats the final assistant text; only show it if nothing streamed.
       if (result && !err && !session.sawText) send(win, { kind: "line", text: result, sessionId, chatId, running: true });
       if (err && result) send(win, { kind: "error", text: result, sessionId, chatId, running: true });
@@ -359,7 +355,7 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
       }
       const usage = runUsage(msg, session);
       if (usage) send(win, { kind: "usage", usage, chatId, running: true });
-      logRunUsage(msg, session, chatId);
+      logRunUsage(msg, session);
       return;
     }
     if (type === "rate_limit_event") {
@@ -605,26 +601,6 @@ export function resumePendingRun(win: BrowserWindow | null, chatId: string) {
 
 
 
-async function continuationPacket(session: Session, request: string): Promise<string> {
-  const files = [...session.changes.values()].map((c) => c.path).slice(0, 40);
-  const steps = (session.trace ?? []).slice(-20).join("\n");
-  const said = (session.finalText ?? "").replace(/\s+/g, " ").slice(0, 1_200);
-  const local = await generateLocally(
-    `Summarize this coding run so a fresh agent can continue it without the tool log. Under 150 words. Keep file paths, decisions, errors, and what is left.\n\nRequest:\n${request.slice(0, 1_200)}\n\nSteps:\n${steps || "(none)"}\n\nFiles changed:\n${files.join("\n") || "(none)"}\n\nReply so far:\n${said || "(none)"}`,
-    250,
-    12_000,
-  );
-  return [
-    "This run was compacted so the earlier tool output is not sent again. Continue the same task. Open a file only to change it.",
-    `Request:\n${request.slice(0, 1_500)}`,
-    files.length ? `Files already changed:\n${files.join("\n")}` : "",
-    steps ? `Steps already taken:\n${steps}` : "",
-    local ? `Where the work stands:\n${local}` : said ? `Reply so far:\n${said}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-}
-
 type RunOptions = {
   win: BrowserWindow | null;
   chatId: string;
@@ -693,23 +669,27 @@ export function runClaude(opts: RunOptions) {
     session.claudeSession = undefined;
     session.lastContext = undefined;
     session.lastTurnAt = undefined;
-    session.reread = undefined;
   }
-  // A follow-up carries a short summary. Resuming would send the earlier tokens again.
-  const handOff = shouldHandOff(opts.history?.length ?? 0);
+  // A quick follow-up continues a small session whose cache is warm. Any other carries a short summary instead.
+  const setup = `${opts.model || "sonnet"}|${protecting()}`;
+  const handOff = shouldHandOff(
+    opts.history?.length ?? 0,
+    session.claudeSession
+      ? { context: session.lastContext, idleMs: session.lastTurnAt && Date.now() - session.lastTurnAt, sameSetup: session.setup === setup }
+      : undefined,
+  );
+  session.setup = setup;
   if (handOff && session.claudeSession) {
     noteHandOff(opts.win, chatId);
     session.claudeSession = undefined;
     session.lastContext = undefined;
     session.lastTurnAt = undefined;
-    session.reread = undefined;
   }
   // A message with no earlier turns continues the session it already has.
   const resuming = Boolean(session.claudeSession);
   const idleMin = session.lastTurnAt ? Math.round((Date.now() - session.lastTurnAt) / 60000) : -1;
   console.log(`[resume] chat=${chatId} handOff=${handOff} resuming=${resuming} idleMin=${idleMin} cold=${resuming && idleMin * 60000 > RESUME_TTL_MS}`);
   if (resuming && session.lastTurnAt && Date.now() - session.lastTurnAt > RESUME_TTL_MS) {
-    frozenMemory.delete(`${chatId}\0${opts.workspace}`); // cache is cold anyway, so pick up new memories now
     send(opts.win, {
       kind: "note",
       chatId,
@@ -740,7 +720,6 @@ session.finalText = "";
   const mode = chosenPermissionMode(opts.permissionMode);
   if (!resuming) {
     session.claudeSession = undefined;
-    session.reread = 0;
   }
   const bash = gitBashPath();
   const pwsh = realStorePwsh();
@@ -752,7 +731,6 @@ session.finalText = "";
       delete s.claudeSession;
       delete s.lastContext;
       delete s.lastTurnAt;
-      delete s.reread;
     }
     s.pending = { prompt: opts.prompt, permissionMode: mode, model: opts.model, startedAt: Date.now(), started: false };
   });
@@ -794,12 +772,9 @@ session.finalText = "";
     let q: Query | undefined;
     try {
       // Inside the try: if these throw, the run still ends with an error and done instead of sticking as "running".
-      // Frozen per chat: a changed memory index would rewrite the cached prompt prefix on every resume.
-      const frozenKey = `${chatId}\0${cwd}`;
       await loadGitIdentity();
       Object.assign(env, gitIdentityEnv(), await accountEnv());
-      const memory = frozenMemory.get(frozenKey) ?? prepareMemory(cwd);
-      frozenMemory.set(frozenKey, memory);
+      const memory = prepareMemory(cwd);
       const orders = runOrders(cwd);
       const standing = ordersPrompt(orders);
       send(opts.win, {
@@ -846,25 +821,24 @@ session.finalText = "";
       const { runBudgetUsd } = await loadSettings();
       const extra = await mergedToolServers(chatId, abort.signal, cwd);
       if (session.abort !== abort) return;
-      let turnStream = stream;
-      let resumeId = resuming ? session.claudeSession : undefined;
-      for (let compact = 0; compact < 2 && session.abort === abort; compact++) {
       q = query({
-    prompt: turnStream,
+    prompt: stream,
     options: {
       cwd,
       ...(opts.model ? { model: opts.model, ...(modelTier(opts.model) < 2 ? { effort: "low" as const } : {}) } : { model: "sonnet", effort: "low" as const }),
       ...(runBudgetUsd > 0 ? { maxBudgetUsd: runBudgetUsd } : {}),
       pathToClaudeCodeExecutable: exe,
       abortController: abort,
-      resume: resumeId,
+      resume: resuming ? session.claudeSession : undefined,
       permissionMode: mode,
       permissionPrompts: "host",
       // Commits and PRs are the user's (login-desktop), so no agent co-author line.
-      settings: { attribution: { commit: "", pr: "" } },
+      // The engine compacts in place, so background agents keep running.
+      settings: { attribution: { commit: "", pr: "" }, autoCompactWindow: AUTO_COMPACT_TOKENS },
       includePartialMessages: true,
       forwardSubagentText: true,
-      systemPrompt: { type: "preset", preset: "claude_code", append: privateAppend([memory.append, standing, extra?.prompt].filter(Boolean).join("\n\n")), snapshot: false },
+      // Recorded once per session: a prompt rebuilt on resume (git status, memory) would miss the cache.
+      systemPrompt: { type: "preset", preset: "claude_code", append: privateAppend([memory.append, standing, extra?.prompt].filter(Boolean).join("\n\n")), snapshot: true },
       ...(memory.directories.length ? { additionalDirectories: memory.directories } : {}),
       tools: { type: "preset", preset: "claude_code" },
       ...(skipStorePwsh ? { disallowedTools: ["PowerShell"] } : {}),
@@ -1077,53 +1051,15 @@ session.finalText = "";
           })
           .catch(() => {});
       }
-      let grew = false;
       let streamed = 0;
-      try {
-        for await (const msg of q) {
-          if (session.query !== q) return;
-          // The message is already an object. Copying it to text and back on every chunk pinned the
-          // window once a tool argument got large. Yield often enough that the window can still paint.
-          parseStreamLine(msg, opts.win, chatId, session);
-          if ((++streamed & 7) === 0) await new Promise((resolve) => setImmediate(resolve));
-          if ((session.reread ?? 0) >= COMPACT_REREAD && compact === 0 && !session.stopping) {
-            grew = true;
-            try {
-              q.close();
-            } catch {
-              /* already closed */
-            }
-            if (session.child) killTree(session.child);
-            session.child = null;
-            break;
-          }
-          // Keep the inbox open while background agents run, so a message then guides this run instead of stopping them.
-          if (turnIsOver(msg, session.backgroundTasks ?? 0)) session.inbox?.close();
-        }
-      } catch (err) {
-        if (!grew) throw err;
-      }
-      if (!grew) break;
-      send(opts.win, {
-        kind: "note",
-        chatId,
-        running: true,
-        text: "This run was getting large, so it continues from a short packet. The earlier tool output is not sent again.",
-      });
-      session.inbox = undefined;
-      const packet = await continuationPacket(session, opts.prompt);
-      if (session.abort !== abort) return;
-      session.reread = 0;
-      session.loggedUsage = {};
-      session.claudeSession = undefined;
-      resumeId = undefined;
-      const next = openInbox();
-      turnStream = next.stream;
-      session.inbox = next.inbox;
-      next.inbox.push(userTurn(packet));
-      // Guides sent while the packet was being built found no inbox and were held; deliver them now, not after the run.
-      for (const e of session.early ?? []) next.inbox.push(userTurn(guidePrompt(e.prompt), e.images, GUIDE_PRIORITY));
-      session.early = undefined;
+      for await (const msg of q) {
+        if (session.query !== q) return;
+        // The message is already an object. Copying it to text and back on every chunk pinned the
+        // window once a tool argument got large. Yield often enough that the window can still paint.
+        parseStreamLine(msg, opts.win, chatId, session);
+        if ((++streamed & 7) === 0) await new Promise((resolve) => setImmediate(resolve));
+        // Keep the inbox open while background agents run, so a message then guides this run instead of stopping them.
+        if (turnIsOver(msg, session.backgroundTasks ?? 0)) session.inbox?.close();
       }
     } catch (err) {
       // A newer run owns the session now (or this one was stopped): its state is not ours to touch.
@@ -1133,12 +1069,10 @@ session.finalText = "";
         session.claudeSession = undefined;
         session.lastContext = undefined;
         session.lastTurnAt = undefined;
-        session.reread = undefined;
         patchStored(chatId, (s) => {
           delete s.claudeSession;
           delete s.lastContext;
           delete s.lastTurnAt;
-          delete s.reread;
         });
         failed = "The previous agent session no longer exists. Send again to start a new one.";
       } else if (!session.stopping && !shuttingDown) {
@@ -1152,7 +1086,6 @@ session.finalText = "";
       // must start a new run, not be "steered" into this dead one.
       // Only while this run still owns the session; a newer run's inbox must stay open.
       if (session.abort === abort) {
-        if (session.inbox && session.inbox !== inbox) session.inbox.close();
         session.inbox = undefined;
       }
       inbox.close();
@@ -1197,6 +1130,7 @@ session.finalText = "";
       pruneChanges(session);
       sendChanges(opts.win, chatId, session);
       if (failed) {
+        session.lastTurnAt = undefined; // the next message starts fresh, not in a session that may fail again
         send(opts.win, { kind: "error", text: failed, chatId, running: false });
       }
       patchStored(chatId, (s) => delete s.pending);

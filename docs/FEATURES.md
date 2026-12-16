@@ -117,7 +117,7 @@ The list has three sections, top to bottom:
 
 ### How a follow-up works
 
-A follow-up does **not** resume the old session or resend the transcript. That keeps long chats cheap. Instead, the next message carries:
+A quick follow-up continues the same session, so the agent still has the files it read. That happens when the last reply was under 45 minutes ago, the chat is still small (up to about 120,000 tokens) and the model is the same. Any other follow-up starts fresh, which is cheaper by then, and carries:
 
 1. **A short summary** of the chat, written on this computer by a local model after each run.
 2. **The last two replies, word for word**, and any older markdown tables, so a table or plan you were just given is never lost to the summary.
@@ -130,12 +130,12 @@ If the local model is off or the summary isn't ready, the message carries a shor
 
 ### Keeping costs down
 
-- **Long output is shortened** before the paid model sees it: a long file read, search or command result keeps its head and tail. A run that re-reads about 1.5 million tokens of its own tool output stops and continues from a short packet, with a note.
+- **Long output is shortened** before the paid model sees it: a long file read, search or command result keeps its head and tail. A run whose context passes about 350,000 tokens is condensed in place, so its helpers keep running.
 - **Each chat starts on Sonnet.** A local model reads the chat's record and the new message and can step it up to Opus. It never takes the chat unless you pick it in the menu. Sending the same request again, or switching the menu to a heavier model, moves the chat up; several accepted messages move it back down. Auto tries the signed-in agent first and uses a local model only when the others are unavailable.
 - **Images are described on this computer** and the image itself isn't sent when that works.
 - **A second opinion** uses the local model unless you pick another.
-- **Memory is fixed for the length of a chat's cache.** A memory written mid-chat reaches that chat's next run only after the cache has expired, so it doesn't invalidate the cached start of the conversation every turn.
-- **Follow-ups don't resend the session.** A new message in a chat never resumes the old session or resends its transcript: it continues from a short summary of the conversation (from the local model, or a brief when that isn't available).
+- **Memory is fixed for the length of a chat's cache.** A memory written mid-chat reaches that chat only when it next starts fresh, so it doesn't invalidate the cached start of the conversation every turn.
+- **Follow-ups pick the cheaper way.** A quick one continues the session from its cache. A late one, or one in a large chat, continues from a short summary of the conversation (from the local model, or a brief when that isn't available).
 - **Interrupted runs.** A message sent while a run is going joins that run. A run cut off by quitting resumes its session if it is still recent (under about 45 minutes); after that it asks you to send again, and that message continues from the summary.
 
 ### Local model

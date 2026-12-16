@@ -126,11 +126,17 @@ test("deepseek drops stored reasoning before the next command", async () => {
   assert.equal(messages[1].content, "hi");
 });
 
-test("a follow-up hands off and a run with no history keeps its session", async () => {
+test("a follow-up resumes only a warm, small session on the same model", async () => {
   const { shouldHandOff } = await import("./pureFeatures.ts");
   assert.equal(shouldHandOff(0), false);
   assert.equal(shouldHandOff(1), true);
   assert.equal(shouldHandOff(4), true);
+  const warm = { context: 90_000, idleMs: 5 * 60_000, sameSetup: true };
+  assert.equal(shouldHandOff(4, warm), false);
+  assert.equal(shouldHandOff(4, { ...warm, context: 130_000 }), true);
+  assert.equal(shouldHandOff(4, { ...warm, idleMs: 50 * 60_000 }), true);
+  assert.equal(shouldHandOff(4, { ...warm, sameSetup: false }), true);
+  assert.equal(shouldHandOff(4, { ...warm, idleMs: undefined }), true); // the last run failed
 });
 
 test("the worker gate stops at the Settings line until lifted, and never on an unknown window", async () => {

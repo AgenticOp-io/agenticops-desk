@@ -142,8 +142,8 @@ export type Session = {
   lastContext?: number;
   // When that turn happened, so a later message can tell a warm session from a cold one.
   lastTurnAt?: number;
-  // Cache-read tokens this CLI session has already re-sent. The next message hands off past the budget.
-  reread?: number;
+  // Model and Privacy Mode of the last run. Each model has its own cache, and a resumed session keeps its old prompt.
+  setup?: string;
   // Last context window and model, so a plan-limit event can refresh the meter without a new run total.
   contextWindow?: number;
   // Dollars this run has reported, for the per-chat model lesson.
@@ -161,8 +161,6 @@ export type Session = {
   passedGates?: string[];
   failedGates?: Record<string, string>;
   finalText?: string;
-  // Short names of tools this run already used, so a compact can continue without the tool log.
-  trace?: string[];
 };
 
 // What survives a restart: the CLI session to resume, and any run that was cut off mid-flight.
@@ -173,7 +171,6 @@ export type StoredSession = {
   // hands off a full or cold session instead of resuming it.
   lastContext?: number;
   lastTurnAt?: number;
-  reread?: number;
   pending?: { prompt: string; permissionMode?: string; model?: string; startedAt: number; started: boolean };
 };
 

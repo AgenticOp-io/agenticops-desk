@@ -84,7 +84,6 @@ export function sessionFor(chatId: string): Session {
       workspace: stored?.workspace,
       lastContext: typeof stored?.lastContext === "number" ? stored.lastContext : undefined,
       lastTurnAt: typeof stored?.lastTurnAt === "number" ? stored.lastTurnAt : undefined,
-      reread: typeof stored?.reread === "number" ? stored.reread : undefined,
       approvals: new Map(),
       decisions: new Map(),
       changes: new Map(),
@@ -113,12 +112,10 @@ export function clearClaudeSession(chatId: string, session: Session) {
   session.claudeSession = undefined;
   session.lastContext = undefined;
   session.lastTurnAt = undefined;
-  session.reread = undefined;
   patchStored(chatId, (s) => {
     delete s.claudeSession;
     delete s.lastContext;
     delete s.lastTurnAt;
-    delete s.reread;
     delete s.pending;
   });
 }

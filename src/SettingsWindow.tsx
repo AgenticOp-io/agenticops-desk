@@ -340,8 +340,8 @@ export function SettingsWindow({ look, popped, settingsSection, setSettingsSecti
                 <div className="settings-label">Summaries</div>
                 <label className="settings-row">
                   <span>
-                    After each run, a local model updates a short summary of the chat. Every follow-up sends that summary, not the earlier
-                    transcript. Pick a model here only if you want a different one. The local model costs nothing.
+                    After each run, a local model updates a short summary of the chat. A follow-up that starts fresh sends that summary, not the
+                    earlier transcript. Pick a model here only if you want a different one. The local model costs nothing.
                   </span>
                   <select value={prefs.summarizer} onChange={(e) => patchPrefs({ summarizer: e.target.value })}>
                     <option value="">Local model</option>
