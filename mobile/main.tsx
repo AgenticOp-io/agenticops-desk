@@ -16,7 +16,9 @@ import { chatStatus, groupDesks, sortStarred, STALE_MS, type Desk, type StatusFi
 import { credential, runAgent, type AgentMsg } from "./agent";
 import { CloudJobs, hasCloud, startCloudJob } from "./cloud";
 import {
+  checkForApp,
   CLIENT_ID,
+  type AppUpdate,
   parsePairCode,
   signInWithPairCode,
   type PairCode,
@@ -158,7 +160,7 @@ function SignIn({ done, cancel }: { done: () => void; cancel?: () => void }) {
       setScan(false);
       const p = parsePairCode(text);
       if (p) setPair(p);
-      else setErr("That isn't a desk pairing code.");
+      else setErr(text.startsWith("otpauth:") ? "That is the desk's authenticator setup code. Scan it with your authenticator app, type its 6 digits on the desk, then scan the pairing code that appears." : "That isn't a desk pairing code.");
     },
     [],
   );
@@ -184,8 +186,8 @@ function SignIn({ done, cancel }: { done: () => void; cancel?: () => void }) {
         <>
           <p>Enter the 8 digits shown beside the code on your desk:</p>
           <input inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
-          <p>Then the 6-digit code from your authenticator app (the same one you typed on the desk):</p>
-          <input inputMode="numeric" autoComplete="off" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/D/g, ""))} />
+          <p>Then the 6-digit code from your authenticator app (the one you typed on the desk, even if it shows a newer one now):</p>
+          <input inputMode="numeric" autoComplete="off" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))} />
           <button className="m-primary" disabled={pin.length !== 8 || otp.length !== 6} onClick={unlock}>
             Sign in
           </button>
@@ -376,7 +378,35 @@ function SendView({ projects, send }: { projects: Project[]; send: (repo: string
   );
 }
 
-function SettingsView({ projects, onSignOut, onPair }: { projects: Record<string, Project>; onSignOut: () => void; onPair: () => void }) {
+// Like the desk: look for a new release at most every 6 hours, when the app comes on screen (Android cuts a hidden app's network). Only Android reports a version; an iPhone app can't update itself.
+function useAppUpdate(signedIn: boolean) {
+  const [version, setVersion] = useState("");
+  const [update, setUpdate] = useState<AppUpdate | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const checkedAt = useRef(0);
+  useEffect(() => void (native && DeskWatch.status().then((s) => setVersion(s.version ?? ""), nothing)), []);
+  const check = useCallback(() => {
+    setNote("Checking…");
+    return checkForApp(version).then((u) => ((checkedAt.current = Date.now()), setUpdate(u), setNote(u ? "" : "You're on the latest release.")), (e: Error) => setNote(e.message));
+  }, [version]);
+  useEffect(() => {
+    if (!signedIn || !version) return;
+    const shown = () => void (document.visibilityState === "visible" && Date.now() - checkedAt.current > 6 * 3600_000 && check());
+    shown();
+    document.addEventListener("visibilitychange", shown);
+    return () => document.removeEventListener("visibilitychange", shown);
+  }, [signedIn, version, check]);
+  const install = () => {
+    if (!update) return;
+    setBusy(true);
+    setNote(`Downloading ${update.tag}…`);
+    DeskWatch.update({ url: update.url, token: session.token() }).then(() => setNote(""), (e: Error) => setNote(e.message)).finally(() => setBusy(false));
+  };
+  return { version, update, note, busy, check, install };
+}
+
+function SettingsView({ projects, onSignOut, onPair, app }: { projects: Record<string, Project>; onSignOut: () => void; onPair: () => void; app: ReturnType<typeof useAppUpdate> }) {
   const [, setSaved] = useState(false); // redraws after the browser's permission prompt
   const [notify, setNotify] = useState(false);
   useEffect(() => void (native && DeskWatch.status().then((s) => setNotify(s.enabled), () => {})), []);
@@ -413,7 +443,9 @@ function SettingsView({ projects, onSignOut, onPair }: { projects: Record<string
       {desks.size === 0 && <p className="m-muted">No desk has run a job yet.</p>}
       {[...desks].map(([h, at]) => <p key={h} className="m-muted">{h} · last seen {when(at)}</p>)}
       <h2>About</h2>
-      <p className="m-muted">AgenticOps Remote. Saved-login prompts must be answered at the desk.</p>
+      <p className="m-muted">AgenticOps Remote{app.version && ` ${app.version}`}. Saved-login prompts must be answered at the desk.</p>
+      {app.version && !app.update && <button className="ghost" onClick={() => void app.check()}>Check for updates</button>}
+      {app.note && !app.update && <p className="m-muted" role="status">{app.note}</p>}
     </main>
   );
 }
@@ -461,7 +493,7 @@ function ApprovalCards({ list, title, act }: { list: Array<{ project: Project; a
   return <>{list.map(({ project, a }) => <ApprovalCard key={a.request} project={project} a={a} title={title(a.chat, project)} act={act} />)}</>;
 }
 
-// Every desk's status file (the status/<computer> branches), polled every 10 s while the app is visible; ETags make an unchanged poll a 304.
+// Every desk's status file (the status/<computer> branches), polled every 10 s while the app is visible.
 function useStatuses() {
   const [files, setFiles] = useState<StatusFile[] | null>(null);
   const [err, setErr] = useState("");
@@ -646,6 +678,7 @@ function App() {
   const [tab, setTab] = useState<Tab>("chats");
   const [pairing, setPairing] = useState(false);
   const screen = stack[stack.length - 1];
+  const app = useAppUpdate(signedIn);
 
   // The Android back button walks the WebView's history, so each screen is a history entry.
   const go = (s: Screen) => {
@@ -771,10 +804,16 @@ function App() {
     <div className="m-screen">
       <Header title={{ chats: "Chats", inbox: "Inbox", send: "Send work", settings: "Settings" }[tab]}>{reload}</Header>
       {errorLine}
+      {app.update && (
+        <div className="m-controls" role="status">
+          <span className="m-update">{app.note || `Update ${app.update.tag} is ready`}</span>
+          <button className="m-primary" disabled={app.busy} onClick={app.install}>Update</button>
+        </div>
+      )}
       {tab === "chats" && <ChatsView open={openAgent} newChat={() => setTab("send")} />}
       {tab === "inbox" && <InboxView projects={projects} pending={pending.filter((p) => !p.chat)} open={(repo, chatId) => go({ kind: "chat", repo, chatId })} act={act} />}
       {tab === "send" && <SendView projects={list} send={send} />}
-      {tab === "settings" && <SettingsView projects={projects} onSignOut={signOut} onPair={() => setPairing(true)} />}
+      {tab === "settings" && <SettingsView projects={projects} onSignOut={signOut} onPair={() => setPairing(true)} app={app} />}
       <nav className="m-tabs">
         {(["chats", "inbox", "send", "settings"] as Tab[]).map((t) => (
           <button key={t} className={t === tab ? "on" : ""} onClick={() => setTab(t)}>

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openPairCode, parsePairCode, sealForDesk } from "./github.ts";
+import { newestApk, openPairCode, parsePairCode, sealForDesk } from "./github.ts";
 import { openPhoneEnvelope, sealPairing } from "../electron/pureFeatures.ts";
 import { randomBytes } from "node:crypto";
 
@@ -32,4 +32,12 @@ test("desk-sealed pairing QR opens only with the right code", async () => {
   const withSetup = parsePairCode(sealPairing("u", "1", token, "12345678", [], setup))!;
   const [t, repos, conf] = (await openPairCode(withSetup, "12345678")).split("\n");
   assert.deepEqual([t, repos, JSON.parse(conf)], [token, "", setup]);
+});
+
+test("the phone offers only a newer published release that has its APK", () => {
+  const rel = (tag: string, apk = true, draft = false) => ({ tag_name: tag, draft, assets: apk ? [{ name: `AgenticOps-Remote-${tag}.apk`, url: tag }] : [] });
+  const list = [rel("v0.1.100", false), rel("v0.1.101", true, true), rel("v0.1.98"), rel("v0.1.99"), rel("v0.1.97")];
+  assert.deepEqual(newestApk(list, "0.1.97-5"), { tag: "v0.1.99", url: "v0.1.99" });
+  assert.equal(newestApk(list, "0.1.99"), null);
+  assert.equal(newestApk([rel("v0.1.97")], "0.1.97-5"), null);
 });

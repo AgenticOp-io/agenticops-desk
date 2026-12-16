@@ -1,5 +1,6 @@
 import type { TranscriptMsg } from "../src/transcript";
 import { secret } from "./secrets.ts"; // .ts so node's test runner can load it (mobile/github.test.ts)
+import { isNewerVersion, isReleaseTag } from "../electron/pure/update.ts";
 import { DESK_SYNC, deskSyncProjects, deskSyncRepoOf, mergeRepos, parseStatus, scopeToProject, type StatusFile, type Store } from "./status.ts";
 
 // The phone's only link to the desk: GitHub. Sign-in is GitHub's device flow (the user approves on github.com; no token is
@@ -83,7 +84,7 @@ export async function openPairCode(p: PairCode, pin: string): Promise<string> {
   try {
     return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(p.iv) }, key, unb64(p.ct)));
   } catch {
-    throw new Error("Wrong code. Check the 8 digits on the desk and the authenticator code.");
+    throw new Error("Wrong code. Use the 8 digits on the desk, then the authenticator code you typed on the desk, even if your authenticator shows a newer one.");
   }
 }
 
@@ -112,6 +113,23 @@ export async function api(path: string, init: RequestInit = {}, accept = "applic
     throw new Error("GitHub signed this phone out. Sign in again.");
   }
   return res;
+}
+
+// The newest published release with an APK that is newer than this app. A release still uploading has no APK yet: skipped.
+export type Release = { tag_name: string; draft?: boolean; assets: Array<{ name: string; url: string }> };
+export type AppUpdate = { tag: string; url: string };
+export function newestApk(releases: Release[], current: string): AppUpdate | null {
+  let best: AppUpdate | null = null;
+  for (const r of releases) {
+    const apk = r.assets.find((a) => a.name === `AgenticOps-Remote-${r.tag_name}.apk`);
+    if (!r.draft && apk && isReleaseTag(r.tag_name) && isNewerVersion(r.tag_name, best?.tag ?? current)) best = { tag: r.tag_name, url: apk.url };
+  }
+  return best;
+}
+export async function checkForApp(current: string): Promise<AppUpdate | null> {
+  const res = await api("/repos/AgenticOp-io/agenticops-desk/releases?per_page=20");
+  if (!res.ok) throw new Error(`GitHub said ${res.status} checking for updates`);
+  return newestApk((await res.json()) as Release[], current);
 }
 
 // Every repository the account can reach that has a desk-chats branch, with that branch's head (unchanged head = nothing new).
@@ -333,26 +351,20 @@ export async function syncRepo(): Promise<string> {
 }
 
 // Each desk force-pushes status/<computer> to the account's private desk-sync repo (pushStatus in electron/deskSync.ts).
-// ETags make an unchanged poll a cheap 304: one for the branch list, one per status.json.
-const etags = new Map<string, { tag: string; body: string }>();
-async function cached(path: string, accept?: string): Promise<string | null> {
-  const old = etags.get(path);
-  const res = await api(path, old ? { headers: { "If-None-Match": old.tag } } : {}, accept);
-  if (res.status === 304 && old) return old.body;
+// No If-None-Match here: Android's WebView can't carry a 304 through CapacitorHttp, so the fetch fails ("Failed to fetch").
+async function readStatus(path: string, accept?: string): Promise<string | null> {
+  const res = await api(path, {}, accept);
   if (res.status === 404 || res.status === 409) return null; // no desk-sync repo, or still empty
   if (!res.ok) throw new Error(`GitHub said ${res.status} reading desk status`);
-  const body = await res.text();
-  const tag = res.headers.get("etag");
-  if (tag) etags.set(path, { tag, body });
-  return body;
+  return res.text();
 }
 
 export async function loadStatuses(): Promise<StatusFile[]> {
   const repo = await syncRepo();
-  const refs = await cached(`/repos/${repo}/git/matching-refs/heads/status/`);
+  const refs = await readStatus(`/repos/${repo}/git/matching-refs/heads/status/`);
   if (!refs) return [];
   const names = (JSON.parse(refs) as Array<{ ref: string }>).map((r) => r.ref.slice("refs/heads/".length));
-  const files = await Promise.all(names.map((n) => cached(`/repos/${repo}/contents/status.json?ref=${encodeURIComponent(n)}`, "application/vnd.github.raw+json")));
+  const files = await Promise.all(names.map((n) => readStatus(`/repos/${repo}/contents/status.json?ref=${encodeURIComponent(n)}`, "application/vnd.github.raw+json")));
   return files.flatMap((t) => (t ? parseStatus(t) ?? [] : []));
 }
 

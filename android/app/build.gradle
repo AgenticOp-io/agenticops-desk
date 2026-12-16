@@ -8,7 +8,8 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 // The phone app carries the desk's version, and the APK is named after the product, not "app-debug".
-def deskVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+// A local build passes its patch number: -PdeskVersion=0.1.97-5 (scripts/install-android.ps1).
+def deskVersion = findProperty('deskVersion') ?: new groovy.json.JsonSlurper().parse(file('../../package.json')).version
 def (vMajor, vMinor, vPatch) = deskVersion.tokenize('.-').take(3)*.toInteger()
 base { archivesName = "AgenticOps-Remote-${deskVersion}" }
 

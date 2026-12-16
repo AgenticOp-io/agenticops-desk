@@ -221,20 +221,21 @@ ${c.stack ?? ""}`}</pre>
       </div>
       {pair?.enroll && (
         <>
-          <p className="settings-hint">First time: scan this with an authenticator app (or add the text by hand). It is shown only until you confirm a code below.</p>
+          <p className="settings-hint">Step 1, first time only: this is not the pairing code. Scan it with an authenticator app such as Google Authenticator (or add the text by hand), not with the phone app. Step 2: type the 6 digits it shows below to get the pairing code.</p>
           <img src={pair.enroll.image} alt="Authenticator setup" width={160} height={160} style={{ background: "#fff" }} />
           <code>{pair.enroll.text}</code>
         </>
       )}
       {pair?.needTotp && (
         <div className="provider-line">
-          <input value={totp} onChange={(e) => setTotp(e.target.value.replace(/D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="off" aria-label="Authenticator code" placeholder="6-digit authenticator code" />
+          <input value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="off" aria-label="Authenticator code" placeholder="6-digit authenticator code" />
           <button type="button" className="btn" disabled={totp.length !== 6} onClick={() => window.desk.phonePairQr(totp).then((r) => (setTotp(""), setPair(r))).catch(fail)}>
             Show pairing code
           </button>
         </div>
       )}
       {pair?.error && <p className="settings-hint">{pair.error}</p>}
+      {pair?.code && <p className="settings-hint">Scan this with the phone app. It asks for the 8 digits here, then the authenticator code you just typed, even if your authenticator shows a newer one by then.</p>}
       {pair?.code && <div className="settings-label">Code for the phone: {pair.code.replace(/(\d{4})(\d{4})/, "$1 $2")}</div>}
       {pair?.image && <img src={pair.image} alt={`Pairing code for ${pair.login}`} width={240} height={240} style={{ background: "#fff" }} />}
     </>

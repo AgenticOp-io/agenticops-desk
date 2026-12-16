@@ -7,7 +7,9 @@ export const DeskWatch = registerPlugin<{
   stop(): Promise<void>;
   ask(): Promise<void>;
   open(o: { url: string }): Promise<void>;
-  status(): Promise<{ enabled: boolean }>;
+  // version: Android only; the app updates itself there (update opens the system installer on a release APK).
+  status(): Promise<{ enabled: boolean; version?: string }>;
+  update(o: { url: string; token: string }): Promise<void>;
   secretGet(o: { key: string }): Promise<{ value: string }>;
   secretSet(o: { key: string; value: string }): Promise<void>;
   // key: PKCS#8, cert: X.509, both base64 DER: the phone's client certificate for the desk.

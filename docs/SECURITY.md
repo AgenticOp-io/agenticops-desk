@@ -107,7 +107,7 @@ Details in [MOBILE.md](./MOBILE.md).
 - **The phone holds the desk's GitHub CLI token**, with that token's full scope, plus the desk's phone key, Claude API key and cloud login if those were set up. On Android they are sealed with an Android Keystore key; on an iPhone they are in the keychain, for this device only. **Sign out** clears them; revoke the token on GitHub if the phone is lost.
 - **Only a paired phone's messages run.** Each phone message is encrypted and authenticated (AES-256-GCM) under the desk's phone key, which only the desk and the phones scanned from its QR hold, with the file name bound in. Someone else who can push to the repository can't read a message, forge one, edit one, or replay one older than 7 days; the desk also remembers delivered IDs on disk for 7 days. The key sits in `phone-key.json` under the OS credential protection and is never synced. What the desk writes back (chats, job lines, prompts) is not encrypted.
 - **Saved logins and MCP server approvals never go to the phone.** Other prompts, including plans, do, with secrets replaced by `[hidden]`.
-- **The APK is debug-signed**, for sideloading only. The iPhone app is signed only when you give the build your Apple Developer team.
+- **The APK is debug-signed**, for sideloading only. The Android app can download a newer APK from this project's GitHub releases; you confirm each install, and Android refuses one signed with a different key. The iPhone app is signed only when you give the build your Apple Developer team.
 
 ## Folder deletion
 

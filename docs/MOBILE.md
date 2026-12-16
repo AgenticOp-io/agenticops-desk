@@ -282,7 +282,7 @@ While the app is open, it refreshes every 2 minutes when visible, and a chat vie
 - **Inbox:** "Needs you" (prompt cards), "Sent, waiting for the desk", "Running" (with the computer), "Finished" (last 30).
 - **Chat:** a control bar (state pill, current step, and **Stop** while running or waiting, **Resume** otherwise, nothing while the desk is offline), then the chat's **Workers** (open while any is active): each with its state, step, its own Stop/Resume, and tap to open it. Cloud jobs listed as workers have no buttons. Below that, the conversation rendered with the desk's components (the live line shows the status `step`), prompt cards for that chat, and a composer. State comes from the status files (`chatStatus` in `mobile/status.ts`), polled every 10 s; a chat no desk lists any more falls back to its job lines (running, or "idle"). After a Stop or Resume the button reads "Stop sent"/"Resume sent" until the state changes.
 - **Send:** target (Desk, Cloud agents, AI), project, composer, and cloud jobs or the AI chat.
-- **Settings:** what the desk set up and **Scan the desk's code again**; notifications; account and **Sign out**; each desk's computer name and when it last ran a job.
+- **Settings:** what the desk set up and **Scan the desk's code again**; notifications; the app version and **Check for updates** (Android); account and **Sign out**; each desk's computer name and when it last ran a job.
 
 The Android back button walks the WebView history; each screen is one history entry. The header shows the shield logo and "AgenticOps Remote".
 
@@ -311,7 +311,19 @@ That runs `vite build --config mobile/vite.config.ts` (into `dist-mobile/`), `ca
 
 `android/app/build.gradle` reads `version` from `package.json`: `versionName` is that string, and `versionCode` is `major × 1,000,000 + minor × 1,000 + patch` (0.1.75 → 1075). So the phone app and the desk always carry the same version.
 
-Install on a phone with USB debugging: `adb install -r <apk>`.
+Install a local build on a phone with wireless (or USB) debugging on:
+
+```powershell
+pwsh scripts/install-android.ps1 -Version 0.1.97-5
+```
+
+It builds, installs over the app already there (the sign-in stays) and starts it. `-Version` is the same number as the desk's local patch; without it the APK carries the `package.json` version. The phone must have been paired with this PC once (`adb pair <ip:port>`).
+
+## Updates on Android
+
+The phone updates from the same GitHub releases as the desk. `useAppUpdate` (`main.tsx`) looks when the app comes on screen, at most every 6 hours; `newestApk` (`github.ts`) picks the newest published release that is newer than the app and has an APK. A bar on the main screens then offers **Update**; **Settings → About** shows the version and **Check for updates**. `DeskWatchPlugin.update` downloads the APK with the phone's GitHub sign-in (the token is not sent on to GitHub's file host) and opens Android's installer, which asks you to confirm. The first time, Android asks you to allow installs from this app.
+
+Android refuses an APK signed with another key, so every release must be built with the same `~/.android/debug.keystore`. Back that file up: without it, phones have to uninstall and pair again. Unlike the desk there is no trial start or rollback.
 
 For device-flow sign-in, put `VITE_GITHUB_CLIENT_ID=<OAuth app client ID>` in `mobile/.env` before building. The client ID is public, not a secret. Without it, the app offers only the QR.
 
@@ -338,7 +350,8 @@ For device-flow sign-in, put `VITE_GITHUB_CLIENT_ID=<OAuth app client ID>` in `m
 | Symptom | Cause and fix |
 |---|---|
 | "Sign in to GitHub on this computer first" on the desk | `gh auth login` on the desk |
-| "Wrong code" | The 8 digits don't match this QR. Show a new pair |
+| "Wrong code" | The 8 digits or the authenticator code don't match this QR. The authenticator code is the one typed on the desk, not a newer one. Show a new pair |
+| "That is the desk's authenticator setup code" | The desk's first QR is for an authenticator app. Add it there, type its 6 digits on the desk, then scan the pairing code that appears |
 | "That code no longer works" | The desk's GitHub token changed. Show a new QR |
 | A project is missing | It isn't on GitHub, is public, or is unticked in Settings → Sync → Phone. Add it there and scan again |
 | A project shows but is empty | Its `desk-chats` branch doesn't exist yet. It appears after the desk's next sync |

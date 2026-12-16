@@ -140,7 +140,59 @@ public class DeskWatchPlugin extends Plugin {
     public void status(PluginCall call) {
         JSObject r = new JSObject();
         r.put("enabled", NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        try {
+            r.put("version", getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0).versionName);
+        } catch (PackageManager.NameNotFoundException ignored) { /* this app is always installed */ }
         call.resolve(r);
+    }
+
+    // Downloads a release APK and opens Android's installer. Android itself refuses an APK not signed with this app's key.
+    @PluginMethod
+    public void update(PluginCall call) {
+        String url = call.getString("url", ""), token = call.getString("token", "");
+        if (!url.startsWith("https://api.github.com/repos/AgenticOp-io/agenticops-desk/releases/assets/")) { call.reject("Not a release file"); return; }
+        Context ctx = getContext();
+        if (!ctx.getPackageManager().canRequestPackageInstalls()) {
+            getActivity().startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + ctx.getPackageName())));
+            call.reject("Allow this app to install updates, then come back and tap Update again.");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection c = connect(url, token);
+                // GitHub redirects to its file host; the token must not follow.
+                if (c.getResponseCode() / 100 == 3) {
+                    String next = c.getHeaderField("Location");
+                    if (next == null || !next.startsWith("https://")) throw new java.io.IOException("bad redirect");
+                    c = connect(next, null);
+                }
+                if (c.getResponseCode() != 200) throw new java.io.IOException("GitHub said " + c.getResponseCode());
+                java.io.File apk = new java.io.File(ctx.getCacheDir(), "update.apk");
+                try (java.io.InputStream in = c.getInputStream(); java.io.OutputStream out = new java.io.FileOutputStream(apk)) {
+                    byte[] buf = new byte[65536];
+                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                }
+                android.content.pm.PackageInfo info = ctx.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+                if (info == null || !ctx.getPackageName().equals(info.packageName)) throw new java.io.IOException("the file is damaged or not this app");
+                android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", apk);
+                getActivity().startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("The update did not install: " + e.getMessage());
+            }
+        }).start();
+    }
+
+    private static java.net.HttpURLConnection connect(String url, String token) throws java.io.IOException {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(10_000);
+        c.setReadTimeout(30_000);
+        c.setRequestProperty("Accept", "application/octet-stream");
+        if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
+        return c;
     }
 
     // Android 13+ asks at run time; older versions allow notifications by default.
