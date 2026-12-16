@@ -73,6 +73,8 @@ export function askPermission(
     description?: string;
     suppressAlwaysAllowRule?: boolean;
     requestId: string;
+    // The subagent asking, if one is.
+    agentID?: string;
     // Always asks, in any folder: nothing the folder's trust covers.
     login?: { summary: string; note: string };
   },
@@ -104,7 +106,10 @@ export function askPermission(
       risks: gate.kind === "risk" ? gate.risks : undefined,
       summary,
       detail: questions ? "" : approvalDetail(toolName, input).slice(0, 600),
-      resolve,
+      resolve: (result) => {
+        if (options.agentID) send(win, { kind: "subagent", chatId, id: options.agentID, phase: "tool" });
+        resolve(result);
+      },
     });
     send(win, {
       kind: "approval",
@@ -125,7 +130,9 @@ export function askPermission(
           (gate.kind === "question" && !options.suppressAlwaysAllowRule && Boolean(options.suggestions?.length)),
       },
     });
-    sendPhase(win, chatId, session, "approval", `Needs permission: ${toolLabel(toolName, input)}`);
+    const needs = `Needs permission: ${toolLabel(toolName, input)}`;
+    sendPhase(win, chatId, session, "approval", needs);
+    if (options.agentID) send(win, { kind: "subagent", chatId, id: options.agentID, phase: "approval", text: needs });
     if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true);
     const deny = () => {
       if (!settleApproval(session, requestId, { behavior: "deny", message: "Stopped before approval." })) return;

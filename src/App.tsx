@@ -14,8 +14,8 @@ import { Help } from "./Help";
 import { Briefing, Inbox, WatchChips } from "./Extras";
 import { isStale } from "./sideChats";
 import type { Login } from "./GitLogins";
-import { defaultPrefs, moveKey, type PanelKey, type UiPrefs } from "./prefs";
-import { baseName, phaseWord, portalTo, samePath, sideRowHeight, type CtxMenu, type Entry, type Msg, type RunProgress, type Setter, type SideGroup, type SideRow } from "./appLib";
+import { clamp, defaultPrefs, moveKey, type PanelKey, type UiPrefs } from "./prefs";
+import { SIDE_WORD, baseName, phaseWord, portalTo, samePath, sideRowHeight, type CtxMenu, type Entry, type Msg, type RunProgress, type Setter, type SideGroup, type SideRow } from "./appLib";
 import type { LayoutRequest } from "../electron/pure/layout";
 import { PermissionDialog } from "./PermissionDialog";
 import { SettingsWindow } from "./SettingsWindow";
@@ -33,6 +33,8 @@ import { UsageMeter } from "./UsageMeter";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useUpdateCheck } from "./hooks/useUpdateCheck";
 import type { ApprovalRequest, BriefingItem, Team, CursorChat, CursorProject, ImageAttachment, ModelOption, PluginCommand, UsageInfo, WatchInfo } from "./vite-env";
+
+const SIDE_WIDTH = 332;
 
 export function App() {
   const [workspace, setWorkspace] = useState("");
@@ -461,6 +463,12 @@ export function App() {
     await window.desk.codeOpen(filePath);
   };
 
+  const [sideWidth, setSideWidth] = useState(() => Number(localStorage.getItem("desk.sideWidth")) || SIDE_WIDTH);
+  const resizeSide = (width: number) => {
+    const next = clamp(Math.round(width), 240, 900);
+    setSideWidth(next);
+    localStorage.setItem("desk.sideWidth", String(next));
+  };
   const [chatWidth] = useState(() => {
     const saved = Number(localStorage.getItem("desk.chatWidth"));
     return saved >= 320 && saved <= 1200 ? saved : 460;
@@ -1029,12 +1037,24 @@ export function App() {
   };
   const sideHeight = useMemo(() => (row: SideRow) => sideRowHeight(row, prefs.itemFont), [prefs.itemFont]);
   const subagents = useSubagents();
+  const [watchAgent, setWatchAgent] = useState<{ chatId: string; id: string } | null>(null);
+  const openAgent = (chatId: string, id: string) => {
+    setWorkerList(false);
+    if (watchAgent?.id === id) focusPopout(`agent-${id}`);
+    else setWatchAgent({ chatId, id });
+  };
+  const watched = watchAgent && subagents[watchAgent.chatId]?.find((s) => s.id === watchAgent.id);
+  const chatRows = useMemo(
+    () =>
+      buildSideRows({ visibleGroups, groups, gitLogins, chats, q, prefs, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat, otherOpen, archiveOpen, olderOpen, hiddenOpen, team, archivedKeys }),
+    [visibleGroups, groups, gitLogins, chats, q, prefs.expanded, prefs.projectArchive, prefs.chatArchiveDays, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat?.id, otherOpen, archiveOpen, olderOpen, hiddenOpen, team.managers],
+  );
   const sideRows = useMemo(
     () =>
-      buildSideRows({ visibleGroups, groups, gitLogins, chats, q, prefs, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat, otherOpen, archiveOpen, olderOpen, hiddenOpen, team, archivedKeys }).flatMap(
-        (r): SideRow[] => (r.kind === "chat" ? [r, ...(subagents[r.chat.id] ?? []).map((s) => ({ kind: "subagent" as const, id: `s:${r.id}:${s.id}`, chatId: r.chat.id, taskId: s.id, title: s.title, startedAt: s.startedAt }))] : [r]),
+      chatRows.flatMap(
+        (r): SideRow[] => (r.kind === "chat" ? [r, ...(subagents[r.chat.id] ?? []).filter((s) => !s.ended).map((s) => ({ kind: "subagent" as const, id: `s:${r.id}:${s.id}`, chatId: r.chat.id, taskId: s.id, title: s.title, startedAt: s.startedAt, phase: s.phase }))] : [r]),
       ),
-    [visibleGroups, groups, gitLogins, chats, q, prefs.expanded, prefs.projectArchive, prefs.chatArchiveDays, hiddenChatSet, hiddenProjectSet, runningByChat, workspace, activeChat?.id, otherOpen, archiveOpen, olderOpen, hiddenOpen, team.managers, subagents],
+    [chatRows, subagents],
   );
 
   // A newly opened chat shows in the list, once: collapsing its project afterwards stays collapsed.
@@ -1279,7 +1299,7 @@ export function App() {
           {setupNote || status}
         </div>
       )}
-      <div className={`workspace${inSide ? "" : " no-side"}`}>
+      <div className={`workspace${inSide ? "" : " no-side"}`} style={{ "--side-width": `${sideWidth}px` } as CSSProperties}>
         {(() => {
           // One render of each panel, used in the sidebar or in its own window.
           const panel = (view: "chats" | "files") => view === "files" ? (
@@ -1341,6 +1361,7 @@ export function App() {
             openProjectLatest={openProjectLatest}
             visibleGroups={visibleGroups}
             hiddenGroupList={hiddenGroupList}
+            watchAgent={openAgent}
           />
           );
           const win = (view: "chats" | "files", title: string) =>
@@ -1366,7 +1387,7 @@ export function App() {
                     {panel(inSide)}
                     <UsageMeter stopAt={prefs.stopWorkersAt} />
                     <div className="side-foot">
-                      <img className="brand-mark" src="/logo.svg" alt="AgenticOps" />
+                      <img className="brand-mark" src="./logo.svg" alt="AgenticOps" />
                       <button className="settings-item" title="Help (F1)" onClick={() => (popped("help") && showHelp ? focusPopout("help") : setShowHelp(true))}>
                         Help
                       </button>
@@ -1375,6 +1396,29 @@ export function App() {
                       </button>
                     </div>
                   </div>
+                  <div
+                    className="side-grip"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize the left menu"
+                    aria-valuenow={sideWidth}
+                    aria-valuemin={240}
+                    aria-valuemax={900}
+                    tabIndex={0}
+                    title="Drag to resize. Double-click to reset."
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeSide(e.clientX);
+                    }}
+                    onDoubleClick={() => resizeSide(SIDE_WIDTH)}
+                    onKeyDown={({ key }) => {
+                      if (key === "ArrowLeft") resizeSide(sideWidth - 20);
+                      if (key === "ArrowRight") resizeSide(sideWidth + 20);
+                    }}
+                  />
                 </aside>
               )}
               {win("chats", "Chats")}
@@ -1411,6 +1455,8 @@ export function App() {
                   planDraft={planDraft}
                   setPlanDraft={setPlanDraft}
                   send={send}
+                  agents={(subagents[activeChat.id] ?? []).filter((s) => !s.ended)}
+                  watchAgent={openAgent}
                 />
               )}
               {activeChat && team.workers[activeChat.id] && (
@@ -1673,7 +1719,29 @@ export function App() {
             msgs={threads[watchWorker] ?? []}
             live={Boolean(runningByChat[watchWorker])}
             status={runningByChat[watchWorker] ? phaseWord(progressByChat[watchWorker]) : "Not running"}
+            phase={progressByChat[watchWorker]?.phase}
             onOpen={() => openChatById(watchWorker)}
+          />
+        </PopOut>
+      )}
+
+      {watchAgent && watched && (
+        <PopOut
+          name={`agent-${watchAgent.id}`}
+          title={`${watched.title} — AgenticOps Desk`}
+          width={760}
+          height={720}
+          look={look}
+          onClose={() => setWatchAgent(null)}
+        >
+          <WorkerWatch
+            title={watched.title}
+            msgs={watched.msgs}
+            live={!watched.ended}
+            status={watched.ended ? "Finished" : SIDE_WORD[watched.phase]}
+            phase={watched.phase}
+            openLabel="Open its chat"
+            onOpen={() => openChatById(watchAgent.chatId)}
           />
         </PopOut>
       )}

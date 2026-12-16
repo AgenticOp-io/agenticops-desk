@@ -43,7 +43,8 @@ export type ClaudeEvent = {
     | "todos"
     | "plan"
     | "note"
-    // A subagent inside the run started (id = task id, text = its description) or ended (no text).
+    // A subagent inside the run (id = task id) started (text = its description, detail = its prompt),
+    // did something (phase, with text when there is something to show) or ended (neither).
     | "subagent"
     // Auto picked an AI for this chat's run; text is its name, model its value.
     | "route";
@@ -70,8 +71,6 @@ export type UsageInfo = {
   contextTokens: number;
   contextWindow: number;
   model?: string;
-  sessionPercent?: number | null;
-  sessionResetsAt?: number | null;
 };
 export type ModelOption = {
   value: string;

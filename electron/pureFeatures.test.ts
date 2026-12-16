@@ -144,6 +144,28 @@ test("the worker gate stops at the Settings line until lifted, and never on an u
   assert.notEqual(workerGateText(w, 80, 5_000, 6_000), null); // lift ended
 });
 
+test("plan limits keep only real windows, and a window that reset gives no reading", async () => {
+  const { planFromAnswer, fiveHourOf } = await import("./pureFeatures.ts");
+  const plan = planFromAnswer({
+    subscription_type: "team",
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 47, resets_at: "2026-12-16T04:30:00Z" },
+      seven_day: { utilization: 66, resets_at: "2026-12-18T19:00:00Z" },
+      seven_day_opus: null,
+      limits: [{ kind: "session", percent: 47 }],
+      spend: { percent: 0 },
+      extra_usage: { is_enabled: false, utilization: null },
+      model_scoped: [{ display_name: "Fable", utilization: 54, resets_at: null }],
+    },
+  });
+  assert.deepEqual(plan.windows.map((w) => w.id), ["five_hour", "seven_day", "model:Fable"]);
+  const reset = Date.parse("2026-12-16T04:30:00Z");
+  assert.deepEqual(fiveHourOf(plan, reset - 1), { percent: 47, resetsAt: reset });
+  assert.equal(fiveHourOf(plan, reset), null);
+  assert.equal(fiveHourOf(null, 0), null);
+});
+
 test("usage adds up per model, by day, and old days drop out", async () => {
   const { addUsage, summarizeUsage, percentUsed, USAGE_DAYS } = await import("./pureFeatures.ts");
   const now = new Date(2026, 10, 11, 22).getTime();

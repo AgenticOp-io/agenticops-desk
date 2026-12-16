@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { WorkerGate } from "./vite-env";
 
-// The 5-hour window as the engine last reported it, and the worker gate (Settings: "Stop starting workers at N%").
+// The 5-hour window as the engine reports it (asked again when the reading is 5 minutes old), and the worker gate (Settings: "Stop starting workers at N%").
 export function UsageMeter({ stopAt }: { stopAt: number }) {
   const [gate, setGate] = useState<WorkerGate | null>(null);
   useEffect(() => {
@@ -18,8 +18,8 @@ export function UsageMeter({ stopAt }: { stopAt: number }) {
   const w = gate?.window;
   if (!w) {
     return (
-      <div className="side-usage" title={gate?.note ?? "The agent reports the 5-hour window during a run. Nothing has been reported for the current window yet."}>
-        5-hour use: not reported yet
+      <div className="side-usage" title={gate?.note ?? "The default engine did not give a reading, so no worker is being stopped. Settings → Usage → Refresh shows why."}>
+        {gate ? "5-hour use: no reading" : "5-hour use: checking…"}
       </div>
     );
   }

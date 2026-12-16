@@ -1,8 +1,9 @@
-import { phaseWord, relTime, type RunProgress, type Setter } from "./appLib";
+import { SIDE_WORD, phaseWord, relTime, type RunProgress, type Setter } from "./appLib";
+import type { Subagent } from "./subagents";
 import type { CursorChat, ImageAttachment, Team } from "./vite-env";
 
 // The chips in a manager chat's header: its workers, the plan, and the workers running now.
-export function ManagerChips({ activeChat, team, setTeam, chats, runningByChat, progressByChat, workerList, setWorkerList, watchWorkerChat, planOpen, setPlanOpen, planDraft, setPlanDraft, send }: {
+export function ManagerChips({ activeChat, team, setTeam, chats, runningByChat, progressByChat, workerList, setWorkerList, watchWorkerChat, planOpen, setPlanOpen, planDraft, setPlanDraft, send, agents, watchAgent }: {
   activeChat: CursorChat;
   team: Team;
   setTeam: Setter<Team>;
@@ -17,6 +18,9 @@ export function ManagerChips({ activeChat, team, setTeam, chats, runningByChat, 
   planDraft: string;
   setPlanDraft: Setter<string>;
   send: (extra: { images: ImageAttachment[]; mentions: string[]; text?: string; chat?: CursorChat; model?: string; quiet?: boolean }) => Promise<void>;
+  // Subagents running inside this chat's own run; they count as running too.
+  agents: Subagent[];
+  watchAgent: (chatId: string, taskId: string) => void;
 }) {
   const mine = Object.entries(team.workers)
     .filter(([, m]) => m === activeChat.id)
@@ -33,14 +37,19 @@ export function ManagerChips({ activeChat, team, setTeam, chats, runningByChat, 
           title="This chat can start and direct worker chats. Click to watch one. Right-click it in the sidebar to turn that off."
           onClick={() => setWorkerList((v) => !v)}
         >
-          Manager · {live.length} running
+          Manager · {live.length + agents.length} running
         </button>
         {workerList && (
           <div className="ctx-menu worker-list">
-            {mine.length === 0 && <div className="ctx-empty">No workers yet</div>}
+            {mine.length + agents.length === 0 && <div className="ctx-empty">No workers yet</div>}
+            {agents.map((a) => (
+              <button type="button" key={a.id} onClick={() => watchAgent(activeChat.id, a.id)}>
+                <span className={`agent-dot phase-${a.phase}`} /> {a.title} · {SIDE_WORD[a.phase]}
+              </button>
+            ))}
             {mine.map((c) => (
               <button type="button" key={c.id} onClick={() => watchWorkerChat(c.id)}>
-                {runningByChat[c.id] ? "● " : ""}
+                {runningByChat[c.id] && <><span className={`agent-dot phase-${progressByChat[c.id]?.phase ?? "starting"}`} /> </>}
                 {c.title} · {runningByChat[c.id] ? phaseWord(progressByChat[c.id]) : relTime(c.lastUsedAt ?? c.updatedAt)}
               </button>
             ))}
@@ -95,7 +104,7 @@ export function ManagerChips({ activeChat, team, setTeam, chats, runningByChat, 
           title={`${phaseWord(progressByChat[c.id])}. Click to watch this worker live.`}
           onClick={() => watchWorkerChat(c.id)}
         >
-          <span className="run-dot" />
+          <span className={`agent-dot phase-${progressByChat[c.id]?.phase ?? "starting"}`} />
           {c.title}
         </button>
       ))}

@@ -39,7 +39,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 
 .workspace {
   display: grid;
-  grid-template-columns: 332px minmax(0, 1fr);
+  grid-template-columns: min(var(--side-width, 332px), 60vw) minmax(0, 1fr);
   /* Always the stretching row: with no top bar it would land in the "auto" row and shrink to its content. */
   grid-row: 2;
   min-height: 0;
@@ -68,9 +68,9 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: row;
-  width: 332px;
-  min-width: 332px;
-  max-width: 332px;
+  position: relative;
+  width: min(var(--side-width, 332px), 60vw);
+  flex-shrink: 0;
   min-height: 0;
   overflow: hidden;
   font-size: var(--item-font);
@@ -1263,13 +1263,25 @@ select.pill { appearance: auto; }
 .usage-meter { width: 46px; height: 4px; border-radius: 2px; background: #333; overflow: hidden; }
 .usage-meter span { display: block; height: 100%; background: #6b9eff; }
 .usage-meter span.hot { background: #f59e0b; }
-.usage .session-hot,
 .side-usage .session-hot { color: #f59e0b; }
 .side-usage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .side-usage button { margin-left: auto; padding: 1px 6px; font-size: 11px; }
-.subagent-row { height: 100%; display: flex; align-items: center; gap: 6px; margin: 0 8px 0 40px; font-size: 12px; color: var(--muted); }
+.subagent-row { height: 100%; display: flex; align-items: center; gap: 6px; margin: 0 8px 0 24px; font-size: 12px; color: var(--muted); }
+.subagent-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
+.subagent-open:hover { background: #222; color: var(--text); }
+.subagent-open .phase { flex-shrink: 0; }
+.agent-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; color: #4ade80; background: currentColor; animation: agent-pulse 1.4s ease-in-out infinite; }
+.agent-dot.phase-thinking, .agent-dot.phase-approval { color: #fbbf24; }
+.agent-dot.phase-writing { color: #93c5fd; }
+.agent-dot.phase-waiting { color: #2dd4bf; }
+.agent-dot.phase-pushing { color: #f9a8d4; }
+@keyframes agent-pulse { 50% { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { .agent-dot { animation: none; } }
+.side-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 5px; cursor: col-resize; touch-action: none; z-index: 2; }
+.side-grip:hover, .side-grip:active, .side-grip:focus-visible { background: var(--accent); outline: none; }
 .subagent-row .list-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .subagent-row button { padding: 0 6px; font-size: 11px; }
+.subagent-row .subagent-open { padding: 2px 4px; font-size: 12px; }
 
 /* Settings: Claude Code sign-in and Direct providers */
 .settings { width: min(620px, 94vw); max-height: 88vh; overflow: auto; }
@@ -1748,7 +1760,7 @@ button.team-chip { cursor: pointer; }
 .scm-letter.l-D { color: var(--danger); }
 .scm-clone { display: flex; flex-direction: column; gap: 4px; }
 
-.brand-mark { width: 20px; height: 20px; margin: 0 auto 6px; display: block; opacity: 0.9; }
+.brand-mark { width: 20px; height: 20px; margin: auto 8px; flex: none; opacity: 0.9; }
 
 /* Hunk staging and merge-conflict blocks in the Code window */
 .hunks { height: 100%; overflow: auto; padding: 8px 12px; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }

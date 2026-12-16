@@ -10,7 +10,7 @@ import { opsTriage } from "../opsTriage";
 import { describeImage } from "../imageVision";
 import { listCredentials, removeCredential, saveCredential } from "../credentials";
 import { forgetPlaceholders, pinSecret, privacyStatus, setPrivacyMode, unpinSecret } from "../privacy";
-import { changedFiles, chatState, refreshPlanLimits } from "../claude";
+import { changedFiles, chatState, currentPlan, refreshPlanLimits } from "../claude";
 import { trainCheck, trainPreview, trainSetup, trainStart, trainState } from "../trainModel";
 import { brainState, decideSuggestion, writeMemories } from "../memoryBrain";
 import { localModelStatus, setupLocalModel } from "../localModel";
@@ -45,8 +45,8 @@ export function registerSettingsIpc() {
   ipcMain.handle("privacy:forget", () => forgetPlaceholders());
 
   ipcMain.handle("usage:get", () => usageReport());
-  ipcMain.handle("usage:gate", () => workerGateState());
-  ipcMain.handle("usage:lift", () => (liftWorkerGate(), workerGateState()));
+  ipcMain.handle("usage:gate", async () => workerGateState(await currentPlan(5 * 60_000)));
+  ipcMain.handle("usage:lift", async () => (liftWorkerGate(), workerGateState(await currentPlan(5 * 60_000))));
   // Enough rows that runs, git and approvals still show once the view hides the many tool calls.
   ipcMain.handle("activity:get", () => recentActivity(2000));
   ipcMain.handle("ops:triage", (_e, command: string) => opsTriage(String(command ?? "")));

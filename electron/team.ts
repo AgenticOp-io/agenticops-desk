@@ -6,7 +6,7 @@ import { z } from "zod";
 import { alternativesAfterLimit, autoLive, cancelAuto } from "./autoRoute";
 import { boardFor, boardPreamble, claimFiles, fiveLineSummary, filesTouched, overlapsFor, recordEntry } from "./board";
 import { capsulesBrief, capsulesOf } from "./capsules";
-import { chatState, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers, stopClaude } from "./claude";
+import { chatState, currentPlan, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers, stopClaude } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { noteCloudSubmit } from "./statusFeed";
@@ -487,7 +487,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       const project = folder === me.projectPath ? undefined : projects.find((p) => p.path && same(p.path, folder));
       const useModel = model ?? me.model ?? "";
       // API-key ("direct:") models don't draw on the 5-hour allowance.
-      const gate = useModel.startsWith("direct:") ? null : workerGate((await loadSettings()).stopWorkersAt);
+      const gate = useModel.startsWith("direct:") ? null : workerGate(await currentPlan(60_000), (await loadSettings()).stopWorkersAt);
       if (gate) return fail(gate);
       const id = randomUUID();
       // The manager reserves the worker's GPU share up front; it ends with the worker's run (gpuLedger.ts).

@@ -35,7 +35,7 @@ export type SideRow =
   | { kind: "note"; id: string; text: string }
   | { kind: "login"; id: string; label: string }
   | { kind: "other"; id: string; count: number; open: boolean }
-  | { kind: "subagent"; id: string; chatId: string; taskId: string; title: string; startedAt: number };
+  | { kind: "subagent"; id: string; chatId: string; taskId: string; title: string; startedAt: number; phase: RunPhase };
 
 // Rows grow with the list's font size, so a larger font is not clipped.
 export function sideRowHeight(row: SideRow, font: number) {

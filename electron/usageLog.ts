@@ -4,13 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { readJson, serialized, writeJsonAtomic } from "./jsonStore";
-import { addUsage, summarizeUsage, workerGateText, type UsageLog, type UsageRow, type UsageTally } from "./pureFeatures";
+import { addUsage, fiveHourOf, summarizeUsage, workerGateText, type PlanLimits, type UsageLog, type UsageRow, type UsageTally } from "./pureFeatures";
 
 // Tokens and estimated cost per day, per engine or Direct provider, per model, plus the last plan-limit
 // readings from the default engine. Only counts; no prompts or replies are stored here.
 
-export type PlanWindow = { id: string; label: string; percent: number | null; resetsAt: number | null };
-export type PlanLimits = { updatedAt: number; subscription: string | null; windows: PlanWindow[]; note?: string };
 export type UsageReport = { rows: UsageRow[]; plan: PlanLimits | null };
 
 type Stored = UsageLog & { plan?: PlanLimits };
@@ -124,23 +122,8 @@ function peekPlan(): PlanLimits | null {
   return peekedPlan;
 }
 
-// The fullest live window of any kind (5-hour, weekly, per-model, extra usage), or null when none is known.
-export function worstWindow(now = Date.now()): { percent: number; resetsAt: number | null } | null {
-  let worst: { percent: number; resetsAt: number | null } | null = null;
-  for (const w of peekPlan()?.windows ?? []) {
-    if (w.percent == null || (w.resetsAt != null && w.resetsAt <= now)) continue;
-    if (!worst || w.percent > worst.percent) worst = { percent: w.percent, resetsAt: w.resetsAt };
-  }
-  return worst;
-}
-
-// The rolling allowance, or null once that window has reset or never been read.
-// A reset reading must not keep blocking resumes.
-export function fiveHourWindow(now = Date.now()): { percent: number; resetsAt: number | null } | null {
-  const window = peekPlan()?.windows.find((w) => w.id === "five_hour");
-  if (!window || window.percent == null) return null;
-  if (window.resetsAt != null && window.resetsAt <= now) return null;
-  return { percent: window.percent, resetsAt: window.resetsAt };
+export function fiveHourWindow() {
+  return fiveHourOf(peekPlan(), Date.now());
 }
 
 // "Resume anyway" lets workers start again until the current 5-hour window resets. Not saved: a restart re-arms it.
@@ -148,9 +131,10 @@ let gateLiftedUntil = 0;
 export function liftWorkerGate() {
   gateLiftedUntil = fiveHourWindow()?.resetsAt ?? Date.now() + 5 * 3_600_000;
 }
-export function workerGate(stopAt: number): string | null {
-  return workerGateText(fiveHourWindow(), stopAt, gateLiftedUntil, Date.now());
+// Both take a plan from currentPlan(), never the saved one: an old reading must not stop workers.
+export function workerGate(plan: PlanLimits | null, stopAt: number): string | null {
+  return workerGateText(fiveHourOf(plan, Date.now()), stopAt, gateLiftedUntil, Date.now());
 }
-export function workerGateState() {
-  return { window: fiveHourWindow(), lifted: Date.now() < gateLiftedUntil, note: peekPlan()?.note ?? null };
+export function workerGateState(plan: PlanLimits | null) {
+  return { window: fiveHourOf(plan, Date.now()), lifted: Date.now() < gateLiftedUntil, note: plan?.note ?? null };
 }

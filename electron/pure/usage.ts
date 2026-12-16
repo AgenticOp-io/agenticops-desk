@@ -77,3 +77,64 @@ export function workerGateText(window: { percent: number; resetsAt: number | nul
   const reset = window.resetsAt ? ` It resets at ${new Date(window.resetsAt).toLocaleTimeString()}.` : "";
   return `No worker started: ${Math.round(window.percent)}% of the 5-hour limit is used, and Settings stops new workers at ${stopAt}%.${reset} Wait for running workers, use a "direct:" model, or ask the user to press "Resume anyway" under the sidebar meter.`;
 }
+
+export type PlanWindow = { id: string; label: string; percent: number | null; resetsAt: number | null };
+// `account` is the sign-in the reading belongs to ("" is the default one).
+export type PlanLimits = { updatedAt: number; subscription: string | null; windows: PlanWindow[]; note?: string; account?: string };
+
+export const PLAN_LABELS: Record<string, string> = {
+  five_hour: "5-hour window",
+  seven_day: "Weekly, all models",
+  seven_day_opus: "Weekly, Opus",
+  seven_day_sonnet: "Weekly, Sonnet",
+  seven_day_oauth_apps: "Weekly, connected apps",
+  seven_day_overage_included: "Weekly, included extra usage",
+  overage: "Extra usage",
+};
+
+export type UsageAnswer = {
+  subscription_type?: string | null;
+  rate_limits_available?: boolean;
+  rate_limits?: Record<string, unknown> | null;
+};
+
+export function planFromAnswer(answer: UsageAnswer): PlanLimits {
+  const windows: PlanWindow[] = [];
+  const limits = answer.rate_limits ?? {};
+  for (const [id, value] of Object.entries(limits)) {
+    if (id === "model_scoped" && Array.isArray(value)) {
+      for (const row of value as Array<{ display_name?: string; utilization?: number | null; resets_at?: string | null }>) {
+        const name = row.display_name ?? "model";
+        windows.push({
+          id: `model:${name}`,
+          label: `Weekly, ${name}`,
+          percent: percentUsed(row.utilization, "percent"),
+          resetsAt: row.resets_at ? Date.parse(row.resets_at) : null,
+        });
+      }
+      continue;
+    }
+    if (id === "extra_usage") {
+      const extra = value as { is_enabled?: boolean; utilization?: number | null } | null;
+      if (extra?.is_enabled) windows.push({ id, label: "Extra usage this month", percent: percentUsed(extra.utilization, "percent"), resetsAt: null });
+      continue;
+    }
+    const row = value as { utilization?: number | null; resets_at?: string | null } | null;
+    // The answer also carries blocks that are not windows (spend, meter, breakdowns).
+    if (typeof row?.utilization !== "number") continue;
+    windows.push({ id, label: PLAN_LABELS[id] ?? id, percent: percentUsed(row.utilization, "percent"), resetsAt: row.resets_at ? Date.parse(row.resets_at) : null });
+  }
+  return {
+    updatedAt: Date.now(),
+    subscription: answer.subscription_type ?? null,
+    windows,
+    ...(answer.rate_limits_available === false ? { note: "Plan limits apply only to a Claude sign-in, not an API key." } : {}),
+  };
+}
+
+// The rolling allowance, or null once that window has reset or never been read.
+export function fiveHourOf(plan: PlanLimits | null, now: number): { percent: number; resetsAt: number | null } | null {
+  const window = plan?.windows.find((w) => w.id === "five_hour");
+  if (!window || window.percent == null || (window.resetsAt != null && window.resetsAt <= now)) return null;
+  return { percent: window.percent, resetsAt: window.resetsAt };
+}

@@ -27,8 +27,6 @@ export type UsageInfo = {
   contextTokens: number;
   contextWindow: number;
   model?: string;
-  sessionPercent?: number | null;
-  sessionResetsAt?: number | null;
 };
 export type UsageTally = { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; calls: number };
 export type WorkerGate = { window: { percent: number; resetsAt: number | null } | null; lifted: boolean; note: string | null };
@@ -139,6 +137,7 @@ export type ClaudeEvent = {
   usage?: UsageInfo;
   models?: ModelOption[];
   text?: string;
+  detail?: string;
   sessionId?: string;
   running?: boolean;
   phase?: RunPhase;

@@ -2,12 +2,12 @@ import { useEffect, useState, type DragEvent, type MouseEvent as ReactMouseEvent
 import { Windowed } from "./Windowed";
 import { Glyph } from "./Glyph";
 import { sidebarHidesChat } from "./sideChats";
-import { parseDrag, phaseRank, relTime, samePath, setDragData, sideWord, type CtxMenu, type RunProgress, type Setter, type SideGroup, type SideRow } from "./appLib";
+import { SIDE_WORD, parseDrag, phaseRank, relTime, samePath, setDragData, sideWord, type CtxMenu, type RunProgress, type Setter, type SideGroup, type SideRow } from "./appLib";
 import type { UiPrefs } from "./prefs";
 import type { CursorChat } from "./vite-env";
 
 // The sidebar's Chats panel: search box and the windowed project/chat list.
-export function ProjectsPanel({ addFolder, newAgent, filter, setFilter, sideRows, sideHeight, openMenu, prefs, setOlderOpen, dragOver, setDragOver, setArchiveOpen, setHiddenOpen, setOtherOpen, markArchive, archivedKeys, bringOut, setDragging, q, renamingId, activeChat, runningByChat, progressByChat, dragging, moveChat, hiddenChatSet, hiddenProjectSet, unhideChat, setStatus, openChat, setRenamingId, commitRename, removeChat, workspace, toggleGroup, moveProject, hideProject, openProjectLatest, visibleGroups, hiddenGroupList }: {
+export function ProjectsPanel({ addFolder, newAgent, filter, setFilter, sideRows, sideHeight, openMenu, prefs, setOlderOpen, dragOver, setDragOver, setArchiveOpen, setHiddenOpen, setOtherOpen, markArchive, archivedKeys, bringOut, setDragging, q, renamingId, activeChat, runningByChat, progressByChat, dragging, moveChat, hiddenChatSet, hiddenProjectSet, unhideChat, setStatus, openChat, setRenamingId, commitRename, removeChat, workspace, toggleGroup, moveProject, hideProject, openProjectLatest, visibleGroups, hiddenGroupList, watchAgent }: {
   addFolder: () => Promise<void>;
   newAgent: () => void;
   filter: string;
@@ -48,6 +48,7 @@ export function ProjectsPanel({ addFolder, newAgent, filter, setFilter, sideRows
   openProjectLatest: (path: string, projectChats: CursorChat[]) => Promise<void>;
   visibleGroups: SideGroup[];
   hiddenGroupList: SideGroup[];
+  watchAgent: (chatId: string, taskId: string) => void;
 }) {
   return (
     <>
@@ -80,9 +81,13 @@ export function ProjectsPanel({ addFolder, newAgent, filter, setFilter, sideRows
         if (row.kind === "login") return <div className="tree-note login-head">{row.label}</div>;
         if (row.kind === "subagent") {
           return (
-            <div className="subagent-row" title={`Subagent: ${row.title}`}>
-              <span className="list-title">↳ {row.title}</span>
-              <Elapsed since={row.startedAt} />
+            <div className="subagent-row">
+              <button type="button" className="subagent-open" title={`${row.title}\nClick to watch it live`} onClick={() => watchAgent(row.chatId, row.taskId)}>
+                <span className={`agent-dot phase-${row.phase}`} />
+                <span className="list-title">{row.title}</span>
+                <span className={`phase phase-${row.phase}`}>{SIDE_WORD[row.phase]}</span>
+                <Elapsed since={row.startedAt} />
+              </button>
               <button type="button" className="ghost" title="Stop this subagent; the chat's run goes on" onClick={() => void window.desk.stopSubagent(row.chatId, row.taskId)}>
                 Stop
               </button>

@@ -12,8 +12,8 @@ import { readerContext } from "./memoryReader";
 import { imagesToText } from "./imageVision";
 import { generateLocally } from "./localModel";
 import { noteLearned } from "./modelLearn";
-import { cliPromptEnv, GUIDE_PRIORITY, commandDetachedForGui, COMPACT_REREAD, contextTokens, modelTier, gateCommand, gateExit, percentUsed, RESUME_TTL_MS, shouldHandOff, shrinkGatherResult, turnIsOver } from "./pureFeatures";
-import { worstWindow } from "./usageLog";
+import { cliPromptEnv, GUIDE_PRIORITY, commandDetachedForGui, COMPACT_REREAD, contextTokens, modelTier, gateCommand, gateExit, RESUME_TTL_MS, shouldHandOff, shrinkGatherResult, turnIsOver } from "./pureFeatures";
+import { fiveHourWindow } from "./usageLog";
 import { ordersPrompt, protectedBy, runChecks, runOrders } from "./orders";
 import { secondOpinion } from "./review";
 import { loadSettings } from "./settings";
@@ -21,7 +21,7 @@ import { accountEnv } from "./claudeAccounts";
 import { LOCAL_ONLY_MESSAGE, privacyMode, privacyVault, privateAppend, protecting, scrubOutgoing } from "./privacy";
 import { commandTouchesSecretFile, isSecretFile, mapStrings, wrapCommand } from "./redact";
 import { gitIdentityEnv, loadGitIdentity } from "./gitIdentity";
-import type { ImageAttachment, Session, Inbox } from "./claude/types";
+import type { RunPhase, ImageAttachment, Session, Inbox } from "./claude/types";
 import { sessions, loadStore, persistStore, patchStored, sessionFor, clearClaudeSession } from "./claude/store";
 import { send, noteHandOff } from "./claude/events";
 import { askPermission, dropApprovals } from "./claude/approvals";
@@ -39,7 +39,7 @@ export { setManagerLookup, setPlanAuthority, askPermission, answerApproval, phon
 export type { PhoneApproval } from "./claude/approvals";
 export { explainWork, sendPhase } from "./claude/labels";
 export { findClaudeCli, probeClaude } from "./claude/cli";
-export { refreshPlanLimits } from "./claude/usage";
+export { currentPlan, refreshPlanLimits } from "./claude/usage";
 export { snapshotFile, pruneChanges, sendChanges, changedFiles, changeBase, keepChanges, revertChanges } from "./claude/changes";
 export { listModels } from "./claude/models";
 export { withHistory, withBrief } from "./claude/history";
@@ -176,7 +176,13 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
           send(win, { kind: "status", text, sessionId, chatId, running: true });
         }
       } else if (subtype === "task_started" && (msg.task_type === "local_agent" || typeof msg.subagent_type === "string") &&!msg.ambient && typeof msg.task_id === "string") {
-        send(win, { kind: "subagent", chatId, id: msg.task_id, text: String(msg.description || msg.subagent_type || "Subagent") });
+        send(win, {
+          kind: "subagent",
+          chatId,
+          id: msg.task_id,
+          text: String(msg.description || msg.subagent_type || "Subagent"),
+          ...(typeof msg.prompt === "string" ? { detail: msg.prompt } : {}),
+        });
       } else if (subtype === "task_notification" && typeof msg.task_id === "string") {
         send(win, { kind: "subagent", chatId, id: msg.task_id });
       }
@@ -201,9 +207,19 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
         content?: Array<{ type?: string; text?: string; thinking?: string; name?: string; id?: string; input?: unknown }>;
       } | undefined)?.content;
       // A subagent's text is for the main agent, which reports back; several at once would garble the reply.
+      // It goes to the subagent's own row and window instead.
       if (msg.parent_tool_use_id) {
+        const step = (phase: RunPhase, text?: string) => {
+          if (typeof msg.agent_id === "string") send(win, { kind: "subagent", chatId, id: msg.agent_id, phase, text });
+        };
         for (const b of content ?? []) {
-          if (b.type === "tool_use" && b.name) announceTool(win, chatId, session, b.name, b.input, b.id);
+          if (b.type === "thinking") step("thinking", b.thinking);
+          if (b.type === "text" && b.text) step("writing", b.text);
+          if (b.type === "tool_use" && b.name) {
+            announceTool(win, chatId, session, b.name, b.input, b.id);
+            const did = describeTool(b.name, b.input);
+            step(did.phase, did.text);
+          }
         }
         return;
       }
@@ -326,6 +342,7 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
           recordActivity({ kind: "tool", chatId, action: tool, outcome: r.is_error ? "failed" : "ok" });
         }
       }
+      if (msg.parent_tool_use_id && typeof msg.agent_id === "string") send(win, { kind: "subagent", chatId, id: msg.agent_id, phase: "thinking" });
       if (!session.approvals.size) sendPhase(win, chatId, session, "thinking", "Thinking…");
       return;
     }
@@ -348,14 +365,8 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
     if (type === "rate_limit_event") {
       const info = msg.rate_limit_info as Record<string, unknown> | undefined;
       notePlanLimit(info);
-      const id = typeof info?.rateLimitType === "string" ? info.rateLimitType : "";
-      if (id) {
-        const rejected = info?.status === "rejected";
-        let percent = rejected ? 100 : percentUsed(info?.utilization as number | undefined, "fraction");
-        let resetsAt = typeof info?.resetsAt === "number" ? info.resetsAt * 1000 : null;
-        // The meter shows whichever allowance (5-hour, weekly, extra usage…) is fullest.
-        const worst = worstWindow();
-        if (worst && worst.percent > (percent ?? -1)) ({ percent, resetsAt } = worst);
+      // Tells the sidebar meter to read the 5-hour window again.
+      if (fiveHourWindow()) {
         send(win, {
           kind: "usage",
           chatId,
@@ -365,8 +376,6 @@ function parseStreamLine(line: unknown, win: BrowserWindow | null, chatId: strin
             contextTokens: session.lastContext ?? 0,
             contextWindow: session.contextWindow ?? 0,
             ...(session.modelName ? { model: session.modelName } : {}),
-            sessionPercent: percent,
-            sessionResetsAt: resetsAt,
           },
         });
       }
@@ -854,6 +863,7 @@ session.finalText = "";
       // Commits and PRs are the user's (login-desktop), so no agent co-author line.
       settings: { attribution: { commit: "", pr: "" } },
       includePartialMessages: true,
+      forwardSubagentText: true,
       systemPrompt: { type: "preset", preset: "claude_code", append: privateAppend([memory.append, standing, extra?.prompt].filter(Boolean).join("\n\n")), snapshot: false },
       ...(memory.directories.length ? { additionalDirectories: memory.directories } : {}),
       tools: { type: "preset", preset: "claude_code" },
@@ -890,6 +900,7 @@ session.finalText = "";
                 const result = await askPermission(opts.win, chatId, session, input.tool_name, toolInput, {
                   signal,
                   requestId,
+                  agentID: input.agent_id,
                 });
                 if (result.behavior === "deny") {
                   session.decisions.set(requestId, result);
