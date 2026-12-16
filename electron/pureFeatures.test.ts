@@ -309,6 +309,13 @@ test("python started by the app is found, and other python is not", async () => 
   assert.deepEqual(pythonPidsInTree(rows, 10), [30, 40]);
 });
 
+test("a worker with no named model runs on Sonnet unless its manager is on an API key or Auto", async () => {
+  const { defaultWorkerModel } = await import("./pureFeatures.ts");
+  for (const m of [undefined, "", "opus", "claude-opus-5-5", "haiku"]) assert.equal(defaultWorkerModel(m), "sonnet");
+  assert.equal(defaultWorkerModel("direct:deepseek:x"), "direct:deepseek:x");
+  assert.equal(defaultWorkerModel("auto"), "auto");
+});
+
 test("a chat starts cheap and moves up or down from what the user does", async () => {
   const { applyVerdict, lessonVerdict, modelTier, nextTier, tierForAgent, tierFromWord } = await import("./pureFeatures.ts");
   assert.equal(modelTier("direct:ollama:qwen2.5-coder:7b"), 0);

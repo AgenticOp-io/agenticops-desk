@@ -14,7 +14,7 @@ import { releaseGpu, reserveGpu } from "./gpuLedger";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, defaultWorkerModel, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { workerGate } from "./usageLog";
@@ -485,7 +485,7 @@ export function initTeam(window: () => BrowserWindow | null) {
       if (!folder) return fail(`"${repo}" is not one of your repos. Choose one of: ${[me.projectPath, ...extra].join("; ")}`);
       if (!existsSync(folder)) return fail(`${folder} is not on this computer.`);
       const project = folder === me.projectPath ? undefined : projects.find((p) => p.path && same(p.path, folder));
-      const useModel = model ?? me.model ?? "";
+      const useModel = model ?? defaultWorkerModel(me.model);
       // API-key ("direct:") models don't draw on the 5-hour allowance.
       const gate = useModel.startsWith("direct:") ? null : workerGate(await currentPlan(60_000), (await loadSettings()).stopWorkersAt);
       if (gate) return fail(gate);
@@ -607,9 +607,9 @@ export function initTeam(window: () => BrowserWindow | null) {
             .describe(
               "Pick the model that fits this task, from any provider listed. Cheap, fast models (Haiku, DeepSeek Flash, Gemini Flash, " +
                 "GPT mini and the like) for simple, mechanical work: renames, formatting, docs, small tests, lookups. Mid models (Sonnet, " +
-                "DeepSeek V4 Pro, GPT, Gemini Pro) for ordinary coding and bug fixes. The strongest (Opus, Fable) for hard design, tricky " +
-                "debugging, security, or changes across many files. Spreading work across providers keeps any one allowance from running out. " +
-                `"direct:" models run on the user's API key for that provider. Leave out to use your own model. Choose one of: ${menu}`,
+                "DeepSeek V4 Pro, GPT, Gemini Pro) for ordinary coding and bug fixes, also across many files. The strongest (Opus, Fable) only for hard design, math, tricky " +
+                "debugging or security: they use up the allowance fastest. Spreading work across providers keeps any one allowance from running out. " +
+                `"direct:" models run on the user's API key for that provider. Leave out for Sonnet (or your own model, if you run on an API key or Auto). Choose one of: ${menu}`,
             ),
           worktree: z.boolean().optional().describe("false to work in the project folder itself"),
           repo: repoArg,
@@ -664,7 +664,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           task: z.string().min(1).describe("The full task description. Cloud agents can't see your chat, so include everything needed."),
           agent_type: z.enum(["local", "cloud"]).optional().describe("Pick 'local' for a worker in your sidebar, 'cloud' for a remote agent. Leave out to ask the user."),
           cloud_agent_id: z.string().optional().describe("If agent_type is 'cloud', optionally specify which cloud agent to use by its id. Leave out to let any available agent take it."),
-          model: z.string().optional().describe(`Which model to use. Leave out for the default. Choose one of: ${menu}`),
+          model: z.string().optional().describe(`Which model to use. Leave out for the default (Sonnet for local workers, or your own model if you run on an API key or Auto). Choose one of: ${menu}`),
           repo: repoArg.describe(`Local workers only: folder of the repo to work in.${repoHelp}`),
         },
         async (args) => {

@@ -24,6 +24,11 @@ export function isPinnedPick(asked: string, pin: boolean): boolean {
   return pin && a !== "" && a !== "default" && a !== "auto";
 }
 
+// A worker whose manager named no model: Sonnet, not the manager's own Opus. Managers on an API-key model or Auto keep it.
+export function defaultWorkerModel(managerModel = ""): string {
+  return managerModel.startsWith("direct:") || managerModel === "auto" ? managerModel : "sonnet";
+}
+
 export function tierFromWord(text: string): ModelTier | null {
   const word = text.trim().toLowerCase().split(/\s+/)[0]?.replace(/[^a-z]/g, "") ?? "";
   if (word === "local" || word === "cheap" || word === "haiku") return 0;
