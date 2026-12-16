@@ -608,6 +608,7 @@ export function App() {
       );
     });
   }, []);
+  useEffect(() => window.desk.onTeamChanged(setTeam), []);
   // A worker the manager is done with is archived (hidden, restorable from Settings), not deleted.
   const hiddenRef = useRef(prefs.hiddenChats);
   hiddenRef.current = prefs.hiddenChats;

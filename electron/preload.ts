@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 type PrivacyStatus = ReturnType<typeof import("./privacy").privacyStatus>;
 type LayoutRequest = import("./pure/layout").LayoutRequest;
+type Team = import("./team").Team;
 type CanvasDoc = { chatId: string; title: string; kind: "html" | "svg" | "markdown"; content: string };
 type TeamOrder = {
   id: string;
@@ -397,6 +398,11 @@ contextBridge.exposeInMainWorld("desk", {
   getTeam: () => ipcRenderer.invoke("team:get"),
   setPlan: (chatId: string, text: string) => ipcRenderer.invoke("team:plan", chatId, text),
   setManager: (chatId: string, on: boolean, repos?: string[]) => ipcRenderer.invoke("team:manager", chatId, on, repos),
+  onTeamChanged: (cb: (team: Team) => void) => {
+    const h = (_: unknown, team: Team) => cb(team);
+    ipcRenderer.on("team:changed", h);
+    return () => ipcRenderer.removeListener("team:changed", h);
+  },
   onWorkerRetired: (cb: (id: string) => void) => {
     const h = (_: unknown, id: string) => cb(id);
     ipcRenderer.on("team:retired", h);

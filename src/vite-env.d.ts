@@ -467,6 +467,7 @@ declare global {
       getTeam: () => Promise<Team>;
       setPlan: (chatId: string, text: string) => Promise<Team>;
       setManager: (chatId: string, on: boolean, repos?: string[]) => Promise<Team | string>;
+      onTeamChanged: (cb: (team: Team) => void) => () => void;
       onWorkerRetired: (cb: (id: string) => void) => () => void;
       onCanvas: (cb: (doc: CanvasDoc | null) => void) => () => void;
       canvasOpen: (chatId: string) => Promise<void>;

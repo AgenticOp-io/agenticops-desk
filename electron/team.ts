@@ -94,7 +94,12 @@ export function setPlan(chatId: string, text: string): Team {
   save();
   return t;
 }
-const save = () => writeJsonAtomicSync(file(), load());
+// Also pushed to the window: plan_done, set_plan and roster changes happen mid-run, long before any "done" event.
+const save = () => {
+  writeJsonAtomicSync(file(), load());
+  const w = getWindow?.();
+  if (w && !w.isDestroyed()) w.webContents.send("team:changed", load());
+};
 
 export const teamView = () => load();
 
@@ -164,6 +169,8 @@ function ended(id: string): boolean {
   return !running && (Boolean(run.started) || Date.now() - run.at > START_MS);
 }
 const settled = new Set<() => void>();
+// Chats the user guided during their current run (cleared when the run ends or a wait_for returns).
+const guided = new Set<string>();
 // Workers stopped by a usage limit, until the time shown. Mirrored in library.json so a restart still resumes them.
 const parked = new Map<string, { until: number; model?: string }>();
 const parkedNote = (id: string) => `parked until ${new Date(parked.get(id)!.until).toLocaleString()}`;
@@ -290,6 +297,12 @@ export function initTeam(window: () => BrowserWindow | null) {
     return Boolean(t.plans[t.workers[id] ?? id]?.some((s) => !s.done));
   });
   onChatEvent((event) => {
+    // A guide sent while the manager sits in wait_for is read only after that tool returns, so end the wait now.
+    if (event.chatId && event.kind === "status" && event.text === "Following your instruction…") {
+      guided.add(event.chatId);
+      for (const fn of settled) fn();
+    }
+    if (event.chatId && event.kind === "done") guided.delete(event.chatId);
     // A manager's run ended normally ("Done.", not a user stop) with plan steps left: send it back to work.
     const steps = event.chatId ? load().plans[event.chatId] : undefined;
     if (event.chatId && steps && event.kind === "tool" && event.text) trace(event.chatId).tools.push(event.text);
@@ -779,12 +792,13 @@ export function initTeam(window: () => BrowserWindow | null) {
           const waitingAtStart = new Set(ids.filter((id) => chatState(id).waiting));
           await new Promise<void>((resolve) => {
             const check = () => {
-              if (!waitReady(ids, finished, (id) => chatState(id).waiting, waitingAtStart, inbox.get(managerId)?.length ?? 0) && !signal.aborted) return;
+              if (!waitReady(ids, finished, (id) => chatState(id).waiting, waitingAtStart, inbox.get(managerId)?.length ?? 0) && !guided.has(managerId) && !signal.aborted) return;
               finish();
             };
             const finish = () => {
               clearTimeout(timer);
               clearInterval(poll);
+              guided.delete(managerId);
               settled.delete(check);
               signal.removeEventListener("abort", finish);
               resolve();
