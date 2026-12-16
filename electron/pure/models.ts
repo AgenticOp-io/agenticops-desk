@@ -29,6 +29,11 @@ export function defaultWorkerModel(managerModel = ""): string {
   return managerModel.startsWith("direct:") || managerModel === "auto" ? managerModel : "sonnet";
 }
 
+// Opus and Fable use up the allowance fastest, so a manager gets them only with a reason the user can read.
+export function needsReason(model = "", reason = ""): boolean {
+  return modelTier(model) === 2 && !reason.trim();
+}
+
 export function tierFromWord(text: string): ModelTier | null {
   const word = text.trim().toLowerCase().split(/\s+/)[0]?.replace(/[^a-z]/g, "") ?? "";
   if (word === "local" || word === "cheap" || word === "haiku") return 0;

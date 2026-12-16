@@ -6,7 +6,7 @@ import { z } from "zod";
 import { alternativesAfterLimit, autoLive, cancelAuto } from "./autoRoute";
 import { boardFor, boardPreamble, claimFiles, fiveLineSummary, filesTouched, overlapsFor, recordEntry } from "./board";
 import { capsulesBrief, capsulesOf } from "./capsules";
-import { chatState, currentPlan, lastAnswer, listModels, onChatEvent, setManagerLookup, setPlanAuthority, setToolServers, stopClaude } from "./claude";
+import { chatState, currentPlan, lastAnswer, listModels, onChatEvent, send, setManagerLookup, setPlanAuthority, setToolServers, stopClaude } from "./claude";
 import { loadAgentSdk } from "./claudeBinary";
 import { cloudPool, cloudSubmit } from "./pool";
 import { noteCloudSubmit } from "./statusFeed";
@@ -14,7 +14,7 @@ import { releaseGpu, reserveGpu } from "./gpuLedger";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, defaultWorkerModel, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, defaultWorkerModel, modelTier, needsReason, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { workerGate } from "./usageLog";
@@ -45,6 +45,8 @@ const WAIT_MS = 20 * 60_000;
 const TEXT_KEEP = 3000;
 // The window creates a worker's chat after start_chat returns; if no run shows up in this long, it never started.
 const START_MS = 60_000;
+const STRONG_REASON = "Required to use Opus or Fable: what exactly in this task Sonnet can't do, e.g. \"new proof of Lemma 4\". The user sees it. Without it the pick is ignored.";
+const NO_REASON = " You gave no reason for Opus or Fable, so that pick was ignored.";
 // How long ask_manager blocks a worker before it carries on without an answer.
 const ASK_MS = 15 * 60_000;
 
@@ -468,8 +470,14 @@ export function initTeam(window: () => BrowserWindow | null) {
     const repoArg = z.string().optional().describe(`Folder of the repo to work in, exactly as listed.${repoHelp || " Leave out: you manage only this project."}`);
     const same = (a: string, b: string) => (process.platform === "win32" ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
 
+    // The user reads in the manager's chat why a worker got an expensive model.
+    const noteStrong = (title: string, model?: string, reason?: string) => {
+      if (model && modelTier(model) === 2) send(window(), { kind: "note", chatId: managerId, running: true, text: `"${title}" runs on ${model}: ${reason?.trim()}` });
+    };
+
     // Shared by start_chat and submit_work. A worker in another repo is filed under that repo's project.
-    const startLocal = async (title: string, prompt: string, model: string | undefined, repo: string | undefined, worktree: boolean, gpu?: { target: string; mb: number }) => {
+    const startLocal = async (title: string, prompt: string, picked: string | undefined, reason: string | undefined, repo: string | undefined, worktree: boolean, gpu?: { target: string; mb: number }) => {
+      const model = needsReason(picked, reason) ? undefined : picked;
       await prune();
       const running = Object.keys(t.workers).filter((id) => mine(id) && busy(id)).length;
       const limit = await maxRunning();
@@ -527,6 +535,8 @@ export function initTeam(window: () => BrowserWindow | null) {
         save();
         return fail("The app window is closed, so no chat could start.");
       }
+      noteStrong(title, model, reason);
+      if (picked && !model) warn += NO_REASON;
       return ok(`Started worker ${id} ("${title}") on ${useModel || "the default model"} in ${where}. Call wait_for with its id to get the result.${gpuNote ? ` ${gpuNote.text}` : ""}${warn}`);
     };
 
@@ -611,6 +621,7 @@ export function initTeam(window: () => BrowserWindow | null) {
                 "debugging or security: they use up the allowance fastest. Spreading work across providers keeps any one allowance from running out. " +
                 `"direct:" models run on the user's API key for that provider. Leave out for Sonnet (or your own model, if you run on an API key or Auto). Choose one of: ${menu}`,
             ),
+          reason: z.string().max(300).optional().describe(STRONG_REASON),
           worktree: z.boolean().optional().describe("false to work in the project folder itself"),
           repo: repoArg,
           gpu_target: z.string().min(1).max(100).optional().describe(`If the worker needs a GPU: "local" or a GPU machine's host name, e.g. "agenticop-gpu". Set with gpu_mb.`),
@@ -620,7 +631,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           if (args.model && !models.some((m) => m.value === args.model)) return fail(`Unknown model "${args.model}". Choose one of: ${menu}`);
           if (!args.gpu_target !== !args.gpu_mb) return fail("Set both gpu_target and gpu_mb, or neither.");
           const gpu = args.gpu_target && args.gpu_mb ? { target: args.gpu_target, mb: args.gpu_mb } : undefined;
-          return startLocal(args.title, args.prompt, args.model, args.repo, args.worktree !== false, gpu);
+          return startLocal(args.title, args.prompt, args.model, args.reason, args.repo, args.worktree !== false, gpu);
         },
       ),
       tool(
@@ -634,26 +645,32 @@ export function initTeam(window: () => BrowserWindow | null) {
           chat_id: z.string(),
           message: z.string().min(1),
           model: z.string().optional().describe(`Run this and later messages on another model. Leave out to keep its model. Choose one of: ${menu}`),
+          reason: z.string().max(300).optional().describe(STRONG_REASON),
         },
         async (args) => {
           if (!mine(args.chat_id)) return fail("You can only message workers you started.");
           if (args.model && !models.some((m) => m.value === args.model)) return fail(`Unknown model "${args.model}". Choose one of: ${menu}`);
+          const model = needsReason(args.model, args.reason) ? undefined : args.model;
+          const ignored = args.model && !model ? NO_REASON : "";
+          const title = (await rememberedChats()).find((c) => c.id === args.chat_id)?.title ?? args.chat_id;
           const asked = asks.get(args.chat_id);
           if (asked) {
             asked.reply(`The manager answers: ${args.message}`);
-            return ok(`Delivered at once as the answer to its question ("${asked.question.slice(0, 200)}"); it keeps going on its current model.${args.model ? " The model switch was not applied: send again after this run to switch." : ""} Call wait_for to follow it.`);
+            return ok(`Delivered at once as the answer to its question ("${asked.question.slice(0, 200)}"); it keeps going on its current model.${model ? " The model switch was not applied: send again after this run to switch." : ""} Call wait_for to follow it.`);
           }
           // A running worker is not interrupted: the message waits for the current run to end (see onChatEvent).
           if (busy(args.chat_id)) {
-            enqueueMessage(queued, args.chat_id, { text: args.message, model: args.model });
+            enqueueMessage(queued, args.chat_id, { text: args.message, model });
             persist();
-            return ok(`Queued: it runs when the worker's current run ends${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
+            noteStrong(title, model, args.reason);
+            return ok(`Queued: it runs when the worker's current run ends${model ? ` on ${model}` : ""}. Call wait_for to get its answer.${ignored}`);
           }
           continues.delete(args.chat_id);
-          runs.set(args.chat_id, newRun(args.model ?? runs.get(args.chat_id)?.requested, Boolean(args.model) || runs.get(args.chat_id)?.pinned));
+          runs.set(args.chat_id, newRun(model ?? runs.get(args.chat_id)?.requested, Boolean(model) || runs.get(args.chat_id)?.pinned));
           persist();
-          if (!post("team:send", { id: args.chat_id, text: args.message, model: args.model })) return fail("The app window is closed.");
-          return ok(`Sent${args.model ? ` on ${args.model}` : ""}. Call wait_for to get its answer.`);
+          if (!post("team:send", { id: args.chat_id, text: args.message, model })) return fail("The app window is closed.");
+          noteStrong(title, model, args.reason);
+          return ok(`Sent${model ? ` on ${model}` : ""}. Call wait_for to get its answer.${ignored}`);
         },
       ),
       tool(
@@ -665,6 +682,7 @@ export function initTeam(window: () => BrowserWindow | null) {
           agent_type: z.enum(["local", "cloud"]).optional().describe("Pick 'local' for a worker in your sidebar, 'cloud' for a remote agent. Leave out to ask the user."),
           cloud_agent_id: z.string().optional().describe("If agent_type is 'cloud', optionally specify which cloud agent to use by its id. Leave out to let any available agent take it."),
           model: z.string().optional().describe(`Which model to use. Leave out for the default (Sonnet for local workers, or your own model if you run on an API key or Auto). Choose one of: ${menu}`),
+          reason: z.string().max(300).optional().describe(STRONG_REASON),
           repo: repoArg.describe(`Local workers only: folder of the repo to work in.${repoHelp}`),
         },
         async (args) => {
@@ -710,20 +728,22 @@ export function initTeam(window: () => BrowserWindow | null) {
             }
 
             // Submit the job to the cloud
+            const cloudModel = needsReason(args.model, args.reason) ? undefined : args.model;
             const err = await cloudSubmit({
               prompt: args.task,
-              model: args.model,
+              model: cloudModel,
               agentId: args.cloud_agent_id,
             });
             
             if (err) return fail(`Cloud submission failed: ${err}`);
             noteCloudSubmit(args.task, managerId);
+            noteStrong(args.title, cloudModel, args.reason);
             return ok(
               `Submitted work to cloud agent${args.cloud_agent_id ? ` ${args.cloud_agent_id}` : ""}. ` +
-              `Check Settings > Cloud agents to monitor its progress.`
+              `Check Settings > Cloud agents to monitor its progress.${args.model && !cloudModel ? NO_REASON : ""}`
             );
           } else {
-            return startLocal(args.title, args.task, args.model, args.repo, true);
+            return startLocal(args.title, args.task, args.model, args.reason, args.repo, true);
           }
         },
       ),

@@ -322,6 +322,14 @@ test("a worker with no named model runs on Sonnet unless its manager is on an AP
   assert.equal(defaultWorkerModel("auto"), "auto");
 });
 
+test("a manager must say why before a worker gets Opus or Fable", async () => {
+  const { needsReason } = await import("./pureFeatures.ts");
+  assert.equal(needsReason("opus"), true);
+  assert.equal(needsReason("direct:anthropic:claude-fable-5-2", "  "), true);
+  assert.equal(needsReason("opus", "new proof of Lemma 4"), false);
+  for (const m of [undefined, "", "sonnet", "haiku", "auto"]) assert.equal(needsReason(m), false);
+});
+
 test("a chat starts cheap and moves up or down from what the user does", async () => {
   const { applyVerdict, lessonVerdict, modelTier, nextTier, tierForAgent, tierFromWord } = await import("./pureFeatures.ts");
   assert.equal(modelTier("direct:ollama:qwen2.5-coder:7b"), 0);
