@@ -1,6 +1,6 @@
 // Where the engine compacts a long run's context; it fires somewhat earlier. Each compaction rewrites 60-130k tokens at full price:
-// at half this limit, workers reading large files compacted every few steps and cost more than re-reading would.
-export const AUTO_COMPACT_TOKENS = 400_000;
+// at 200k, workers reading large files compacted every few steps and cost more than re-reading would; at 400k, ordinary chats re-read too much.
+export const AUTO_COMPACT_TOKENS = 300_000;
 
 const GATHER_TOOLS = new Set([
   "read",
