@@ -38,7 +38,7 @@ function gitCommit() {
   }
 }
 
-type Startup =() => Promise<void>;
+type Startup = () => Promise<unknown>;
 const electronApp = () => (process as NodeJS.Process & { electronApp?: ChildProcess }).electronApp;
 
 async function start(startup: Startup) {
@@ -87,7 +87,8 @@ export default defineConfig({
             // main-*.js chunks from older builds pile up and get shipped in the
             // installer. Wipe dist-electron each build so only the current chunk runs.
             emptyOutDir: true,
-            rollupOptions: {
+            // Vite 8 ignores rollupOptions here; without this the SDK is bundled into the installer.
+            rolldownOptions: {
               external: ["@anthropic-ai/claude-agent-sdk", "node:sqlite"],
             },
           },
