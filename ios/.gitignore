@@ -8,6 +8,9 @@ xcuserdata
 # Cordova plugins for Capacitor
 capacitor-cordova-ios-plugins
 
+# Links into node_modules, recreated by `npx cap sync ios`
+App/CapApp-SPM/symlinks
+
 # Generated Config files
 App/App/capacitor.config.json
 App/App/config.xml
