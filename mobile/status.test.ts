@@ -1,26 +1,49 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chatStatus, deskSyncProjects, deskSyncRepoOf, groupDesks, mergeRepos, scopeToProject, parseStatus, sortStarred, type StatusAgent, type StatusFile } from "./status.ts";
+import { chatStatus, deskSyncProjects, deskSyncRepoOf, listProjects, mergeRepos, offlineDesks, scopeToProject, parseStatus, sortStarred, type Loaded, type StatusAgent, type StatusFile } from "./status.ts";
 
 const now = Date.parse("2026-12-09T10:00:00Z");
 const ag = (chatId: string, state: StatusAgent["state"], startedAt: string, extra: Partial<StatusAgent> = {}): StatusAgent => ({ chatId, title: chatId, projectId: "p1", project: "App", repo: "o/app", model: "m", state, step: "", managerId: null, startedAt, endedAt: null, ...extra });
 const file = (heartbeat: string, agents: StatusAgent[], projects: StatusFile["projects"] = []): StatusFile => ({ computer: "PC", heartbeat, projects, agents });
 
-test("running first, workers under their manager", () => {
+const loaded = (repo: string, extra: Partial<Loaded> = {}): Loaded => ({ repo, name: repo.split("/")[1], chats: [], running: [], asks: [], answered: [], ...extra });
+
+test("a project shows its live chats first, with workers inside their manager", () => {
   const f = file("2026-12-09T09:59:00Z", [
     ag("old", "finished", "2026-12-09T08:00:00Z"),
-    ag("w1", "running", "2026-12-09T09:30:00Z", { managerId: "m1" }),
+    ag("w1", "waiting", "2026-12-09T09:30:00Z", { managerId: "m1" }),
     ag("m1", "running", "2026-12-09T09:00:00Z"),
-    ag("new", "waiting", "2026-12-09T09:50:00Z"),
+    ag("new", "running", "2026-12-09T09:50:00Z"),
+    ag("cloud:1", "running", "2026-12-09T09:40:00Z", { kind: "cloud", repo: null, projectId: null, project: "Cloud", managerId: "m1" }),
   ]);
-  const rows = groupDesks([f], now)[0].projects[0].rows;
-  assert.deepEqual(rows.map((r) => [r.agent.chatId, r.depth]), [["new", 0], ["m1", 0], ["w1", 1], ["old", 0]]);
+  const items = listProjects([f], [loaded("o/app")], now, [], false);
+  assert.equal(items.length, 1); // the manager's cloud job makes no "No project" row
+  assert.deepEqual(items[0].work.map((w) => [w.agent.chatId, w.workers.map((k) => k.agent.chatId)]), [["new", []], ["m1", ["cloud:1", "w1"]], ["old", []]]);
+  assert.deepEqual([items[0].running, items[0].needs, items[0].noCard.map((a) => a.chatId)], [3, 1, ["w1"]]);
 });
 
-test("a desk silent for over 5 minutes is offline and shows nothing as running", () => {
-  const desks = groupDesks([file("2026-12-09T09:50:00Z", [ag("a", "running", "2026-12-09T09:00:00Z"), ag("b", "finished", "2026-12-09T08:00:00Z")]), file("2026-12-09T09:59:30Z", [ag("c", "running", "2026-12-09T09:00:00Z")])], now);
-  assert.deepEqual(desks.map((d) => d.offline), [false, true]); // live desks first
-  assert.deepEqual(desks[1].projects[0].rows.map((r) => r.state), ["stale", "finished"]);
+test("needs-you counts a prompt once, and drops it when it was answered here", () => {
+  const f = file("2026-12-09T09:59:00Z", [ag("a", "waiting", "2026-12-09T09:00:00Z")]);
+  const [asked] = listProjects([f], [loaded("o/app", { asks: ["a"] })], now, [], false);
+  assert.deepEqual([asked.needs, asked.noCard.length], [1, 0]);
+  const [done] = listProjects([f], [loaded("o/app", { answered: ["a"] })], now, [], false);
+  assert.deepEqual([done.needs, done.noCard.length, done.running], [0, 0, 1]); // still active, so it stays in the top pane
+});
+
+test("projects: starred, then needs you, then running, then newest; a worker in another repo shows there too", () => {
+  const f = file("2026-12-09T09:59:00Z", [ag("m", "running", "2026-12-09T09:00:00Z"), ag("w", "waiting", "2026-12-09T09:10:00Z", { repo: "o/lib", project: "Lib", managerId: "m" }), ag("x", "finished", "2026-12-09T09:20:00Z", { repo: null, project: "Notes" })], [{ id: "9", name: "Idle", repo: "o/idle" }]);
+  const items = listProjects([f], [loaded("o/star"), loaded("o/job", { running: ["gone"], chats: [{ id: "gone", updatedAt: 5 }] })], now, ["o/star"], true);
+  assert.deepEqual(items.map((i) => i.id), ["o/star", "o/app", "o/lib", "o/job", "local:Notes", "o/idle", ""]);
+  assert.equal(items.find((i) => i.id === "o/job")!.running, 1);
+  assert.equal(items.find((i) => i.id === "o/lib")!.work[0].agent.chatId, "w");
+});
+
+test("a desk silent for over 5 minutes is offline and nothing on it counts as running; a live desk wins a shared chat", () => {
+  const dead = file("2026-12-09T09:50:00Z", [ag("a", "running", "2026-12-09T09:00:00Z"), ag("s", "running", "2026-12-09T09:00:00Z")]);
+  const alive = { ...file("2026-12-09T09:59:30Z", [ag("s", "running", "2026-12-09T08:00:00Z")]), computer: "B" };
+  assert.deepEqual(offlineDesks([dead, alive], now).map((d) => d.computer), ["PC"]);
+  const [it] = listProjects([dead, alive], [], now, [], false);
+  assert.deepEqual([it.running, it.work.map((w) => [w.agent.chatId, w.state])], [1, [["s", "running"], ["a", "stale"]]]);
 });
 
 test("parseStatus rejects junk and drops malformed agents", () => {
@@ -47,8 +70,8 @@ test("sortStarred puts stars first and keeps the rest in order", () => {
 });
 
 test("an idle desk is not offline until it misses its 30-minute write; cloud entries survive parsing", () => {
-  const [idle, stale] = ["2026-12-09T09:30:00Z", "2026-12-09T09:00:00Z"].map((h) => groupDesks([file(h, [ag("b", "finished", "2026-12-09T08:00:00Z")])], now)[0]);
-  assert.deepEqual([idle.idle, idle.offline, stale.offline], [true, false, true]);
+  const off = ["2026-12-09T09:30:00Z", "2026-12-09T09:00:00Z"].map((h) => offlineDesks([file(h, [ag("b", "finished", "2026-12-09T08:00:00Z")])], now).length);
+  assert.deepEqual(off, [0, 1]);
   const c = ag("cloud:1", "running", "2026-12-09T09:00:00Z", { kind: "cloud", agentName: "box1", projectId: null, project: "Cloud", repo: null });
   const p = parseStatus(JSON.stringify(file("2026-12-09T09:59:00Z", [c])))!;
   assert.equal(p.agents[0].kind, "cloud");

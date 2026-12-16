@@ -12,7 +12,7 @@ import { Conversation } from "../src/Conversation";
 import { ChatMarkdown } from "../src/ChatMarkdown";
 import jsQR from "jsqr";
 import { DeskWatch, loadSecrets, native, secret } from "./secrets";
-import { chatStatus, groupDesks, sortStarred, STALE_MS, type Desk, type StatusFile } from "./status";
+import { chatStatus, isActive, listProjects, offlineDesks, type Loaded, type ProjectItem, type StatusAgent, type StatusFile, type Work } from "./status";
 import { credential, runAgent, type AgentMsg } from "./agent";
 import { CloudJobs, hasCloud, startCloudJob } from "./cloud";
 import {
@@ -47,8 +47,8 @@ import {
 // answer what they ask. All setup (projects, API key, cloud login) comes from the desk's pairing QR; nothing is configured here.
 // Desk messages travel through GitHub: the desk runs them on its next sync and the replies come back the same way.
 
-type Screen = { kind: "home" } | { kind: "chat"; repo: string; chatId: string };
-type Tab = "chats" | "inbox" | "send" | "settings";
+type Screen = { kind: "home" } | { kind: "project"; id: string } | { kind: "chat"; repo: string; chatId: string };
+type Tab = "chats" | "settings";
 type Target = "desk" | "cloud" | "ai";
 type Pending = { id: string; repo: string; chat?: string; text: string; at: number };
 type Out = { chat?: string; text?: string; image?: string; approve?: Answer; stop?: boolean; resume?: boolean };
@@ -251,7 +251,7 @@ function Header({ title, back, children }: { title: string; back?: () => void; c
   );
 }
 
-function Composer({ placeholder, onSend, photos = true }: { placeholder: string; onSend: (text: string, image?: string) => Promise<void>; photos?: boolean }) {
+function Composer({ placeholder, onSend, photos = true, to }: { placeholder: string; to?: ReactNode; onSend: (text: string, image?: string) => Promise<void>; photos?: boolean }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -272,7 +272,7 @@ function Composer({ placeholder, onSend, photos = true }: { placeholder: string;
     if (!text.trim() || busy) return;
     setBusy(true);
     setErr("");
-    onSend(text.trim(), photo)
+    onSend(text.trim(), photos ? photo : undefined)
       .then(() => (setText(""), setPhoto(undefined)))
       .catch((e: Error) => setErr(e.message))
       .finally(() => setBusy(false));
@@ -280,16 +280,17 @@ function Composer({ placeholder, onSend, photos = true }: { placeholder: string;
   return (
     <div className="m-composer">
       {err && <div className="m-error">{err}</div>}
+      <textarea rows={2} aria-label={placeholder} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
       <div className="m-composer-row">
+        {to}
         {photos && (
           <label className="ghost m-attach" aria-label="Attach a photo">
             {photo ? "Photo ✓" : "Photo"}
             <input type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && shrink(e.target.files[0]).then(setPhoto, (x: Error) => setErr(x.message))} />
           </label>
         )}
-        {Speech && <button className="ghost" aria-label="Dictate" onClick={dictate}>{listening ? "Stop" : "Voice"}</button>}
-        <textarea rows={3} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
-        <button className="m-primary" disabled={busy || !text.trim()} onClick={send}>
+        {Speech && <button className="ghost m-attach" aria-label="Dictate" onClick={dictate}>{listening ? "Stop" : "Voice"}</button>}
+        <button className="m-primary m-send" disabled={busy || !text.trim()} onClick={send}>
           {busy ? "…" : "Send"}
         </button>
       </div>
@@ -297,9 +298,25 @@ function Composer({ placeholder, onSend, photos = true }: { placeholder: string;
   );
 }
 
-function AgentView({ repo }: { repo: string }) {
+// The phone's own AI, one running conversation per project.
+function useAgent(repo: string) {
   const [hist, setHist] = useState<AgentMsg[]>(() => JSON.parse(localStorage.getItem(`agent.${repo}`) ?? "[]") as AgentMsg[]);
   const save = (h: AgentMsg[]) => (setHist(h), localStorage.setItem(`agent.${repo}`, JSON.stringify(h)));
+  const ask = async (t: string) => {
+    const h: AgentMsg[] = [...hist, { role: "user", content: t }];
+    save(h);
+    try {
+      await runAgent(repo, h, save);
+    } catch (e) {
+      save([...h, { role: "assistant", content: `Error: ${(e as Error).message}` }]);
+    }
+  };
+  return { hist, ask };
+}
+
+function AgentThread({ repo, hist }: { repo: string; hist: AgentMsg[] }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => void end.current?.scrollIntoView(), [hist]); // void: newer Chrome returns a promise, which React would call as the cleanup
   const text = (m: AgentMsg) =>
     typeof m.content === "string" ? m.content : m.content.map((c) => (c.type === "text" ? String(c.text) : c.type === "tool_use" ? `▸ ${String(c.name)} ${JSON.stringify(c.input).slice(0, 120)}` : "")).filter(Boolean).join(String.fromCharCode(10));
   return (
@@ -307,74 +324,9 @@ function AgentView({ repo }: { repo: string }) {
       <div className="messages">
         {hist.map((m, i) => (text(m) ? <div key={i} className={`bubble ${m.role === "user" ? "user" : "assistant"}`}>{text(m)}</div> : null))}
         {!hist.length && <p className="m-muted m-pad">Ask about {repo}. The AI reads its files and writes only to the phone-work branch.</p>}
+        <div ref={end} />
       </div>
-      <Composer
-        photos={false}
-        placeholder="Ask the AI"
-        onSend={async (t) => {
-          const h: AgentMsg[] = [...hist, { role: "user", content: t }];
-          save(h);
-          try {
-            await runAgent(repo, h, save);
-          } catch (e) {
-            save([...h, { role: "assistant", content: `Error: ${(e as Error).message}` }]);
-          }
-        }}
-      />
     </div>
-  );
-}
-
-// Pick who gets the work, pick the project, type it. Only the targets the desk set up are offered.
-function SendView({ projects, send }: { projects: Project[]; send: (repo: string, msg: Out) => Promise<void> }) {
-  const targets: Array<[Target, string]> = [["desk", "Desk"], ...(hasCloud() ? [["cloud", "Cloud agents"] as [Target, string]] : []), ...(credential.get() ? [["ai", "AI"] as [Target, string]] : [])];
-  const [to, setTo] = useState<Target>((localStorage.getItem("phone.to") as Target) ?? "desk");
-  const [repo, setRepo] = useState(localStorage.getItem("phone.agentRepo") ?? "");
-  const [sent, setSent] = useState("");
-  const [stars, setStars] = useState(starredProjects);
-  const target = targets.some(([t]) => t === to) ? to : "desk";
-  const project = projects.find((p) => p.repo === repo);
-  return (
-    <main className="m-list m-send">
-      {targets.length > 1 && (
-        <div className="m-seg" role="tablist">
-          {targets.map(([t, label]) => (
-            <button key={t} role="tab" aria-selected={t === target} className={t === target ? "on" : ""} onClick={() => (setTo(t), localStorage.setItem("phone.to", t), setSent(""))}>
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      <select className="m-search" value={repo} onChange={(e) => (setRepo(e.target.value), localStorage.setItem("phone.agentRepo", e.target.value))}>
-        <option value="">{target === "cloud" ? "No project" : "Choose a project"}</option>
-        {sortStarred(projects, (p) => p.repo, stars).map((p) => <option key={p.repo} value={p.repo}>{stars.includes(p.repo) ? "★ " : ""}{p.name}</option>)}
-      </select>
-      {project && <button className="m-muted" aria-pressed={stars.includes(repo)} onClick={() => { setStars(toggleStar(repo)); watchSetup(); }}>{stars.includes(repo) ? "★ Starred" : "☆ Star this project"}</button>}
-      {target === "ai" ? (
-        project ? <AgentView key={repo} repo={repo} /> : <p className="m-muted m-pad">Pick a project to ask the AI about.</p>
-      ) : (
-        <>
-          {sent && <p className="m-muted m-pad">{sent}</p>}
-          {(target === "cloud" || project) && (
-            <Composer
-              photos={target === "desk"}
-              placeholder={target === "desk" ? "What should the desk do?" : "What should a cloud agent do?"}
-              onSend={async (text, image) => {
-                if (target === "desk") {
-                  await send(repo, { text, image });
-                  setSent("Sent. The desk starts it on its next sync; it shows up in the Inbox.");
-                } else {
-                  await startCloudJob(text, repo || undefined);
-                  setSent("Sent to the cloud agents.");
-                }
-              }}
-            />
-          )}
-          {target === "cloud" && <CloudJobs />}
-          {!project && target === "desk" && <p className="m-muted m-pad">{projects.length ? "Pick a project to send work to the desk." : "No projects yet. Scan the code on your desk (Settings → Sync → Phone)."}</p>}
-        </>
-      )}
-    </main>
   );
 }
 
@@ -494,98 +446,183 @@ function ApprovalCards({ list, title, act }: { list: Array<{ project: Project; a
 }
 
 // Every desk's status file (the status/<computer> branches), polled every 10 s while the app is visible.
-function useStatuses() {
+function useStatuses(signedIn: boolean) {
   const [files, setFiles] = useState<StatusFile[] | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
+    if (!signedIn) return;
     let live = true;
     const poll = () => document.visibilityState === "visible" && loadStatuses().then((f) => live && (setFiles(f), setErr("")), (e: Error) => live && setErr(e.message));
     poll();
     const t = setInterval(poll, 10_000);
     document.addEventListener("visibilitychange", poll);
     return () => (live = false, clearInterval(t), document.removeEventListener("visibilitychange", poll));
-  }, []);
+  }, [signedIn]);
   return { files, err };
 }
 
 const STATE_WORD: Record<string, string> = { running: "running", waiting: "needs you", finished: "done", stale: "desk offline", idle: "idle" };
 const StatePill = ({ state }: { state: string }) => <span className={`m-state ${state}`}>{STATE_WORD[state] ?? state}</span>;
 
-// The main screen: the desk's conversations like a messaging app. Managers (and chats with no manager) are the threads;
-// their workers live inside the manager's chat. Opening one loads only that project's chats.
-function ChatsView({ open, newChat }: { open: (repo: string | null, chat: string) => void; newChat: () => void }) {
-  const { files, err } = useStatuses();
-  const desks: Desk[] | null = files && groupDesks(files, Date.now());
-  const stars = starredProjects();
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const openAsks = (p: Project) => p.approvals.filter((a) => !answered.get().includes(a.request));
+const chatTitle = (c: string, p: Project) => p.chats.find((x) => x.id === c)?.title || "Untitled chat";
+
+// Waiting on something this phone has no card for: a saved login (desk only), or a prompt whose card is still on its way.
+const NoCardRows = ({ list, open }: { list: StatusAgent[]; open: (repo: string | null, chat: string) => void }) => (
+  <>
+    {list.map((a) => (
+      <button key={a.chatId} className="m-row m-approval" disabled={!a.repo} onClick={() => open(a.repo, a.chatId)}>
+        <div className="m-row-title"><span className="m-clip">{a.title || "Untitled chat"}</span></div>
+        <div className="m-muted">{a.project} · waiting for you. If no question appears here, answer it at the desk.</div>
+      </button>
+    ))}
+  </>
+);
+
+// The main screen, split in two panes that scroll on their own: active projects (and what needs you) above, the rest below.
+function HomeView({ items, projects, pending, stars, files, err, openProject, open, act }: { items: ProjectItem[]; pending: Pending[]; projects: Record<string, Project>; stars: string[]; files: StatusFile[] | null; err: string; openProject: (i: ProjectItem) => void; open: (repo: string | null, chat: string) => void; act: Act }) {
+  const asks = Object.values(projects).flatMap((project) => openAsks(project).map((a) => ({ project, a })));
+  const noCard = items.flatMap((i) => i.noCard);
+  // Something sent from this phone makes its project active at once, before the desk picks it up.
+  const sent = (i: ProjectItem) => pending.filter((p) => p.repo === i.id).length;
+  const isOn = (i: ProjectItem) => i.needs > 0 || i.running > 0 || sent(i) > 0;
+  const active = items.filter(isOn);
+  const inactive = items.filter((i) => !isOn(i));
+  const card = (i: ProjectItem) => (
+    <button key={i.id} className="m-card" onClick={() => openProject(i)}>
+      <span className="m-row-title">
+        {stars.includes(i.id) && <span className="m-starred" aria-label="Starred">★</span>}
+        <span className="m-clip">{i.name}</span>
+      </span>
+      <span className="m-card-sub">
+        {i.needs > 0 && <span className="m-state waiting">{i.needs} needs you</span>}
+        {i.running > 0 && <span className="m-state running">{i.running} running</span>}
+        {sent(i) > 0 && <span className="m-state">{sent(i)} sent</span>}
+        {!isOn(i) && <span className="m-muted">{i.last ? `idle · ${when(i.last)}` : i.id ? "no chats yet" : "cloud jobs without a project"}</span>}
+      </span>
+      <span className="m-chevron" aria-hidden="true">›</span>
+    </button>
+  );
   return (
-    <main className="m-list">
-      <button className="m-primary m-new" onClick={newChat}>New chat</button>
-      {err && <div className="m-error">{err}</div>}
-      {desks && !desks.length && <p className="m-muted m-pad">No desk is reporting. Turn Sync on at the desk and keep an agent running.</p>}
-      {desks?.map((d) => (
-        <section key={d.computer}>
-          <h2 className="m-sec">{d.computer}{d.offline ? ` · desk offline (seen ${when(d.heartbeat)})` : d.idle && Date.now() - d.heartbeat > STALE_MS ? ` · idle, last seen ${when(d.heartbeat)}` : ""}</h2>
-          {sortStarred(d.projects, (p) => p.repo ?? "", stars).map((p) =>
-            p.rows.filter((r) => r.depth === 0).map(({ agent: a, state }) => {
-              const kids = p.rows.filter((r) => r.agent.managerId === a.chatId);
-              const active = kids.filter((k) => k.state === "running" || k.state === "waiting").length;
-              return (
-                <button key={a.chatId} className="m-row" disabled={a.kind === "cloud"} onClick={() => a.kind !== "cloud" && open(a.repo, a.chatId)}>
-                  <div className="m-row-title"><StatePill state={state} /> {a.kind === "cloud" ? "☁ " : ""}{a.title || "Untitled chat"}</div>
-                  <div className="m-muted">
-                    {p.project}{a.step ? ` · ${a.step}` : ""}{kids.length ? ` · ${kids.length} worker${kids.length > 1 ? "s" : ""}${active ? `, ${active} active` : ""}` : ""} · {when(Date.parse(a.endedAt ?? a.startedAt))}
-                  </div>
-                </button>
-              );
-            }),
-          )}
-        </section>
-      ))}
+    <main className="m-split">
+      <section className="m-list m-active" aria-label="Active">
+        {err && <div className="m-error">{err}</div>}
+        {files && !files.length && <p className="m-muted m-pad">No desk is reporting. Turn Sync on at the desk and keep an agent running.</p>}
+        {offlineDesks(files ?? [], Date.now()).map((d) => <p key={d.computer} className="m-muted m-note">{d.computer} is offline · last seen {when(d.heartbeat)}</p>)}
+        {asks.length + noCard.length > 0 && <h2 className="m-sec">Needs you</h2>}
+        <ApprovalCards list={asks} title={(c, p) => `${p.name} · ${chatTitle(c, p)}`} act={act} />
+        <NoCardRows list={noCard} open={open} />
+        <h2 className="m-sec">Active{active.length > 0 && ` (${active.length})`}</h2>
+        {active.map(card)}
+        {!active.length && <p className="m-muted m-note">{files ? "Nothing is running." : "Loading…"}</p>}
+      </section>
+      <section className="m-list" aria-label="Not active">
+        <h2 className="m-sec">Not active{inactive.length > 0 && ` (${inactive.length})`}</h2>
+        {inactive.map(card)}
+        {!items.length && <p className="m-muted m-pad">{files ? "No projects yet. Scan the code on your desk (Settings → Sync → Phone)." : "Loading…"}</p>}
+      </section>
     </main>
   );
 }
 
-function InboxView({ projects, pending, open, act }: { projects: Record<string, Project>; pending: Pending[]; open: (repo: string, chat: string) => void; act: Act }) {
-  const stars = starredProjects();
-  const waiting = sortStarred(Object.values(projects).flatMap((project) => project.approvals.filter((a) => !answered.get().includes(a.request)).map((a) => ({ project, a }))), (x) => x.project.repo, stars);
-  const rows = Object.values(projects).flatMap((p) => p.chats.map((c) => ({ p, c, run: isRunning(p.jobs, c.id), end: p.jobs.find((j) => j.chat === c.id && j.ev === "end")?.at ?? 0 })));
-  const byStar = (l: typeof rows) => sortStarred(l, (x) => x.p.repo, stars);
-  const running = byStar(rows.filter((x) => x.run));
-  const done = byStar(rows.filter((x) => !x.run && x.end).sort((a, b) => b.end - a.end).slice(0, 30));
-  const row = (x: (typeof rows)[number], sub: string) => (
-    <button key={x.p.repo + x.c.id} className="m-row" onClick={() => open(x.p.repo, x.c.id)}>
-      <div className="m-row-title">{x.run && <span className="run-dot" />} {x.c.title || "Untitled chat"}</div>
-      <div className="m-muted">{x.p.name} · {sub}</div>
-    </button>
-  );
+// One project: what is going on in it, and a box at the bottom that gives it new work. Only the targets the desk set up are offered.
+function ProjectView({ item, project, pending, send, act, open }: { item: ProjectItem; project?: Project; pending: Pending[]; send: (repo: string, msg: Out) => Promise<void>; act: Act; open: (repo: string | null, chat: string) => void }) {
+  const repo = item.repo;
+  const cloud = hasCloud() && (!!repo || !item.id);
+  const targets: Array<[Target, string]> = [];
+  if (repo) targets.push(["desk", "Desk"]);
+  if (cloud) targets.push(["cloud", "Cloud agents"]);
+  if (repo && credential.get()) targets.push(["ai", "AI"]);
+  const [to, setTo] = useState<Target>("desk"); // not remembered: a project must open on its work, not on the AI chat
+  const [sent, setSent] = useState("");
+  const target = targets.some(([t]) => t === to) ? to : targets[0]?.[0];
+  const agent = useAgent(repo ?? "");
+
+  const busy = (w: Work) => isActive(w) || w.workers.some(isActive);
+  const known = new Set(item.work.flatMap((w) => [w.agent.chatId, ...w.workers.map((k) => k.agent.chatId)]));
+  // Chats no desk lists any more: the job lines say whether one still runs.
+  const rest = (project?.chats ?? []).filter((c) => !known.has(c.id)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const jobOf = (c: Chat) => isRunning(project?.jobs ?? [], c.id);
+  const asks = project ? openAsks(project) : [];
+  const workRow = (w: Work) => {
+    const a = w.agent;
+    const needs = w.workers.filter((k) => k.state === "waiting").length;
+    const running = w.workers.filter((k) => k.state === "running").length;
+    const workers = w.workers.length ? plural(w.workers.length, "worker") + (needs ? `, ${needs} needs you` : running ? `, ${running} running` : "") : "";
+    return (
+      <button key={a.chatId} className="m-row" disabled={a.kind === "cloud" || !repo} onClick={() => open(repo, a.chatId)}>
+        <div className="m-row-title"><StatePill state={w.state} /><span className="m-clip">{a.title || "Untitled chat"}</span></div>
+        <div className="m-muted">{[a.step, workers, when(Date.parse(a.endedAt ?? a.startedAt))].filter(Boolean).join(" · ")}</div>
+      </button>
+    );
+  };
+  const chatRow = (c: Chat) => {
+    const job = jobOf(c);
+    return (
+      <button key={c.id} className="m-row" onClick={() => open(repo, c.id)}>
+        <div className="m-row-title">{job && <StatePill state="running" />}<span className="m-clip">{c.title || "Untitled chat"}</span></div>
+        <div className="m-muted">{job ? `on ${job.host}` : when(c.updatedAt)}</div>
+      </button>
+    );
+  };
+  const now = [...item.work.filter(busy).map(workRow), ...rest.filter(jobOf).map(chatRow)];
+  const earlier = [...item.work.filter((w) => !busy(w)).map(workRow), ...rest.filter((c) => !jobOf(c)).map(chatRow)];
   return (
-    <main className="m-list">
-      {waiting.length > 0 && <h2 className="m-sec">Needs you</h2>}
-      <ApprovalCards list={waiting} title={(c, p) => p.chats.find((x) => x.id === c)?.title || "Untitled chat"} act={act} />
-      {pending.length > 0 && <h2 className="m-sec">Sent, waiting for the desk</h2>}
-      {pending.map((p) => (
-        <div key={p.id} className="m-row m-pending">
-          <div className="m-row-title">{p.text.slice(0, 80)}</div>
-          <div className="m-muted">{projects[p.repo]?.name ?? p.repo} · sent {when(p.at)}</div>
-        </div>
-      ))}
-      {running.length > 0 && <h2 className="m-sec">Running</h2>}
-      {running.map((x) => row(x, `on ${x.run!.host}`))}
-      <h2 className="m-sec">Finished</h2>
-      {done.map((x) => row(x, when(x.end)))}
-      {!running.length && !done.length && <p className="m-muted m-pad">Nothing has run yet. Use Send to give the desk some work.</p>}
-    </main>
+    <>
+      {target === "ai" ? (
+        <AgentThread repo={repo!} hist={agent.hist} />
+      ) : (
+        <main className="m-list">
+          {!repo && item.id && <p className="m-muted m-note">This project isn't on GitHub, so the phone can show its state but not open its chats.</p>}
+          {asks.length + item.noCard.length > 0 && <h2 className="m-sec">Needs you</h2>}
+          {project && <ApprovalCards list={asks.map((a) => ({ project, a }))} title={chatTitle} act={act} />}
+          <NoCardRows list={item.noCard} open={open} />
+          {now.length > 0 && <h2 className="m-sec">Running</h2>}
+          {now}
+          {pending.length > 0 && <h2 className="m-sec">Sent, waiting for the desk</h2>}
+          {pending.map((p) => (
+            <div key={p.id} className="m-row m-pending">
+              <div className="m-row-title"><span className="m-clip">{p.text}</span></div>
+              <div className="m-muted">sent {when(p.at)}</div>
+            </div>
+          ))}
+          {cloud && <CloudJobs repo={repo} />}
+          {earlier.length > 0 && <h2 className="m-sec">Earlier</h2>}
+          {earlier}
+          {repo && !project && <p className="m-muted m-pad">Loading…</p>}
+          {project && !now.length && !earlier.length && !pending.length && <p className="m-muted m-pad">No chats yet. Write below to start one.</p>}
+        </main>
+      )}
+      {sent && <p className="m-muted m-note" role="status">{sent}</p>}
+      {target && (
+        <Composer
+          photos={target === "desk"}
+          placeholder={{ desk: "Start a new chat on the desk…", cloud: "Give a cloud agent a job…", ai: "Ask the AI…" }[target]}
+          to={targets.length > 1 && (
+            <select className="m-to" aria-label="Send to" value={target} onChange={(e) => (setTo(e.target.value as Target), setSent(""))}>
+              {targets.map(([t, label]) => <option key={t} value={t}>To: {label}</option>)}
+            </select>
+          )}
+          onSend={async (text, image) => {
+            if (target === "ai") return agent.ask(text);
+            if (target === "desk") return send(repo!, { text, image });
+            await startCloudJob(text, repo ?? undefined);
+            setSent("Sent to the cloud agents.");
+          }}
+        />
+      )}
+    </>
   );
 }
 
 type Control = "stop" | "resume";
-function ChatView({ project, chat, pending, send, refresh, act, control, open }: { project: Project; chat: Chat; pending: Pending[]; send: (text: string, image?: string) => Promise<void>; refresh: () => void; act: Act; control: (repo: string, chatId: string, what: Control) => Promise<void>; open: (repo: string | null, chatId: string) => void }) {
+function ChatView({ project, chat, files, pending, send, refresh, act, control, open }: { project: Project; files: StatusFile[] | null; chat: Chat; pending: Pending[]; send: (text: string, image?: string) => Promise<void>; refresh: () => void; act: Act; control: (repo: string, chatId: string, what: Control) => Promise<void>; open: (repo: string | null, chatId: string) => void }) {
   const [msgs, setMsgs] = useState<Msg[] | null>(() => JSON.parse(localStorage.getItem(`thread.${chat.id}`) ?? "null") as Msg[] | null);
   const [err, setErr] = useState("");
   const [sent, setSent] = useState<Record<string, Control>>({});
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const { files } = useStatuses();
   const st = files ? chatStatus(files, chat.id, Date.now()) : undefined;
   const jobRun = isRunning(project.jobs, chat.id);
   // The desks' status is fresher than the job lines; a chat no desk lists any more falls back to them.
@@ -676,6 +713,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<Tab>("chats");
+  const [stars, setStars] = useState(starredProjects);
   const [pairing, setPairing] = useState(false);
   const screen = stack[stack.length - 1];
   const app = useAppUpdate(signedIn);
@@ -730,13 +768,27 @@ function App() {
         setLoading(false);
       });
   }, []);
+  const { files, err: statusErr } = useStatuses(signedIn);
   useEffect(() => {
-    if (signedIn && tab !== "chats") refresh(); // the Chats screen loads a project only when one is opened
-  }, [signedIn, refresh, tab]);
+    if (signedIn && statusErr && !session.token()) setSignedIn(false); // GitHub refused the token
+  }, [signedIn, statusErr]);
+  const loaded: Loaded[] = Object.values(projects).map((p) => {
+    const asks = openAsks(p).map((a) => a.chat);
+    return { repo: p.repo, name: p.name, chats: p.chats, running: p.chats.filter((c) => isRunning(p.jobs, c.id)).map((c) => c.id), asks, answered: p.approvals.map((a) => a.chat).filter((c) => !asks.includes(c)) };
+  });
+  const items = listProjects(files ?? [], loaded, Date.now(), stars, hasCloud());
+  const asks = loaded.flatMap((p) => p.asks);
+  // The status says an agent waits before its prompt card gets here: fetch at once, then every minute until it does.
+  const missing = (files ?? []).flatMap((f) => f.agents.filter((a) => a.state === "waiting" && !asks.includes(a.chatId)).map((a) => a.chatId)).sort().join(" ");
   useEffect(() => {
-    const t = setInterval(() => document.visibilityState === "visible" && tab !== "chats" && refresh(), 2 * 60_000);
+    if (signedIn) refresh();
+  }, [signedIn, refresh, missing]);
+  const inChat = screen.kind === "chat"; // an open chat refreshes on its own timer
+  useEffect(() => {
+    if (inChat) return;
+    const t = setInterval(() => document.visibilityState === "visible" && refresh(), pending.length ? 30_000 : missing ? 60_000 : 120_000);
     return () => clearInterval(t);
-  }, [refresh, tab]);
+  }, [refresh, inChat, pending.length, missing]);
 
   if (!signedIn) return <SignIn done={() => setSignedIn(true)} />;
   if (pairing) return <SignIn done={() => (setPairing(false), refresh())} cancel={() => setPairing(false)} />;
@@ -761,11 +813,18 @@ function App() {
       {loading ? "…" : "Refresh"}
     </button>
   );
+  const loadInto = (repo: string) => loadOneProject(repo).then((p) => (setProjects((v) => ({ ...v, [repo]: p })), cache.set({ ...cache.get(), [repo]: p }), setErr("")));
+  const fail = (e: Error) => setErr(e.message);
   const openAgent = (repo: string | null, chatId: string) => {
     if (!repo) return setErr("This project has no GitHub remote, so the phone can't open its chats.");
     const show = () => go({ kind: "chat", repo, chatId });
     if (projects[repo]?.chats.some((c) => c.id === chatId)) return show();
-    loadOneProject(repo).then((p) => (setProjects((v) => ({ ...v, [repo]: p })), cache.set({ ...cache.get(), [repo]: p }), setErr(""), show()), (e: Error) => setErr(e.message));
+    loadInto(repo).then(show, fail);
+  };
+  // Shows what is cached at once and fetches just this project's news.
+  const openProject = (item: ProjectItem) => {
+    go({ kind: "project", id: item.id });
+    if (item.repo) loadInto(item.repo).catch(fail);
   };
   const errorLine = err && <div className="m-error">{err}</div>;
 
@@ -793,16 +852,35 @@ function App() {
           {reload}
         </Header>
         {errorLine}
-        <ChatView project={project} chat={chat} pending={pending.filter((p) => p.chat === chat.id)} send={(text, image) => send(project.repo, { chat: chat.id, text, image })} refresh={refresh} act={act} control={(repo, id, what) => send(repo, what === "stop" ? { chat: id, stop: true } : { chat: id, resume: true })} open={openAgent} />
+        <ChatView project={project} chat={chat} pending={pending.filter((p) => p.chat === chat.id)} send={(text, image) => send(project.repo, { chat: chat.id, text, image })} refresh={refresh} act={act} files={files} control={(repo, id, what) => send(repo, what === "stop" ? { chat: id, stop: true } : { chat: id, resume: true })} open={openAgent} />
       </div>
     );
   }
 
-  const badge = Object.values(projects).reduce((n, p) => n + p.approvals.filter((a) => !answered.get().includes(a.request)).length, 0);
-  const list = Object.values(projects).sort((a, b) => (b.chats[0] ? Math.max(...b.chats.map((c) => c.updatedAt)) : 0) - (a.chats[0] ? Math.max(...a.chats.map((c) => c.updatedAt)) : 0));
+  if (screen.kind === "project") {
+    const item = items.find((i) => i.id === screen.id);
+    if (!item) return <Header title="Project not found" back={back} />;
+    const starred = stars.includes(item.id);
+    return (
+      <div className="m-screen">
+        <Header title={item.name} back={back}>
+          {item.repo && (
+            <button className="m-star" aria-label="Star this project" aria-pressed={starred} onClick={() => { setStars(toggleStar(item.id)); watchSetup(); }}>
+              {starred ? "★" : "☆"}
+            </button>
+          )}
+          {reload}
+        </Header>
+        {errorLine}
+        <ProjectView key={item.id} item={item} project={projects[item.id]} pending={pending.filter((p) => p.repo === item.id && !p.chat)} send={send} act={act} open={openAgent} />
+      </div>
+    );
+  }
+
+  const needs = new Set([...asks, ...items.flatMap((i) => i.noCard.map((a) => a.chatId))]).size;
   return (
     <div className="m-screen">
-      <Header title={{ chats: "Chats", inbox: "Inbox", send: "Send work", settings: "Settings" }[tab]}>{reload}</Header>
+      <Header title={tab === "chats" ? "Chats" : "Settings"}>{reload}</Header>
       {errorLine}
       {app.update && (
         <div className="m-controls" role="status">
@@ -810,15 +888,13 @@ function App() {
           <button className="m-primary" disabled={app.busy} onClick={app.install}>Update</button>
         </div>
       )}
-      {tab === "chats" && <ChatsView open={openAgent} newChat={() => setTab("send")} />}
-      {tab === "inbox" && <InboxView projects={projects} pending={pending.filter((p) => !p.chat)} open={(repo, chatId) => go({ kind: "chat", repo, chatId })} act={act} />}
-      {tab === "send" && <SendView projects={list} send={send} />}
+      {tab === "chats" && <HomeView items={items} projects={projects} pending={pending} stars={stars} files={files} err={statusErr} openProject={openProject} open={openAgent} act={act} />}
       {tab === "settings" && <SettingsView projects={projects} onSignOut={signOut} onPair={() => setPairing(true)} app={app} />}
       <nav className="m-tabs">
-        {(["chats", "inbox", "send", "settings"] as Tab[]).map((t) => (
-          <button key={t} className={t === tab ? "on" : ""} onClick={() => setTab(t)}>
-            {{ chats: "Chats", inbox: "Inbox", send: "Send", settings: "Settings" }[t]}
-            {t === "inbox" && badge > 0 ? ` (${badge})` : ""}
+        {(["chats", "settings"] as Tab[]).map((t) => (
+          <button key={t} className={t === tab ? "on" : ""} aria-current={t === tab ? "page" : undefined} onClick={() => setTab(t)}>
+            {{ chats: "Chats", settings: "Settings" }[t]}
+            {t === "chats" && needs > 0 ? ` (${needs})` : ""}
           </button>
         ))}
       </nav>

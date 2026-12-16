@@ -44,7 +44,7 @@ It is a Capacitor app: the React code in `mobile/` runs in the phone's WebView, 
 
 | Path | Role |
 |---|---|
-| `mobile/main.tsx` | The app: sign-in, QR scanner (`jsqr`), tabs, inbox, chat view, send view, settings, photo shrinking, dictation |
+| `mobile/main.tsx` | The app: sign-in, QR scanner (`jsqr`), home, project and chat screens, settings, photo shrinking, dictation |
 | `mobile/github.ts` | Everything that talks to GitHub: device-flow sign-in, opening the pairing QR, listing repos, reading the `desk-chats` branch, writing inbox files, and the phone agent's file tools |
 | `mobile/agent.ts` | The phone's own agent loop (Haiku first, `escalate` to Sonnet or Opus) |
 | `mobile/cloud.tsx` | Cloud-agent jobs: start, list, cancel |
@@ -153,7 +153,7 @@ The phone's project list (`projectRepos` in `mobile/github.ts`, merge in `mergeR
 - **Paired phone:** that merged list is the whole list; the account isn't scanned.
 - **Never-paired phone (signed in by GitHub device flow, no QR repos):** the phone scans every repo the account can reach that has a `desk-chats` branch, then adds status repos the scan missed.
 
-**Stars:** the Send picker has a star button for the chosen project. Stars are stored on the phone in `localStorage` key `stars` (a JSON list of `owner/name`) and survive sign-out. Starred projects sort first on Send, Chats and Inbox (`sortStarred`, stable, so the rest keep their order). `starredProjects()` in `mobile/github.ts` returns the ids for the closed-app alerts.
+**Stars:** a project's page has a star button in its header. Stars are stored on the phone in `localStorage` key `stars` (a JSON list of `owner/name`) and survive sign-out. Starred projects sort first on the home screen (`sortStarred`, stable, so the rest keep their order). `starredProjects()` in `mobile/github.ts` returns the ids for the closed-app alerts.
 
 ## Messages from the phone
 
@@ -231,15 +231,15 @@ An answered card hides at once. The answer reaches the desk on its next sync.
 
 ## The three send targets
 
-**Send** shows only the targets the desk set up.
+The box at the bottom of a project's page starts new work there. Its **To** menu shows only the targets the desk set up. It is back on Desk each time a project is opened, so the page opens on the project's work.
 
 ### Desk
 
-Pick a project, write, optionally attach a photo or dictate. It becomes an inbox file as above. "Sent, waiting for the desk" lists it until the inbox file is gone.
+Write, optionally attach a photo or dictate. It becomes an inbox file as above. "Sent, waiting for the desk" on the project's page lists it until the inbox file is gone.
 
 ### Cloud agents
 
-Shown when the QR carried a cloud login with a pin. `startCloudJob` posts to `/user/jobs` on the superadmin desk with the prompt and, if a project is picked, `https://github.com/<owner/name>.git`. Any free agent takes it, on the desk's default model. The list below refreshes every 10 seconds and has **Cancel**. Calls go through `DeskWatchPlugin.cloud`, which trusts only the desk's pinned key, so no certificate is installed on the phone. The phone must be on a network that reaches the superadmin desk. See [CLOUD-AGENTS.md](./CLOUD-AGENTS.md).
+Shown when the QR carried a cloud login with a pin. `startCloudJob` posts to `/user/jobs` on the superadmin desk with the prompt and, except under **No project**, `https://github.com/<owner/name>.git`. Any free agent takes it, on the desk's default model. The project's page lists its cloud jobs, refreshed every 10 seconds, with **Cancel**; jobs sent without a project are under **No project** on the home screen. Calls go through `DeskWatchPlugin.cloud`, which trusts only the desk's pinned key, so no certificate is installed on the phone. The phone must be on a network that reaches the superadmin desk. See [CLOUD-AGENTS.md](./CLOUD-AGENTS.md).
 
 ### AI
 
@@ -278,13 +278,12 @@ While the app is open, it refreshes every 2 minutes when visible, and a chat vie
 
 ## Screens
 
-- **Chats** (opens first, `ChatsView`): a messaging-style list of every desk's conversations from the `status/<computer>` branches of `<login>/desk-sync` (`useStatuses` in `main.tsx`, `loadStatuses` in `github.ts`), grouped by desk, starred projects first, running/waiting first. Only managers and chats with no manager are rows; a worker whose manager is listed lives inside that manager's chat. Each row has a state pill, the project, the current step, and "N workers, M active". **New chat** goes to Send. Polled every 10 s while visible, with ETags. A desk silent for 5 minutes shows "desk offline" and its live chats as stale. Tapping one loads only that project's desk-chats, then opens the chat. Chats that finished more than about an hour ago are not in the status files, so they are only in the Inbox.
-- **Inbox:** "Needs you" (prompt cards), "Sent, waiting for the desk", "Running" (with the computer), "Finished" (last 30).
+- **Chats** (the home screen, `HomeView`): "Needs you" first (prompt cards from every project, and agents waiting on something the phone has no card for, such as a saved login), then one card per project with how many chats need you and how many are running, or when it was last active. The screen is split into two panes that scroll separately: **Active** (something runs, needs you, or was sent from this phone and not yet picked up) above **Not active**. The order is starred, needs you, running, most recent (`listProjects` in `mobile/status.ts`). State comes from the `status/<computer>` branches of `<login>/desk-sync` (`useStatuses` in `main.tsx`, `loadStatuses` in `github.ts`), polled every 10 s while visible. A desk that stopped reporting is named at the top, and its live chats show as "desk offline". The tab shows how many chats need you.
+- **Project** (`ProjectView`): that project's "Needs you", "Running", "Sent, waiting for the desk", "Cloud jobs" and "Earlier", with the box that starts new work at the bottom. A worker whose manager is in the same project is counted in its manager's row and opened from that chat; a worker in another project also has its own row there. Chats that finished more than about an hour ago are not in the status files, so they come from the project's `chats.json`. Opening a project shows what is cached and fetches only that project. A project with no GitHub remote shows its state, but its chats can't be opened.
 - **Chat:** a control bar (state pill, current step, and **Stop** while running or waiting, **Resume** otherwise, nothing while the desk is offline), then the chat's **Workers** (open while any is active): each with its state, step, its own Stop/Resume, and tap to open it. Cloud jobs listed as workers have no buttons. Below that, the conversation rendered with the desk's components (the live line shows the status `step`), prompt cards for that chat, and a composer. State comes from the status files (`chatStatus` in `mobile/status.ts`), polled every 10 s; a chat no desk lists any more falls back to its job lines (running, or "idle"). After a Stop or Resume the button reads "Stop sent"/"Resume sent" until the state changes.
-- **Send:** target (Desk, Cloud agents, AI), project, composer, and cloud jobs or the AI chat.
 - **Settings:** what the desk set up and **Scan the desk's code again**; notifications; the app version and **Check for updates** (Android); account and **Sign out**; each desk's computer name and when it last ran a job.
 
-The Android back button walks the WebView history; each screen is one history entry. The header shows the shield logo and "AgenticOps Remote".
+The Android back button walks the WebView history; each screen is one history entry. The home screen's header shows the shield logo.
 
 A chat is shown as running when its last job line is a `start` less than 6 hours old (a crash leaves no `end` line).
 
