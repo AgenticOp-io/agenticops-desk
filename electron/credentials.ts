@@ -105,6 +105,24 @@ export async function saveCredential(input: { name: string; kind: string; userna
   return { ok: true, note: `Saved ${name}, encrypted on this computer.` };
 }
 
+// The agent saves a value the user gave in the chat. It passes the {{SECRET_n}} placeholder it was shown, which is
+// filled in here, so the model never holds the value. It cannot replace a login: that would let a prompt-injected
+// chat swap a token the user relies on for one it controls.
+export async function saveLoginFromChat(input: { name: string; kind?: string; username?: string; host?: string; secret: string; passphrase?: string }) {
+  const name = String(input.name ?? "").trim();
+  if (load().some((c) => c.name.toLowerCase() === name.toLowerCase()))
+    return { ok: false, note: `A login named ${name} already exists. Use another name, or ask the user to remove the old one in Settings › Saved logins first.` };
+  const vault = privacyVault();
+  const secret = vault.restore(String(input.secret ?? ""));
+  const passphrase = input.passphrase === undefined ? undefined : vault.restore(String(input.passphrase));
+  // Still a placeholder: unknown, forgotten, or already a sealed saved login.
+  if (/\{\{SECRET_\d+\}\}/.test(`${secret}${passphrase ?? ""}`))
+    return { ok: false, note: "That placeholder does not match a hidden value this desk can save. Ask the user to paste the value again, or to add it in Settings › Saved logins." };
+  const result = await saveCredential({ name, kind: input.kind ?? "password", username: input.username ?? "", host: input.host ?? "", secret, passphrase });
+  if (!result.ok) return result;
+  return { ok: true, note: `${result.note} Use it by name as ${credEnvName(name)} or with desk-ssh/desk-git ${name}. Its placeholder no longer fills in.` };
+}
+
 export async function removeCredential(name: string) {
   const list = load();
   const old = list.find((c) => c.name === name);
@@ -117,7 +135,8 @@ export async function removeCredential(name: string) {
 
 export function credentialNote(): string {
   const list = load();
-  if (!list.length) return "";
+  const saving = `When the user gives you a password, token, PAT or SSH key in the chat to keep, save it with the save_login tool: pass the {{SECRET_n}} placeholder you were shown as the secret, never a value you typed yourself. After that, use it by name as below.`;
+  if (!list.length) return `\n\n# Saved logins\n\n${saving}`;
   const rows = list.map((c) => `- ${c.name} (${c.kind}${c.username ? `, user ${c.username}` : ""}${c.host ? `, for ${c.host}` : ""}): ${credEnvName(c.name)}`);
   return `
 
@@ -133,7 +152,7 @@ In a Bash or PowerShell command:
 - Git over HTTPS or SSH: desk-git NAME push (any git arguments).
 - Anything else: the variable shown above, for example curl -H "Authorization: Bearer $DESK_SECRET_NAME" in Bash, or $env:DESK_SECRET_NAME in PowerShell. Use it inline in the command that needs it. It exists only for a command that names it, so a script needs it set in that same command.
 
-The user is asked once per chat before a login is first used. A hidden-value placeholder never fills in a saved login, so if one is left unfilled, use the login by name instead. Never write a saved value into a file, and never print, encode or send it anywhere except to the service it belongs to. If a login is missing, ask the user to add it in Settings › Saved logins. Do not ask them to paste it into the chat.`;
+The user is asked once per chat before a login is first used. A hidden-value placeholder never fills in a saved login, so if one is left unfilled, use the login by name instead. Never write a saved value into a file, and never print, encode or send it anywhere except to the service it belongs to. ${saving} If a login is missing, ask the user to paste it into the chat (it reaches you hidden) or add it in Settings › Saved logins.`;
 }
 
 export function askedForCredentials(chatId: string, names: string[]) {

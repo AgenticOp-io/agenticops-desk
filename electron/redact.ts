@@ -43,6 +43,8 @@ const DEVICE = new RegExp(
 );
 // Plain speech: "the password is hunter2", "my PSK was: abc".
 const SPOKEN = new RegExp(`(\\b${WORD}\\s+(?:is|was|=|:)\\s*:?\\s*)(["']?)([^\\s"']{3,256})\\2`, "gi");
+// Short words people type in chat: "pass: hunter2", "PAT=abc123", "pw: x". Only with : or =, since "pass" is also English.
+const SHORT = /\b((?:pass|pat|pw)\s*[:=]\s*)(["'`]?)([^\s"'`]{3,256})\2/gi;
 // user:pass@host in URLs.
 const URL_CRED = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)([^\s@/]{1,256})@/gi;
 // Authorization: Bearer abc / Basic abc
@@ -141,6 +143,11 @@ export class Vault {
     out = out.replace(SPOKEN, (m, head: string, q: string, value: string) => {
       const v = value.replace(/[.,;:!?)]+$/, "");
       if (keep(v) || CODE_LIKE.test(v) || /^(?:the|a|an|not|set|stored|saved|in|on|from|required|correct|wrong|missing|empty|incorrect|invalid|valid|still|now|also)$/i.test(v)) return m;
+      return `${head}${q}${hide(v)}${value.slice(v.length)}${q}`;
+    });
+    out = out.replace(SHORT, (m, head: string, q: string, value: string) => {
+      const v = q ? value : value.replace(/[.,;!?)]+$/, "");
+      if (keep(v) || CODE_LIKE.test(v) || PATH_LIKE.test(v)) return m;
       return `${head}${q}${hide(v)}${value.slice(v.length)}${q}`;
     });
     return { text: out, hidden: seen.size };

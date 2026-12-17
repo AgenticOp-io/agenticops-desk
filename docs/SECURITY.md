@@ -50,6 +50,8 @@ Designed so an agent can use a secret without seeing it, and you decide when it 
 4. For a password, a small helper in the app's `bin` folder answers `ssh` or `git` from that variable. An SSH key stays in its file for about 60 seconds, since `ssh` needs to read it there. A key's passphrase is answered by the same helper, so it counts as the command's one password.
 5. Command output is scrubbed before the agent sees it. Saved values are on the Always hide list.
 
+**Saved from the chat:** the agent's `save_login` tool takes the placeholder of a value the user pasted. The value is filled in only in the main process, so the model never holds it. The tool can't replace an existing login, since that would let a chat swap a token the user relies on for one it controls. In an untrusted folder it asks first, like other tools. A pasted value stays in that chat's local history, which isn't encrypted.
+
 **What this gives you**
 
 - The agent receives names, not values.

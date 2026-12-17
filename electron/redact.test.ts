@@ -22,6 +22,14 @@ test("a copy leaving this computer hides typed logins and keeps ordinary words",
   for (const t of ["username ADMIN password PASSWORD", "password123!", "password: hunter2secret"]) assert.equal(hideForSync(hideForSync(t)), hideForSync(t));
 });
 
+test("short chat words hide the value after : or = only", () => {
+  assert.equal(hidden("user bob pass: hunter2x"), "user bob pass: {{SECRET" + "_1}}");
+  assert.equal(hidden("my PAT=abc123def456"), "my PAT={{SECRET" + "_1}}");
+  assert.equal(hidden("pw: `S3cr3t!`"), "pw: `{{SECRET" + "_1}}`");
+  assert.equal(hidden("the first pass is slow"), "the first pass is slow");
+  assert.equal(hidden("a pat on the back"), "a pat on the back");
+});
+
 test("a sealed value never comes back through its placeholder", () => {
   const v = new Vault();
   v.sealed = (value) => value === "saved-login-value";

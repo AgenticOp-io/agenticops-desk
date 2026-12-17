@@ -11,6 +11,7 @@ import { startLearner } from "./trainModel";
 import { gpuStatus, releaseGpu, reserveGpu, startGpuLedger } from "./gpuLedger";
 import { teamView } from "./team";
 import { askLayout } from "./main/layout";
+import { saveLoginFromChat } from "./credentials";
 import { LAYOUT_PANELS, type LayoutRequest } from "./pure/layout";
 
 // The ops desk tool, available to every chat. It runs ONE read-only git or gh status command and hands the
@@ -101,6 +102,22 @@ export function initOpsTools() {
         }
       },
     );
+    const login = tool(
+      "save_login",
+      "Save a password, token, PAT or SSH private key the user gave you in this chat as an encrypted saved login, so later commands and chats can use it by name without anyone seeing the value. Pass the {{SECRET_n}} placeholder you were shown as secret; it is filled in on the user's computer. It never replaces an existing login.",
+      {
+        name: z.string().min(1).max(64).describe("Short name: letters, digits, - and _, e.g. github-work or core-router."),
+        kind: z.enum(["password", "token", "ssh-key"]),
+        secret: z.string().min(1).max(20_000).describe("The placeholder, e.g. works."),
+        username: z.string().max(200).optional(),
+        host: z.string().max(200).optional().describe("Where it is used, e.g. github.com or 10.0.0.1."),
+        passphrase: z.string().max(2000).optional().describe("An SSH key's passphrase placeholder, if it has one."),
+      },
+      async (args) => {
+        const r = await saveLoginFromChat(args);
+        return { content: [{ type: "text", text: r.note }], isError: !r.ok };
+      },
+    );
     const target = z.string().min(1).max(100).describe('"local" for this computer\'s GPU, or a GPU machine\'s host name such as "agenticop-gpu".');
     const text = (r: { ok: boolean; text: string }) => ({ content: [{ type: "text" as const, text: r.text }], isError: !r.ok });
     const role = () => {
@@ -168,7 +185,7 @@ export function initOpsTools() {
         text(await askLayout({ action: action === "show" ? "show_panel" : action === "view" ? "set_view" : action, ...rest } as LayoutRequest)),
     );
     return {
-      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, gen, canvas, mem, gpuRes, gpuRel, gpuStat, layoutView, layoutChat, layoutProject, layoutPanel] }) },
+      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, gen, canvas, mem, login, gpuRes, gpuRel, gpuStat, layoutView, layoutChat, layoutProject, layoutPanel] }) },
       allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__generate_image", "mcp__ops__show_canvas", "mcp__ops__recall", "mcp__ops__gpu_reserve", "mcp__ops__gpu_release", "mcp__ops__gpu_status", "mcp__ops__desk_layout", "mcp__ops__desk_chat", "mcp__ops__desk_project", "mcp__ops__desk_panel"],
     };
   });

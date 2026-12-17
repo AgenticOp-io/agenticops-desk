@@ -243,6 +243,8 @@ On by default, in **Settings → Privacy & logins**.
 
 **To add one:** give it a name such as `core-router`, pick **Password**, **Token or PAT**, or **SSH private key**, optionally add a username and host, and save. A key locked with a passphrase takes the passphrase in the field under it; ssh gets it the same way it gets a saved password. To change a value, use **Replace** and save with the same name. A saved value can't be read back, so keep your own copy if you might need it elsewhere.
 
+**Or give it to the agent:** paste it into the chat and say what it is, for example "save this as github-work, it's my PAT: ghp_…". Privacy Mode hides it before it leaves your computer, and the agent saves it from the hidden copy, so it never sees the value. The agent can only add new logins. To replace or remove one, use Settings. The value stays in that chat's saved history on this computer, as anything you type does.
+
 **Using one:** ask the agent in plain words, for example "check uptime on the core router using core-router". The agent runs one of these:
 
 | Use | Command |
