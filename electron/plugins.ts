@@ -1,6 +1,7 @@
 import { shell } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ensureClaudeBinary } from "./claudeBinary";
 import { quietThreads } from "./resourceGuard";
@@ -128,21 +129,29 @@ export async function signInPlugin(id: string): Promise<PluginResult> {
   if (!ID.test(id)) return { ok: false, output: "Bad plugin id." };
   const p = (await listPlugins()).installed.find((x) => x.id === id);
   if (!p?.mcp || !p.installPath) return { ok: false, output: "This plugin has no MCP server to sign in to." };
-  let servers: string[] = [];
+  let servers: Record<string, { url?: string }> = {};
   try {
     const cfg = JSON.parse(readText(path.join(p.installPath, ".mcp.json"))) as Record<string, unknown>;
-    servers = Object.keys((cfg.mcpServers as object | undefined) ?? cfg);
+    servers = ((cfg.mcpServers as object | undefined) ?? cfg) as typeof servers;
   } catch {
     return { ok: false, output: "Could not read this plugin's MCP server list." };
+  }
+  // Claude Code drops a plugin server when the user's own config has one at the same URL; sign in to that one instead.
+  let mine: Record<string, { url?: string }> = {};
+  try {
+    mine = (JSON.parse(readText(path.join(os.homedir(), ".claude.json"))) as { mcpServers?: typeof mine }).mcpServers ?? {};
+  } catch {
+    /* no user config: plugin names only */
   }
   const plugin = id.split("@")[0];
   const out: string[] = [];
   let ok = true;
-  for (const s of servers) {
+  for (const [s, cfg] of Object.entries(servers)) {
+    const name = Object.entries(mine).find(([, m]) => cfg?.url && m?.url === cfg.url)?.[0] ?? `plugin:${plugin}:${s}`;
     // Five minutes for the user to finish signing in on the browser page.
     // The CLI can fail to launch a browser from here, so open the first https link it prints ourselves.
     let opened = false;
-    const r = await claude(["mcp", "login", `plugin:${plugin}:${s}`], 300_000, (t) => {
+    const r = await claude(["mcp", "login", name], 300_000, (t) => {
       const url = !opened && /https:\/\/[^\s"'<>]+/.exec(t)?.[0];
       if (url) {
         opened = true;
