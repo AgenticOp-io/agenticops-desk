@@ -327,6 +327,17 @@ export function App() {
     })();
   }, []);
 
+  // A remote added in a terminal or by an agent moves the project from Local to its login's group.
+  useEffect(() => {
+    const reload = () => void window.desk.listCursorProjects().then(setProjects).catch(() => undefined);
+    const timer = setInterval(reload, 60_000);
+    window.addEventListener("focus", reload);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", reload);
+    };
+  }, []);
+
   useEffect(() => {
     if (!status) return;
     const timer = setTimeout(() => setStatus(""), 8000);

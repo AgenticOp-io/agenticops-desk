@@ -8,7 +8,7 @@ import { catchupBriefing, listCursorChats, readCursorChat } from "../cursor";
 import { addProject, applyProjectCleanup, chatLastUsedMap, moveChatToProject, projectCleanupPlan, listLibraryProjects, deletedChatIds, loadThread, rememberChats, rememberedChats, removeProject, saveThread, touchChat, upsertChat } from "../library";
 import { carryProjectMemory } from "../memory";
 import { removeCursorFolders, reviewCursorRemoval } from "../cursorConvert";
-import { remoteOfPath, scheduleDeskSync } from "../deskSync";
+import { refreshProjectRemotes, remoteOfPath, scheduleDeskSync } from "../deskSync";
 import { runGit } from "../features";
 import { loadSettings } from "../settings";
 import { setWorkspace, pickFolder, locateAndCarry, keyMatch, realDir, SAFE_ID } from "./workspace";
@@ -32,7 +32,15 @@ export function registerProjectsIpc() {
     return setWorkspace(dir);
   });
 
-  ipcMain.handle("cursor:projects", () => listLibraryProjects());
+  // A folder that gained a GitHub remote after startup moves out of Local; re-read remotes at most every 20s.
+  let remotesAt = 0;
+  ipcMain.handle("cursor:projects", async () => {
+    if (Date.now() - remotesAt > 20_000) {
+      remotesAt = Date.now();
+      await refreshProjectRemotes().catch(() => undefined);
+    }
+    return listLibraryProjects();
+  });
   // given: a folder an agent named through desk_project; the mouse leaves it out and picks in the dialog.
   ipcMain.handle("projects:add", async (_e, given?: unknown) => {
     let picked = "";
