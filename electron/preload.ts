@@ -208,7 +208,7 @@ contextBridge.exposeInMainWorld("desk", {
     ipcRenderer.on("claude:event", listener);
     return () => ipcRenderer.removeListener("claude:event", listener);
   },
-  onFirstRun: (cb: (s: { text: string; failed: boolean; github?: boolean }) => void) => {
+  onFirstRun: (cb: (s: { text: string; failed: boolean; github?: boolean; noCli?: boolean }) => void) => {
     const listener = (_: unknown, s: { text: string; failed: boolean; github?: boolean }) => cb(s);
     ipcRenderer.on("firstrun:status", listener);
     return () => ipcRenderer.removeListener("firstrun:status", listener);

@@ -48,12 +48,13 @@ export function convertNote(report: ConvertReport | null) {
 }
 
 // Git and Hybrid need a signed-in GitHub CLI. The window is GitHub's own approval page.
-export async function ensureGitHubLogin(): Promise<{ ok: boolean; note: string }> {
+export async function ensureGitHubLogin(): Promise<{ ok: boolean; note: string; noCli?: boolean }> {
   const home = app.getPath("home");
   const status = await run("gh", ["auth", "status"], home, 20_000);
   if (status.ok) return { ok: true, note: "GitHub is already signed in." };
-  if (/ENOENT|not recognized|not found/i.test(status.output)) {
-    return { ok: false, note: "Install the GitHub CLI (gh), then press Retry." };
+  // Ask gh itself: an expired login's status text can say "not found" too, and that must reopen sign-in, not ask for an install.
+  if (!(await run("gh", ["--version"], home, 20_000)).ok) {
+    return { ok: false, note: "Install the GitHub CLI (gh), then press Retry.", noCli: true };
   }
   if (process.platform !== "win32") return { ok: false, note: "Run `gh auth login` in a terminal, then press Retry." };
   await new Promise<void>((resolve) => {
@@ -77,7 +78,8 @@ export async function firstRunSetup(): Promise<void> {
   const file = path.join(app.getPath("userData"), "install-choices.json");
   if (!existsSync(file)) return;
   firstRunBusy = true;
-  const say = (text: string, failed = false, github = false) => state.win?.webContents.send("firstrun:status", { text, failed, github });
+  const say = (text: string, failed = false, github = false, noCli = false) =>
+    state.win?.webContents.send("firstrun:status", { text, failed, github, noCli });
   try {
     let choices: ReturnType<typeof installChoices> = null;
     try {
@@ -114,7 +116,7 @@ export async function firstRunSetup(): Promise<void> {
       say("Signing in to GitHub: finish it in the window that opened.");
       const login = await ensureGitHubLogin();
       // github: the toast offers sign-up, the CLI download, and Local instead.
-      if (!login.ok) return say(login.note, true, true);
+      if (!login.ok) return say(login.note, true, true, !!login.noCli);
       say("Creating the chat repository...");
     }
     const result = await chooseChatStorage(choices.storage, choices.importCursor);
