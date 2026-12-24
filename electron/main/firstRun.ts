@@ -77,7 +77,7 @@ export async function firstRunSetup(): Promise<void> {
   const file = path.join(app.getPath("userData"), "install-choices.json");
   if (!existsSync(file)) return;
   firstRunBusy = true;
-  const say = (text: string, failed = false) => state.win?.webContents.send("firstrun:status", { text, failed });
+  const say = (text: string, failed = false, github = false) => state.win?.webContents.send("firstrun:status", { text, failed, github });
   try {
     let choices: ReturnType<typeof installChoices> = null;
     try {
@@ -113,7 +113,8 @@ export async function firstRunSetup(): Promise<void> {
     if (choices.storage !== "local") {
       say("Signing in to GitHub: finish it in the window that opened.");
       const login = await ensureGitHubLogin();
-      if (!login.ok) return say(login.note, true);
+      // github: the toast offers sign-up, the CLI download, and Local instead.
+      if (!login.ok) return say(login.note, true, true);
       say("Creating the chat repository...");
     }
     const result = await chooseChatStorage(choices.storage, choices.importCursor);
@@ -126,6 +127,13 @@ export async function firstRunSetup(): Promise<void> {
   } finally {
     firstRunBusy = false;
   }
+}
+
+// "Use Local for now" from the first-run toast: no GitHub, and the setup is not retried on the next start.
+export async function firstRunUseLocal() {
+  const result = await chooseChatStorage("local", false);
+  if (result.ok) await fs.rm(path.join(app.getPath("userData"), "install-choices.json"), { force: true }).catch(() => undefined);
+  return result;
 }
 
 // copyCursor is false when the installer was told not to import. Settings always copies.

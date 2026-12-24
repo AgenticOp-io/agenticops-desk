@@ -23,7 +23,7 @@ import { setAllowAll } from "../allows";
 import { closeWatches, initWatches } from "../watch";
 import { showWindow, createWindow, flushRendererThreads } from "./windows";
 import { watchWorkspace, runFolder } from "./workspace";
-import { sendLocalModel, importCursorOnInstall, convertIfChosen, firstRunSetup } from "./firstRun";
+import { sendLocalModel, importCursorOnInstall, convertIfChosen, firstRunSetup, firstRunUseLocal } from "./firstRun";
 import { checkAndPatch } from "./updates";
 import { state } from "./state";
 
@@ -80,6 +80,7 @@ export function registerLifecycle() {
   });
 
   ipcMain.handle("firstrun:retry", () => void firstRunSetup());
+  ipcMain.handle("firstrun:local", () => firstRunUseLocal());
 
   if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "io.agenticop.desk" : "AgenticOps Desk");
 

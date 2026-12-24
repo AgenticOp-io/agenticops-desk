@@ -213,8 +213,9 @@ declare global {
       upsertChat: (chat: CursorChat) => Promise<void>;
       saveThread: (chatId: string, messages: unknown[], entered?: boolean) => Promise<void>;
       probeClaude: () => Promise<{ found: boolean; path: string; bundled: boolean }>;
-      onFirstRun: (cb: (s: { text: string; failed: boolean }) => void) => () => void;
+      onFirstRun: (cb: (s: { text: string; failed: boolean; github?: boolean }) => void) => () => void;
       retryFirstRun: () => Promise<void>;
+      firstRunUseLocal: () => Promise<{ ok: boolean; note: string }>;
       onSetup: (cb: (text: string) => void) => () => void;
       signIn: (account?: string) => Promise<boolean>;
       completeAt: (req: { model: string; file: string; language: string; before: string; after: string }) => Promise<string>;

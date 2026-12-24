@@ -49,7 +49,7 @@ export function App() {
   // The result of something the user just did, shown briefly in the title bar. A chat's progress stays in the chat.
   const [status, setStatus] = useState("");
   const [setupNote, setSetupNote] = useState("");
-  const [firstRun, setFirstRun] = useState({ text: "", failed: false });
+  const [firstRun, setFirstRun] = useState<{ text: string; failed: boolean; github?: boolean }>({ text: "", failed: false });
   useEffect(() => window.desk.onFirstRun(setFirstRun), []);
   const [treeKey, setTreeKey] = useState(0);
   const [projects, setProjects] = useState<CursorProject[]>([]);
@@ -1303,6 +1303,22 @@ export function App() {
         <div className="toast" role="status">
           {firstRun.text}
           {firstRun.failed && <button onClick={() => void window.desk.retryFirstRun()}>Retry</button>}
+          {firstRun.github && (
+            <>
+              <button onClick={() => void window.desk.openExternal("https://github.com/signup")}>Create a GitHub account</button>
+              <button onClick={() => void window.desk.openExternal("https://cli.github.com/")}>Install the GitHub CLI</button>
+              <button
+                onClick={() =>
+                  void window.desk.firstRunUseLocal().then((r) => {
+                    setFirstRun({ text: r.note, failed: !r.ok });
+                    if (r.ok) setTimeout(() => setFirstRun({ text: "", failed: false }), 8000);
+                  })
+                }
+              >
+                Use Local for now
+              </button>
+            </>
+          )}
         </div>
       )}
       {!firstRun.text && (setupNote || status) && (
