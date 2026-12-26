@@ -519,7 +519,7 @@ On Windows setup installs, the app checks git tags every six hours, when you ope
 - If only the app's own code changed, it downloads a signed patch, which loads at the next start or from **Restart to update** (which waits while a chat is running). If a patch keeps the window from opening, the next start goes back to the code before it.
 - A change to Electron or an installed package needs the full installer. On a Windows setup install, **Download and install** fetches the setup for this computer's chip, checks it against the release's signed list, and runs it once the app has saved and closed. The new version opens by itself. It waits while a chat is running. Copies on 0.1.20 or older don't have this button, so they need the setup downloaded by hand once.
 - Portable copies, macOS and Linux need the installer from the release page.
-- The private repository is read with the GitHub CLI sign-in on this computer (`gh auth login`). The app does not carry a token. Without that sign-in, Settings → Updates says so and nothing is downloaded.
+- The repository is public, so no sign-in is needed. If the GitHub CLI is signed in (`gh auth login`), its login is used to avoid GitHub's anonymous rate limit. The app does not carry a token.
 
 ### Crash log
 

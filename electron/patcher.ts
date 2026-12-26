@@ -143,8 +143,6 @@ export const canInstallUpdate = () => canPatch();
 // Maps a downloadReleaseAssets failure back to what the user should do about it.
 function downloadMessage(reason: string | null): string {
   switch (reason) {
-    case "sign-in":
-      return "The update could not be downloaded because the GitHub CLI is not signed in. Run `gh auth login`.";
     case "not-ready":
       return "The release is not published yet. It is marked as a draft, so its files are not available. Try again in a minute.";
     case "missing":

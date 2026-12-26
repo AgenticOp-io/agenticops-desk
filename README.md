@@ -49,7 +49,9 @@ Each chat runs on one of two engines, picked in the composer's model menu:
 
 ## Status
 
-**Private beta, in daily use.** Built and used daily on Windows. macOS and Linux builds ship with every release; they get full installers but not code patches.
+**Beta, in daily use.** Built and used daily on Windows. macOS and Linux builds ship with every release; they get full installers but not code patches.
+
+**Written largely by Claude.** Nearly all of the code, tests and docs came from Claude (through Claude Code), many of those sessions running inside this app as it was built. The maintainer decided what to build, tested it and sent it back when it was wrong. Commits are authored as AgenticOp-io, so the history doesn't show this per commit.
 
 - **Chats:** a quick follow-up continues the session; a later one continues from a short local summary. A message sent while a run is still going joins that run. A run cut off by quitting resumes on the next launch if it is still recent.
 - **Permissions:** the first action in a folder asks once. After that, edits, tests, git and network commands run without a prompt. Disk format, administrator commands and shutdown still ask. Questions and plans always ask.
@@ -65,7 +67,7 @@ Each chat runs on one of two engines, picked in the composer's model menu:
 - A Claude account: sign in from **Settings → Engine & sign-in** (no CLI install needed)
 - For Direct chats, an API key per provider in **Settings → AI models → Direct AI providers** (Ollama needs none)
 - Git for Windows (for Claude Code's Bash tool); PowerShell 7 is optional
-- The GitHub CLI signed in (`gh auth login`) for sync, Git or Hybrid storage, and update checks on the private repository
+- The GitHub CLI signed in (`gh auth login`) for sync and Git or Hybrid storage
 
 ## Run
 
@@ -109,7 +111,7 @@ The Windows setup asks two questions before it copies files. First, where chats 
 | macOS Apple Silicon / Intel | `.dmg`, `.zip` |
 | Linux x64 / ARM64 | `.AppImage`, `.deb` |
 
-**Code updates (Windows setup installs):** the app checks git tags on the private repository every six hours and when you press **Settings → Updates**. A beta prerelease counts. The check uses the GitHub CLI sign-in on this computer (`gh auth login`). The app does not carry a token. If only the app's own code changed, it downloads a small signed patch, builds it in a folder of its own and checks every file; it loads at the next start, or from **Restart to update**. If a patch keeps the window from opening, the next start goes back to the code before it. A change to Electron or an installed package still needs the full installer, and so do portable copies, macOS and Linux.
+**Code updates (Windows setup installs):** the app checks this repository's git tags every six hours and when you press **Settings → Updates**. A beta prerelease counts. No sign-in is needed; if the GitHub CLI is signed in, its login is used to avoid GitHub's anonymous rate limit. The app does not carry a token. If only the app's own code changed, it downloads a small signed patch, builds it in a folder of its own and checks every file; it loads at the next start, or from **Restart to update**. If a patch keeps the window from opening, the next start goes back to the code before it. A change to Electron or an installed package still needs the full installer, and so do portable copies, macOS and Linux.
 
 The builds are not code-signed. Windows SmartScreen asks once ("More info → Run anyway"). On macOS, right-click the app and choose **Open** the first time, or run `xattr -cr /Applications/AgenticOps Desk.app`.
 

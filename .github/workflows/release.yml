@@ -33,7 +33,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1 ||
-            gh release create "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --draft --prerelease --title "AgenticOps Desk ${RELEASE_TAG} beta" --notes "Beta. Every Windows, macOS and Linux build is attached. Installed copies check the git tags of this private repository."
+            gh release create "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --draft --prerelease --title "AgenticOps Desk ${RELEASE_TAG} beta" --notes "Beta. Every Windows, macOS and Linux build is attached. Installed copies check this repository's git tags."
 
   build:
     name: ${{ matrix.label }}

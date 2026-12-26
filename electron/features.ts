@@ -487,12 +487,10 @@ function authHeaders(token: string, accept = "application/vnd.github+json"): Rec
 }
 
 // The token stays in the environment, not in the git arguments, so a failure message cannot repeat it.
+// The repository is public, so the token is optional; it only lifts GitHub's anonymous rate limit.
 async function tagsFromGit(token: string): Promise<string[] | null> {
-  const listed = await run("git", ["ls-remote", "--tags", REPO_URL], app.getPath("home"), 30_000, {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "http.extraheader",
-    GIT_CONFIG_VALUE_0: `AUTHORIZATION: bearer ${token}`,
-  });
+  const auth = token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: `AUTHORIZATION: bearer ${token}` } : undefined;
+  const listed = await run("git", ["ls-remote", "--tags", REPO_URL], app.getPath("home"), 30_000, auth);
   if (!listed.ok) return null;
   return listed.output.split(/\r?\n/).map((line) => line.split("\t")[1] ?? "").filter(Boolean);
 }
@@ -529,7 +527,6 @@ async function githubBytes(url: string, token: string): Promise<Buffer | null> {
 // Downloads named release files with the GitHub CLI sign-in. Returns null on success, or the reason it failed.
 export async function downloadReleaseAssets(tag: string, dir: string, names: string[]): Promise<string | null> {
   const token = await githubToken();
-  if (!token) return "sign-in";
   if (!isReleaseTag(tag)) return "tag";
   try {
     const res = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/${tag}`, { headers: authHeaders(token) });
@@ -552,7 +549,7 @@ export async function checkForUpdate(): Promise<{ current: string; latest: strin
   const current = await (await import("./patcher")).runningVersion();
   const note = "Installers are not code-signed. A signed setup needs a certificate, which this project does not have.";
   const token = await githubToken();
-  if (token) {
+  {
     const refs = await tagsFromGit(token);
     const latest = refs ? newestTag(refs, "v0.0.0") : null;
     if (latest && isNewerVersion(latest, current)) {
@@ -571,6 +568,6 @@ export async function checkForUpdate(): Promise<{ current: string; latest: strin
     current,
     latest: null,
     url: null,
-    note: `Could not check: the repository is private. Sign in with the GitHub CLI (gh auth login) to check for updates. ${note}`,
+    note: `Could not check: GitHub did not answer. Check your network connection and try again. ${note}`,
   };
 }

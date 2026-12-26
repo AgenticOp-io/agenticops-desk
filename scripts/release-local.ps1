@@ -63,7 +63,7 @@ try {
 
   try { gh release view $Tag --repo $repo *> $null }
   catch {
-    gh release create $Tag --repo $repo --draft --prerelease --title "AgenticOps Desk $Tag beta" --notes "Beta, built locally: Windows. Installed copies check the git tags of this private repository."
+    gh release create $Tag --repo $repo --draft --prerelease --title "AgenticOps Desk $Tag beta" --notes "Beta, built locally: Windows. Installed copies check this repository's git tags."
   }
   gh release upload $Tag @files --repo $repo --clobber
   gh release edit $Tag --repo $repo --draft=false --prerelease

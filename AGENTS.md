@@ -47,7 +47,7 @@ Chats often run inside AgenticOps Desk itself, started with `npm run dev` (`CLAU
 
 ## Remotes
 
-- `origin` → `AgenticOp-io/agenticops-desk` (private)
+- `origin` → `AgenticOp-io/agenticops-desk` (public: nothing private goes in commits)
 
 ## Git author
 
