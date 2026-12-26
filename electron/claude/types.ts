@@ -129,6 +129,8 @@ export type Session = {
   inbox?: Inbox;
   // Messages sent while the run was still starting (no inbox yet); sent right after the first turn.
   early?: { prompt: string; images?: ImageAttachment[] }[];
+  // Guides written to the inbox that the CLI has not started yet, by message uuid.
+  guides?: Map<string, SDKUserMessage>;
   // Background agents and shells still running in this Claude Code run.
   backgroundTasks?: number;
   // A steer waiting for the next Direct turn, applied before the following model call.

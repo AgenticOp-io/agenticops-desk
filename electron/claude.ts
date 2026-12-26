@@ -1,6 +1,7 @@
 import type { McpServerConfig, Query, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { app, BrowserWindow } from "electron";
 import { recordActivity } from "./activityLog";
 import { askedForCredentials, credentialsIn, fillCredentials, grantCredentials } from "./credentials";
@@ -486,7 +487,32 @@ export function guidePrompt(text: string) {
   return `The user is guiding this run. Follow this instruction now, then continue the work already in progress. Do not start over and do not discard finished steps.\n\n${text}`;
 }
 
+// Track each guide by uuid until the CLI folds it into the turn (between tool rounds, no interruption),
+// so the run is not closed under a guide that has not been read yet.
+function pushGuide(session: Session, inbox: Inbox, text: string, images?: ImageAttachment[], msg = userTurn(guidePrompt(text), images, GUIDE_PRIORITY)): boolean {
+  const uuid = randomUUID();
+  const sent = { ...msg, uuid } as SDKUserMessage;
+  if (!inbox.push(sent)) return false;
+  (session.guides ??= new Map()).set(uuid, sent);
+  return true;
+}
+
+// command_lifecycle: the CLI started (or dropped) one of the messages we wrote.
+function noteCommand(session: Session, msg: Record<string, unknown>) {
+  const uuid = typeof msg.command_uuid === "string" ? msg.command_uuid : "";
+  const g = session.guides?.get(uuid);
+  if (!g || msg.state === "queued") return;
+  session.guides!.delete(uuid);
+  // A cancelled guide would otherwise never reach the agent; send it again.
+  if (msg.state === "cancelled" && session.inbox) pushGuide(session, session.inbox, "", undefined, g);
+}
+
+function dropGuides(session: Session) {
+  session.guides = undefined;
+}
+
 function endRun(session: Session) {
+  dropGuides(session);
   session.inbox?.close();
   session.inbox = undefined;
   session.early = undefined;
@@ -644,7 +670,7 @@ export function runClaude(opts: RunOptions) {
           chatId,
         });
       };
-      if (inbox && session.inbox === inbox && inbox.push(userTurn(guidePrompt(seen.prompt), seen.images, GUIDE_PRIORITY))) {
+      if (inbox && session.inbox === inbox && pushGuide(session, inbox, seen.prompt, seen.images)) {
         follow();
         return;
       }
@@ -739,7 +765,7 @@ session.finalText = "";
   const begin = (text: string, hidden: number, images?: ImageAttachment[]) => {
     session.inbox = inbox;
     inbox.push(userTurn(text, images));
-    for (const e of session.early ?? []) inbox.push(userTurn(guidePrompt(e.prompt), e.images, GUIDE_PRIORITY));
+    for (const e of session.early ?? []) pushGuide(session, inbox, e.prompt, e.images);
     session.early = undefined;
     send(opts.win, {
       kind: "status",
@@ -1057,10 +1083,15 @@ session.finalText = "";
         if (session.query !== q) return;
         // The message is already an object. Copying it to text and back on every chunk pinned the
         // window once a tool argument got large. Yield often enough that the window can still paint.
+        // Not in the SDK's message union yet, but the CLI emits it.
+        if ((msg.type as string) === "command_lifecycle") noteCommand(session, msg as unknown as Record<string, unknown>);
         parseStreamLine(msg, opts.win, chatId, session);
         if ((++streamed & 7) === 0) await new Promise((resolve) => setImmediate(resolve));
         // Keep the inbox open while background agents run, so a message then guides this run instead of stopping them.
-        if (turnIsOver(msg, session.backgroundTasks ?? 0)) session.inbox?.close();
+        // The result's queued count stays 0 while a guide waits (seen with 0.3.348), so unstarted guides hold it open too.
+        // Idle with a guide still unstarted means the CLI will not take it: stop holding the run open for it.
+        if (msg.type === "system" && msg.subtype === "session_state_changed" && msg.state === "idle") dropGuides(session);
+        if (turnIsOver(msg, session.backgroundTasks ?? 0) && !session.guides?.size) session.inbox?.close();
       }
     } catch (err) {
       // A newer run owns the session now (or this one was stopped): its state is not ours to touch.
@@ -1088,6 +1119,7 @@ session.finalText = "";
       // Only while this run still owns the session; a newer run's inbox must stay open.
       if (session.abort === abort) {
         session.inbox = undefined;
+        dropGuides(session);
       }
       inbox.close();
       if (!q || session.query !== q) {
