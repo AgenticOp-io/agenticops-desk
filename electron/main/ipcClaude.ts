@@ -31,18 +31,16 @@ export function onPath(cmd: string) {
 export function startRun(model: string, run: AutoPayload) {
   // A message during a run goes to the engine running it. The menu model may name the other engine by now.
   const live = liveEngine(run.chatId);
-  if (live === "claude") return runClaude({ win: state.win, ...run });
+  const claudeModel = model !== CLAUDE_DEFAULT && /^[\w.\-[\]]{1,80}$/.test(model) ? model : undefined;
+  // Pass the menu model so a guide switches the live session to it; a Direct pick keeps the running model.
+  if (live === "claude") return runClaude({ win: state.win, ...run, model: parseDirectModel(model) ? undefined : (claudeModel ?? "sonnet") });
   if (live === "direct" && guideDirect(state.win, run.chatId, run.prompt)) return;
   const direct = parseDirectModel(claudeCodeOff() && !parseDirectModel(model) ? apiModelFor(model) : model);
   if (direct) {
     runDirect({ win: state.win, ...run, provider: direct.provider, model: direct.model });
     return;
   }
-  runClaude({
-    win: state.win,
-    ...run,
-    model: model !== CLAUDE_DEFAULT && /^[\w.\-[\]]{1,80}$/.test(model) ? model : undefined,
-  });
+  runClaude({ win: state.win, ...run, model: claudeModel });
 }
 
 export function registerClaudeIpc() {

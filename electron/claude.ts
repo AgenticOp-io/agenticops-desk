@@ -658,6 +658,14 @@ export function runClaude(opts: RunOptions) {
         return null;
       });
       if (!seen || session.stopping) return;
+      // The model menu changed mid-run: switch the live session so this guide and every later turn use it.
+      // Without this a guide after an error ("requires usage credits") went back to the failing model.
+      const want = opts.model;
+      // Still starting (no query yet): the new setup is applied as soon as the query exists.
+      if (want && session.setup?.split("|")[0] !== want) {
+        session.setup = `${want}|${protecting()}`;
+        await session.query?.setModel(want).catch((err) => console.error("[claude] could not switch the running model", err));
+      }
       // Never interrupt: that kills the command in progress (a build, a test run) and the agent reads the
       // cut-off as "the user stopped this". Priority "next" is read as soon as that command finishes.
       // No phase: a command still running keeps its "Waiting" or "Working" until it ends.
@@ -1067,6 +1075,9 @@ session.finalText = "";
     },
       });
       session.query = q;
+      // A message sent during start-up picked another model: switch before the queued guides are read.
+      const picked = session.setup?.split("|")[0];
+      if (picked && picked !== (opts.model || "sonnet")) void q.setModel(picked).catch((err) => console.error("[claude] could not switch the running model", err));
       if (!modelCache) {
         void q
           .supportedModels()
@@ -1154,7 +1165,8 @@ session.finalText = "";
           prompt: guidePrompt(queued.map((e) => e.prompt).join("\n\n")),
           images: images.length ? images : undefined,
           permissionMode: opts.permissionMode,
-          model: opts.model,
+          // A mid-run model switch (setModel above) carries over to the follow-up.
+          model: session.setup?.split("|")[0] || opts.model,
           history: undefined,
         });
         return;
