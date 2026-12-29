@@ -1,10 +1,10 @@
 # Builds and publishes a release on this computer instead of GitHub Actions: Windows here, Linux in WSL.
 # macOS cannot be built off a Mac: run the Release workflow with only=mac for those files.
 # Windows, plus the Android APK when the Android SDK is installed; Linux too with -Linux.
-# Usage: pwsh scripts/release-local.ps1 [-Tag v0.1.43] [-Linux]   (default: the version in package.json)
+# Usage: pwsh scripts/release-local.ps1 [-Tag v0.1.43] [-Linux] [-NoAndroid]   (default: the version in package.json)
 # Needs: the tag already pushed, `gh` signed in, WSL Ubuntu with Node in ~/.local/node (and ruby + fpm for .deb),
 # and the patch signing key in $env:PATCH_SIGNING_KEY or the file ~/.agenticops-patch-key.
-param([string]$Tag, [switch]$Linux)
+param([string]$Tag, [switch]$Linux, [switch]$NoAndroid)
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 
@@ -49,8 +49,8 @@ try {
   }
 
   # The phone app, when this computer has the Android SDK. Debug-signed: sideload only, not for the Play Store.
-  if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = [Environment]::GetEnvironmentVariable("ANDROID_HOME", "User"); $env:JAVA_HOME = [Environment]::GetEnvironmentVariable("JAVA_HOME", "User") }
-  if ($env:ANDROID_HOME) {
+  if (-not $NoAndroid -and -not $env:ANDROID_HOME) { $env:ANDROID_HOME = [Environment]::GetEnvironmentVariable("ANDROID_HOME", "User"); $env:JAVA_HOME = [Environment]::GetEnvironmentVariable("JAVA_HOME", "User") }
+  if (-not $NoAndroid -and $env:ANDROID_HOME) {
     npx vite build --config mobile/vite.config.ts
     npx cap sync android
     # --no-daemon: a Gradle daemon keeps the pipe open after the build and the script never returns.
