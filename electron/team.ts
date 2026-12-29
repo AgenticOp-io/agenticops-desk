@@ -674,6 +674,26 @@ export function initTeam(window: () => BrowserWindow | null) {
         },
       ),
       tool(
+        "message_manager",
+        "Send a message to another manager chat, in any project: to coordinate shared work, hand over a finding, or ask a question. " +
+          "It reaches them like a worker's tell_manager: at once if they are in wait_for or idle, otherwise when their current run ends. " +
+          "They answer with message_manager too, so you hear back through wait_for or a new message. Leave out chat_id to list the managers.",
+        { chat_id: z.string().optional(), message: z.string().min(1).max(8000) },
+        async (args) => {
+          const chats = new Map((await rememberedChats()).map((c) => [c.id, c]));
+          const others = load().managers.filter((id) => id !== managerId && chats.has(id));
+          if (!args.chat_id || !others.includes(args.chat_id)) {
+            const list = others.map((id) => `${id} · ${chats.get(id)!.title} · ${chats.get(id)!.projectPath ?? ""}`).join("\n");
+            return (args.chat_id ? fail : ok)(list ? `${args.chat_id ? "Not a manager chat. " : ""}Managers:\n${list}` : "There are no other manager chats.");
+          }
+          inbox.set(args.chat_id, [...(inbox.get(args.chat_id) ?? []), `manager "${(await manager())?.title ?? managerId}" (${managerId}; reply with message_manager): ${args.message}`]);
+          persist();
+          for (const fn of settled) fn();
+          wakeSoon(args.chat_id);
+          return ok("Delivered to that manager's inbox. Their reply comes back as a message to you.");
+        },
+      ),
+      tool(
         "submit_work",
         "Submit work to either a local worker or a remote cloud agent. Local workers run here and appear in your sidebar; cloud agents run on remote machines and can handle bigger tasks (list_cloud_agents shows them). Asks you to pick, or use agent_type to skip the prompt.",
         {
