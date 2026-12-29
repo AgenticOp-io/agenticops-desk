@@ -50,7 +50,8 @@ export { realStorePwsh } from "./claude/runEnv";
 
 
 let shuttingDown = false;
-import { termLive, termResult, termStart, teeCommand } from "./pure/termRuns";
+import { pidFileFor, termKiller, termLive, termResult, termRuns, termStart, teeCommand } from "./pure/termRuns";
+import { killPidTree } from "./killTree";
 
 // A message during a run joins that run. It is not a new lesson about which model to use.
 
@@ -627,6 +628,10 @@ export function resumePendingRun(win: BrowserWindow | null, chatId: string) {
 
 
 
+// The user's messages reach the agent only between tool calls, so one long foreground command blocks them all.
+const LONG_COMMANDS =
+  "# Long commands\nThe user can send you messages while you work, but you only read them between tool calls. Run any command that may take more than about a minute (builds, installs, full test suites, deploys, servers, waiting on something) with run_in_background, then check its output in short steps. Never wait in a long foreground sleep or polling loop.";
+
 type RunOptions = {
   win: BrowserWindow | null;
   chatId: string;
@@ -664,16 +669,24 @@ export function runClaude(opts: RunOptions) {
       // Still starting (no query yet): the new setup is applied as soon as the query exists.
       if (want && session.setup?.split("|")[0] !== want) {
         session.setup = `${want}|${protecting()}`;
-        await session.query?.setModel(want).catch((err) => console.error("[claude] could not switch the running model", err));
+        // Not awaited: the control request is written before the guide, and a reply that never comes
+        // (engine busy or already past its last turn) must not swallow the guide.
+        try {
+          session.query?.setModel(want).catch((err) => console.error("[claude] could not switch the running model", err));
+        } catch (err) {
+          console.error("[claude] could not switch the running model", err);
+        }
       }
       // Never interrupt: that kills the command in progress (a build, a test run) and the agent reads the
       // cut-off as "the user stopped this". Priority "next" is read as soon as that command finishes.
       // No phase: a command still running keeps its "Waiting" or "Working" until it ends.
       const follow = () => {
+        // The agent reads a guide only between steps, so a long command holds it: say so, and how to go now.
+        const cmd = termRuns(chatId).find((r) => r.status === "running" && !r.background);
         send(opts.win, {
           kind: "status",
           running: true,
-          text: "Following your instruction…",
+          text: cmd ? "Following your instruction once the running command finishes (stop it in Terminal to go now)…" : "Following your instruction…",
           sessionId: session.claudeSession,
           chatId,
         });
@@ -873,7 +886,7 @@ session.finalText = "";
       includePartialMessages: true,
       forwardSubagentText: true,
       // Recorded once per session: a prompt rebuilt on resume (git status, memory) would miss the cache.
-      systemPrompt: { type: "preset", preset: "claude_code", append: privateAppend([memory.append, standing, extra?.prompt].filter(Boolean).join("\n\n")), snapshot: true },
+      systemPrompt: { type: "preset", preset: "claude_code", append: privateAppend([memory.append, standing, LONG_COMMANDS, extra?.prompt].filter(Boolean).join("\n\n")), snapshot: true },
       ...(memory.directories.length ? { additionalDirectories: memory.directories } : {}),
       tools: { type: "preset", preset: "claude_code" },
       ...(skipStorePwsh ? { disallowedTools: ["PowerShell"] } : {}),
@@ -934,6 +947,16 @@ session.finalText = "";
                     mkdirSync(path.dirname(file), { recursive: true });
                     termStart(chatId, requestId, input.tool_name, live);
                     termLive(chatId, requestId, file);
+                    // Stop ends only this command: the agent gets a failed result and reads any waiting guide next.
+                    termKiller(chatId, requestId, () => {
+                      let pid = 0;
+                      try {
+                        pid = Number(readFileSync(pidFileFor(file), "utf8").trim());
+                      } catch {
+                        /* the shell has not started yet */
+                      }
+                      if (Number.isInteger(pid) && pid > 0) killPidTree(pid);
+                    });
                     sent = { ...live, command: teed };
                   }
                 }

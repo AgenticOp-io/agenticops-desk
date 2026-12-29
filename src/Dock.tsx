@@ -49,7 +49,7 @@ export function Terminal({ workspace, chatId }: { workspace: string; chatId?: st
   const past = runs.filter((r) => r.status !== "running").reverse();
   const cur = sel === "shell" ? undefined : runs.find((r) => r.id === sel) ?? running[running.length - 1];
   const stop = (r: TermRunView) => {
-    if (window.confirm(`Stop this command?\n\n${r.command.slice(0, 200)}\n\nOn the default engine this stops the agent's whole run.`)) void window.desk.termStop(chatId, r.id);
+    if (window.confirm(`Stop this command?\n\n${r.command.slice(0, 200)}\n\nThe agent carries on and is told it failed.${r.background ? " A background command on the default engine stops the agent's whole run." : ""}`)) void window.desk.termStop(chatId, r.id);
   };
   return (
     <div className="dock-body">

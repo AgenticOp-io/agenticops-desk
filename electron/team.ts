@@ -300,7 +300,7 @@ export function initTeam(window: () => BrowserWindow | null) {
   });
   onChatEvent((event) => {
     // A guide sent while the manager sits in wait_for is read only after that tool returns, so end the wait now.
-    if (event.chatId && event.kind === "status" && event.text === "Following your instruction…") {
+    if (event.chatId && event.kind === "status" && event.text?.startsWith("Following your instruction")) {
       guided.add(event.chatId);
       for (const fn of settled) fn();
     }

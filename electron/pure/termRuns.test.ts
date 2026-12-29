@@ -68,10 +68,10 @@ test("teeCommand keeps the command intact and quotes the log path", () => {
   const b = teeCommand("Bash", "echo hi", `C:${S}d${S}it's.log`)!;
   const f = `'C:/d/it'${S}''s.log'`;
   // stderr has its own tee back to stderr, so it never merges into stdout
-  assert.equal(b, `exec > >(tee -a ${f}) 2> >(tee -a ${f} >&2)\necho hi`);
+  assert.equal(b, `{ cat /proc/$$/winpid 2>/dev/null || echo $$; } > 'C:/d/it'${S}''s.log.pid'\nexec > >(tee -a ${f}) 2> >(tee -a ${f} >&2)\necho hi`);
   const p = teeCommand("PowerShell", "Get-Date", "C:/d/it's.log")!;
   // the command stays on line 1 so PowerShell's error text is unchanged
-  assert.equal(p, ". { Get-Date\n} | Tee-Object -FilePath 'C:/d/it''s.log' -Append");
+  assert.equal(p, "$PID | Set-Content -LiteralPath 'C:/d/it''s.log.pid'; . { Get-Date\n} | Tee-Object -FilePath 'C:/d/it''s.log' -Append");
   assert.equal(teeCommand("PowerShell", "param($x)\n$x", "f"), null);
 });
 
