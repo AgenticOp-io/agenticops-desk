@@ -3,7 +3,7 @@ import { deleteCanvas } from "../canvas";
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { initTeam, setManager, setPlan, teamView } from "../team";
+import { initTeam, setManager, setPartner, setPlan, teamView } from "../team";
 import { initOpsTools } from "../opsTools";
 import { AUTO, autoStatus, cancelAuto, CLAUDE_DEFAULT, forgetAuto, initAuto, runAuto, wakeAuto, type AutoPayload } from "../autoRoute";
 import { deleteDirectHistory, guideDirect, runDirect } from "../direct";
@@ -191,6 +191,8 @@ export function registerClaudeIpc() {
     sessionFor(String(chatId ?? "")).setup = undefined; // manager instructions reach only a fresh session
     return setManager(String(chatId ?? ""), Boolean(on), Array.isArray(repos) ? [...new Set(repos.map(String))] : []);
   });
+
+  ipcMain.handle("team:partner", (_e, a, b, on) => setPartner(String(a ?? ""), String(b ?? ""), Boolean(on)));
 
   ipcMain.handle("claude:models", () => listModels());
   ipcMain.handle("edit:quick", (_e, req: QuickEditRequest) => quickEdit(req));

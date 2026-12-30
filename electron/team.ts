@@ -14,7 +14,7 @@ import { releaseGpu, reserveGpu } from "./gpuLedger";
 import { writeJsonAtomicSync } from "./jsonStore";
 import { listLibraryProjects, loadParked, rememberedChats, saveParked } from "./library";
 import { generateLocally } from "./localModel";
-import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, defaultWorkerModel, modelTier, needsReason, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
+import { CONTINUE_MESSAGE, RETRY_UNKNOWN_MS, defaultWorkerModel, modelTier, needsReason, USAGE_LIMIT_NOTE, limitError, packTeamState, parkPlan, linkPartners, type QueuedMessage, dequeueMessage, enqueueMessage, staleWorkers, unpackTeamState, evidenceBlock, idList, managerStuck, modelMismatch, pathsIn, statusPrompt, waitReady, wakeMessage } from "./pureFeatures";
 import { removeWorkerOpenWork, saveOpenWork } from "./memory";
 import { loadSettings } from "./settings";
 import { workerGate } from "./usageLog";
@@ -29,7 +29,8 @@ import { createWorktree, linkModules, mergeWorktree, removeWorktree, unmergedWor
 export type PlanStep = { text: string; done: boolean };
 // plans: a manager's ordered steps. While any step is open, the manager is sent back to work each time a run ends.
 // repos: project ids (older entries: folders) besides its own project that a manager may start workers in, picked by the user.
-export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, PlanStep[]>; repos: Record<string, string[]> };
+export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, PlanStep[]>; repos: Record<string, string[]>; partners: Record<string, string[]> };
+// partners: per manager, the other managers the user assigned it to work with (kept both ways).
 // Re-prods in a row with no step ticked off before the manager is left alone (waiting on the user). Vibe mode has no
 // count: it stops re-prodding only when the manager is stuck (managerStuck).
 const MAX_IDLE_NUDGES = 3;
@@ -72,6 +73,7 @@ function load(): Team {
           : {},
       plans: {},
       repos: {},
+      partners: {},
     };
     for (const [id, steps] of Object.entries(raw.plans ?? {})) {
       if (Array.isArray(steps)) team.plans[id] = steps.filter((s) => s && typeof s.text === "string").map((s) => ({ text: s.text, done: Boolean(s.done) }));
@@ -79,8 +81,11 @@ function load(): Team {
     for (const [id, dirs] of Object.entries(raw.repos ?? {})) {
       if (Array.isArray(dirs)) team.repos[id] = dirs.filter((d): d is string => typeof d === "string");
     }
+    for (const [id, ids] of Object.entries(raw.partners ?? {})) {
+      if (Array.isArray(ids)) team.partners[id] = ids.filter((d): d is string => typeof d === "string");
+    }
   } catch {
-    team = { managers: [], workers: {}, plans: {}, repos: {} };
+    team = { managers: [], workers: {}, plans: {}, repos: {}, partners: {} };
   }
   return team;
 }
@@ -145,6 +150,7 @@ export function setManager(chatId: string, on: boolean, repos: string[] = []): T
   t.managers = on ? [...new Set([...t.managers, chatId])] : t.managers.filter((id) => id !== chatId);
   if (on && repos.length) t.repos[chatId] = repos;
   else delete t.repos[chatId];
+  if (!on) for (const other of t.partners[chatId] ?? []) t.partners = linkPartners(t.partners, chatId, other, false);
   save();
   return t;
 }
@@ -251,6 +257,27 @@ function wakeManager(managerId: string, justEnded = false): boolean {
 }
 // Worker events settle (run state, approvals) a moment after they fire.
 const wakeSoon = (managerId: string | undefined) => managerId && setTimeout(() => wakeManager(managerId), 500);
+
+// The user assigns two managers to work together (or ends it). Both are told in their inbox, because a manager chat
+// that is already open does not get a new system prompt.
+export async function setPartner(a: string, b: string, on: boolean): Promise<Team | string> {
+  const t = load();
+  if (a === b || !t.managers.includes(a) || !t.managers.includes(b)) return "Both chats must be managers.";
+  if (Boolean(t.partners[a]?.includes(b)) === on) return t;
+  t.partners = linkPartners(t.partners, a, b, on);
+  save();
+  const chats = new Map((await rememberedChats()).map((c) => [c.id, c]));
+  for (const [me, other] of [[a, b], [b, a]]) {
+    const who = `manager "${chats.get(other)?.title ?? other}" (${other}${chats.get(other)?.projectPath ? `, ${chats.get(other)!.projectPath}` : ""})`;
+    inbox.set(me, [...(inbox.get(me) ?? []), on
+      ? `The user assigned you to work with ${who}. Send it a short mcp__desk__message_manager now saying what you are working on and which files you are changing, and keep it posted: before you start work that could overlap, when you finish something it depends on, and when you need a decision from it. Do not wait for the user to relay between you.`
+      : `The user ended your pairing with ${who}. Stop coordinating with it.`]);
+    wakeSoon(me);
+  }
+  persist();
+  for (const fn of settled) fn();
+  return t;
+}
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (text: string) => ({ ...ok(text), isError: true });
@@ -967,6 +994,8 @@ export function initTeam(window: () => BrowserWindow | null) {
         },
       ),
     ];
+    const known = new Map((await rememberedChats()).map((c) => [c.id, c]));
+    const partners = (t.partners[managerId] ?? []).filter((id) => t.managers.includes(id) && known.has(id));
     const cutoff = workerGate(await currentPlan(10 * 60_000), (await loadSettings()).stopWorkersAt);
     return {
       servers: { desk: createSdkMcpServer({ name: "desk", version: "1.0.0", tools }) },
@@ -982,7 +1011,11 @@ export function initTeam(window: () => BrowserWindow | null) {
         "Each brief names the exact files and the goal and says \"don't explore beyond these\". " +
         (cutoff ? "The 5-hour usage limit is at its cutoff: start no helpers or workers until it resets. " : "If start_chat is refused because of the 5-hour limit, start no helpers either. ") +
         "Then mcp__desk__wait_for them, check what they did, and call plan_done for each step that is truly complete. " +
-        "When a worker finishes or writes to you while you are idle, you get one message saying so; no timed reminders come while workers run.",
+        "When a worker finishes or writes to you while you are idle, you get one message saying so; no timed reminders come while workers run." +
+        (partners.length
+          ? ` The user assigned you to work with ${partners.length > 1 ? "these managers" : "this manager"}: ${partners.map((id) => `"${known.get(id)!.title}" (${id}${known.get(id)!.projectPath ? `, ${known.get(id)!.projectPath}` : ""})`).join("; ")}. ` +
+            "Talk to them yourself with mcp__desk__message_manager, without waiting for the user to relay: say what you are working on and which files you are changing when you start, before work that could overlap, when you finish something they depend on, and when you need a decision from them. Answer their messages the same way."
+          : " Other manager chats can be reached with mcp__desk__message_manager when your work touches theirs."),
     };
   });
 }

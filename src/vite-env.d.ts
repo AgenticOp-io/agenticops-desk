@@ -100,7 +100,7 @@ export type Orders = {
 };
 export type WatchInfo = { chatId: string; file: string; pattern: string };
 // Manager chats, and each worker chat's manager (electron/team.ts).
-export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, { text: string; done: boolean }[]>; repos: Record<string, string[]> };
+export type Team = { managers: string[]; workers: Record<string, string>; plans: Record<string, { text: string; done: boolean }[]>; repos: Record<string, string[]>; partners: Record<string, string[]> };
 export type CanvasDoc = { chatId: string; title: string; kind: "html" | "svg" | "markdown"; content: string };
 export type TeamOrder = {
   id: string;
@@ -467,6 +467,7 @@ declare global {
       getTeam: () => Promise<Team>;
       setPlan: (chatId: string, text: string) => Promise<Team>;
       setManager: (chatId: string, on: boolean, repos?: string[]) => Promise<Team | string>;
+      setPartner: (a: string, b: string, on: boolean) => Promise<Team | string>;
       onTeamChanged: (cb: (team: Team) => void) => () => void;
       onWorkerRetired: (cb: (id: string) => void) => () => void;
       onCanvas: (cb: (doc: CanvasDoc | null) => void) => () => void;

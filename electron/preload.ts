@@ -399,6 +399,7 @@ contextBridge.exposeInMainWorld("desk", {
   getTeam: () => ipcRenderer.invoke("team:get"),
   setPlan: (chatId: string, text: string) => ipcRenderer.invoke("team:plan", chatId, text),
   setManager: (chatId: string, on: boolean, repos?: string[]) => ipcRenderer.invoke("team:manager", chatId, on, repos),
+  setPartner: (a: string, b: string, on: boolean) => ipcRenderer.invoke("team:partner", a, b, on),
   onTeamChanged: (cb: (team: Team) => void) => {
     const h = (_: unknown, team: Team) => cb(team);
     ipcRenderer.on("team:changed", h);

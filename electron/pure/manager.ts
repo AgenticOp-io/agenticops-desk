@@ -45,6 +45,19 @@ export function evidenceBlock(capsules: Capsule[]): string {
 }
 
 // Messages a manager sent to a worker that was mid-run; they go out one at a time, each when the run before it ends.
+// Managers the user told to work together. Stored both ways, so either side finds the other.
+export function linkPartners(partners: Record<string, string[]>, a: string, b: string, on: boolean): Record<string, string[]> {
+  const out = { ...partners };
+  if (a === b) return out;
+  for (const [x, y] of [[a, b], [b, a]]) {
+    const list = (out[x] ?? []).filter((id) => id !== y);
+    if (on) list.push(y);
+    if (list.length) out[x] = list;
+    else delete out[x];
+  }
+  return out;
+}
+
 export type QueuedMessage = { text: string; model?: string };
 export function enqueueMessage(q: Map<string, QueuedMessage[]>, id: string, m: QueuedMessage): void {
   q.set(id, [...(q.get(id) ?? []), m]);

@@ -344,7 +344,7 @@ export function App() {
     return () => clearTimeout(timer);
   }, [status]);
 
-  const [team, setTeam] = useState<Team>({ managers: [], workers: {}, plans: {}, repos: {} });
+  const [team, setTeam] = useState<Team>({ managers: [], workers: {}, plans: {}, repos: {}, partners: {} });
   useClaudeEvents({ setThreads, setRunningByChat, setProgressByChat, setPendingApprovals, setChangesByChat, setUsageByChat, setTodosByChat, setRouteByChat, setModel, setChats, setActiveChat, setPlanByChat, setTeam, refreshTree, persistIds, activeChatRef, chatsRef, workspaceRef, threadTimers, threadsRef, savedThreads });
 
   useEffect(() => {

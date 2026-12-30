@@ -1624,3 +1624,14 @@ test("removeLink takes out a node_modules junction so git worktree remove keeps 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("linkPartners links both ways, across many managers, and unlinks cleanly", async () => {
+  const { linkPartners } = await import("./pureFeatures.ts");
+  let p = linkPartners({}, "a", "b", true);
+  p = linkPartners(p, "a", "c", true);
+  p = linkPartners(p, "a", "b", true); // twice is still once
+  assert.deepEqual(p, { a: ["c", "b"], b: ["a"], c: ["a"] });
+  p = linkPartners(p, "b", "a", false);
+  assert.deepEqual(p, { a: ["c"], c: ["a"] });
+  assert.deepEqual(linkPartners(p, "a", "a", true), p);
+});

@@ -116,6 +116,23 @@ export function ContextMenu({ menu, setMenu, chats, setChats, setActiveChat, gro
               {team.managers.includes(menu.chatId) ? "Stop being a manager" : "Make manager"}
             </button>
           )}
+          {/* The menu stays open here, so several managers can be ticked in one go. */}
+          {team.managers.includes(menu.chatId) &&
+            team.managers
+              .filter((id) => id !== menu.chatId)
+              .map((id) => ({ id, chat: chats.find((c) => c.id === id), on: Boolean(team.partners?.[menu.chatId!]?.includes(id)) }))
+              .filter((m) => m.chat)
+              .map((m) => (
+                <button
+                  key={m.id}
+                  role="menuitemcheckbox"
+                  aria-checked={m.on}
+                  title={m.on ? "Stop these two managers working together" : "Both managers are told to coordinate with each other directly"}
+                  onClick={() => void window.desk.setPartner(menu.chatId!, m.id, !m.on).then((r) => typeof r === "string" && setStatus(r))}
+                >
+                  {m.on ? "✓ Works with " : "Work with "}“{m.chat!.title}”
+                </button>
+              ))}
           <button
             onClick={() => {
               const chat = chats.find((c) => c.id === menu.chatId);
