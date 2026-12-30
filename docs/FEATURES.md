@@ -440,17 +440,31 @@ Deleting a chat or moving a folder to the Recycle Bin still asks you first, and 
 
 **Canvas** is where the agent shows what it makes for you: reports, network and architecture diagrams, charts, tables and one-page summaries. Ask for one ("draw a network diagram of these servers", "write this up as a report") and it opens in its own window. The agent fills it with its `show_canvas` tool, as an HTML page, an SVG picture or Markdown.
 
-- **Export:** PDF (real text, not a picture), PNG (one tall image, up to 16,000 px), HTML, SVG for a diagram, Markdown for a text document.
-- **One per chat.** Each chat has its own canvas; asking again replaces it and updates the open window. The **Canvas** button in the chat header, or the **▣ Canvas** button on the step where the agent made it, reopens it.
-- **Part of the chat.** It is saved in `canvas/<chat id>.json` in the app data folder, survives restarts, goes with the chat in desk sync (secrets hidden the same way as in the chat) and is removed when you delete the chat.
+- **Export:** PDF (real text, not a picture), PNG (one tall image, up to 16,000 px), HTML, SVG for a diagram, Markdown for a text document. A canvas made of pages (a carousel, a comic) exports as one PDF page per page, and as one PNG per page (`name-1.png`, `name-2.png`…).
+- **The agent sees what it drew.** After showing an HTML or SVG canvas, the agent gets a picture of the result and a list of measured problems: text that overlaps, runs off the page, is cut off, is under 14 px or is too faint to read. It fixes those before telling you it is done.
+- **Every canvas the chat made.** The **Canvas** button in the chat header, or the **▣ Canvas** button on the step where the agent made one, opens the newest. When the chat has made more than one, the title becomes a list: pick an earlier canvas to see and export it. A canvas shown again under the same title replaces that one (it is another round of the same piece); a new title keeps the one before. The last 20 earlier canvases are kept, on this computer only.
+- **Part of the chat.** The newest canvas is saved in `canvas/<chat id>.json` in the app data folder, survives restarts, goes with the chat in desk sync (secrets hidden the same way as in the chat) and is removed when you delete the chat, along with the earlier ones.
 - **Locked down.** Canvas pages can't run scripts or load anything from the internet, so images have to be embedded in the page.
 - Canvas works with the default engine. Direct chats don't have the tool yet.
+
+## Making content
+
+Ask for a post image, a link banner, a carousel, a comic, an infographic or a one-pager, and the agent makes it in the Canvas with the tools above. Before it draws, its `content_brief` tool gives it:
+
+- **The format.** Each one has a size and a structure. A carousel, for example, is 1080×1350 pages with a hook on the first, one idea per page and an ask on the last.
+- **Facts first.** The agent reads your project (README, docs, memory, earlier chats) and uses only numbers, names and claims found there or given by you. It tells you which sources it used.
+- **A checklist** of everything you asked to see, with counts and exact words, which it ticks off against the picture of the result.
+- **Your house style.** Lasting preferences ("more professional, less whimsical", brand colors, fonts) are saved as `house-style.md` in the project's memory folder, so you say them once. You can edit that file.
+- **A look that differs from last time.** The medium, composition, light and color scheme are drawn so they are unlike the project's last ten pieces. Palettes are computed, not picked from a list: text always reaches 7:1 contrast on the background. When you say you like or dislike a piece, looks like it come up more or less often afterwards.
+- **A design kit**: shared type sizes, paper grain, shadow, halftone and hatching, and starter figures (robot, person, desk, monitor) the agent can use and dress up.
+
+Feedback on a piece is a revision: the agent lists what changes and what stays, and edits only the first list. Without an image key the picture is drawn as vector art; with one, the agent can have the scene painted and then lay exact captions over it as real text, because image models misspell words. Looks and likes are kept per project in `content/` in the app data folder. Default engine only.
 
 ## Activity log and recovery
 
 - **Activity log** (**Settings → Activity log**): a timeline of agent runs (shown by project folder) and their outcomes, each tool call and whether it failed, git operations, approvals and errors. Tool calls are hidden unless you tick **Show each tool call**. It keeps labels and outcomes only, never prompts, replies or secrets.
 - **Crash and freeze recovery:** if the window's page crashes, or stays frozen for 15 seconds, it reloads by itself. Chats run in the app's main process, so a reload never stops them. A long tool argument is no longer re-read in full on every streamed chunk, so that work does not pin the window.
-- **Image tools for the agent:** every chat on the default engine can read an attached image as text (local vision first, cloud fallback) and run one read-only `git` or `gh` status command through a local-model summary (`ops_triage`), so busywork doesn't use the paid model. With an OpenAI key saved under **Settings → AI models → Direct AI providers**, it can also create an image from a prompt; the PNG goes to the app's data folder, not your project.
+- **Image tools for the agent:** every chat on the default engine can read an attached image as text (local vision first, cloud fallback) and run one read-only `git` or `gh` status command through a local-model summary (`ops_triage`), so busywork doesn't use the paid model. With an OpenAI, Google Gemini or xAI key saved under **Settings → AI models → Direct AI providers**, it can also create an image from a prompt. It uses the first of those with a key (`gpt-image-2`, `gemini-3.1-flash-image`, `grok-imagine-image-2.0`) and moves on to the next if one fails. The agent writes an art-directed prompt, can add a style preset (editorial 3D, isometric, flat vector, photoreal, cinematic, blueprint), and can pass a reference image, such as your logo or an earlier post, to match its look (OpenAI and Gemini only). The image goes to the app's data folder, not your project. Cloudflare Workers AI works too and has a free daily allowance: add it under **Add an AI** with the address `https://api.cloudflare.com/client/v4/accounts/<your account id>/ai/v1` and an API token (its pictures are always square). How the agent plans and checks what it makes is under [Making content](#making-content).
 
 ## Memory
 
@@ -461,6 +475,8 @@ Plain markdown files that carry over between chats, in three scopes:
 - **Project:** this codebase, in Claude Code's own memory folder.
 
 The agent reads the indexes at the start of a run and writes to them as it learns. Memory syncs with your chats.
+
+**Resources.** Every chat, in every project, starts with a list of what you have beyond this computer's CPU. It has two parts. The app finds the first part itself: the cloud command-line tools on your PATH (`gcloud`, `aws`, `az`, `gh`, `docker`, `ollama` and so on) and the names, never the values, of API-key environment variables. The second part is `resources.md` in the global memory folder, a plain list of accounts, cloud projects, servers, GPUs and free allowances that you or the agent keep up to date. The agent is told to check the list before heavy work, say which resource it picked, and ask before anything that costs money.
 
 **Memory suggestions.** Every half hour, an open model reads chats that have been quiet for 10 minutes and suggests notes to add, change or delete. A change to an existing note only stands if the new text is still about that note's topic; otherwise it becomes a new note. If your Cloud GPU (through its tunnel on port 11435) or Ollama on this computer already has `qwen3-coder:30b` or `qwen3:8b`, it uses that. Otherwise it runs `qwen3:4b-instruct` on the app's own background model server on this computer (port 11438, a 2.5 GB download on first use, stopped after five idle minutes or when memory runs low). It reads the same masked text as recall, with your leave-out list applied, and only Claude Code chats from the last three days on first use. Suggestions wait under Settings › Memory (the Memory writer switch turns the half-hourly pass off), where you can edit, keep or skip each one. Nothing is written until you keep it, and a deleted note is moved to `memory-trash` in the app's data folder, not removed. Every keep, edit and skip is logged to `memory-brain-decisions.jsonl` in the app's data folder, as training data for teaching the model what's worth remembering.
 

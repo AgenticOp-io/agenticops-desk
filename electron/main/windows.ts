@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from "electron";
-import { loadCanvas, saveCanvas, setCanvasRemoved, setCanvasShown } from "../canvas";
-import { randomUUID } from "node:crypto";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import { listCanvases, loadCanvas, saveCanvas,setCanvasRemoved, setCanvasShown } from "../canvas";
+import { fitCanvas, pageRect, withCanvasPage } from "../canvasRender";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -291,7 +291,6 @@ export async function openCanvasWindow(chatId: string, focus: boolean) {
 
 // Canvas PDF and PNG: lay the page out in a hidden window with no network and print or capture it.
 // Scripts are already blocked by the page's own policy; the request filter stops anything loading from outside.
-let exportSession: Electron.Session | null = null;
 
 export function registerWindowIpc() {
   ipcMain.on("popout:expect", (e, frameName: unknown) => {
@@ -364,6 +363,7 @@ export function registerWindowIpc() {
   });
 
   ipcMain.handle("canvas:get", (_e, chatId: string) => loadCanvas(String(chatId ?? "")));
+  ipcMain.handle("canvas:list", (_e, chatId: string) => listCanvases(String(chatId ?? "")));
 
   ipcMain.handle("canvas:export", async (e, format: "pdf" | "png", html: string, name: string) => {
     if ((format !== "pdf" && format !== "png") || typeof html !== "string" || typeof name !== "string") return false;
@@ -373,33 +373,23 @@ export function registerWindowIpc() {
       filters: [{ name: format.toUpperCase(), extensions: [format] }],
     });
     if (target.canceled || !target.filePath) return false;
-    // A temp file, not a data: URL: Chromium refuses data: URLs as large as a 2 MB canvas can become.
-    const tmp = path.join(app.getPath("temp"), `desk-canvas-${randomUUID()}.html`);
-    const tmpUrl = pathToFileURL(tmp).href;
-    exportSession ??= session.fromPartition("canvas-export");
-    exportSession.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*", "file://*/*", "ws://*/*", "wss://*/*"] }, (d, cb) => cb({ cancel: d.url !== tmpUrl }));
-    const page = new BrowserWindow({ show: false, width: 1100, height: 800, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: exportSession } });
     try {
-      page.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      page.webContents.on("will-navigate", (ev) => ev.preventDefault());
-      await fs.writeFile(tmp, html, "utf8");
-      await page.loadURL(tmpUrl);
-      if (format === "pdf") {
-        await fs.writeFile(target.filePath, await page.webContents.printToPDF({ printBackground: true }));
-      } else {
-        // shortcut: a page taller than 16000px is cut off at that height; split it if people hit it.
-        const height = Number(await page.webContents.executeJavaScript("document.documentElement.scrollHeight")) || 800;
-        page.setContentSize(1100, Math.min(Math.max(height, 200), 16000));
-        await new Promise((r) => setTimeout(r, 150));
-        await fs.writeFile(target.filePath, (await page.webContents.capturePage()).toPNG());
-      }
+      await withCanvasPage(html, async (page) => {
+        if (format === "pdf") {
+          // preferCSSPageSize: a carousel sets its own @page size, so each slide is one PDF page.
+          await fs.writeFile(target.filePath, await page.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true }));
+          return;
+        }
+        const p = await fitCanvas(page, "html");
+        if (p.pages.length < 2) return fs.writeFile(target.filePath, (await page.webContents.capturePage()).toPNG());
+        // Pages (a carousel, a comic) are saved one image each: name-1.png, name-2.png...
+        const { dir, name: base, ext } = path.parse(target.filePath);
+        for (const [i, r] of p.pages.entries()) await fs.writeFile(path.join(dir, `${base}-${i + 1}${ext}`), (await page.webContents.capturePage(pageRect(r))).toPNG());
+      });
       return true;
     } catch (err) {
       dialog.showErrorBox("Export failed", `The canvas could not be saved as ${format.toUpperCase()}: ${err instanceof Error ? err.message : String(err)}`);
       return false;
-    } finally {
-      page.destroy();
-      await fs.rm(tmp, { force: true }).catch(() => undefined);
     }
   });
 }

@@ -1,7 +1,86 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { chatModelIds, globToRegExp, isCustomProviderId, lineDiff, ownerFromRemote, PROVIDER_CATALOGS, streamToolIndex } from "./pureFeatures.ts";
+import { artPrompt, aspectOf, chatModelIds, globToRegExp, IMAGE_STYLES, isCustomProviderId, keyEnvNames, lineDiff, ownerFromRemote, PROVIDER_CATALOGS, resourceNote, streamToolIndex } from "./pureFeatures.ts";
+
+test("the resources note lists key names but never values, and drops frontmatter", () => {
+  const saved = ["DESK", "SECRET", "A_API_KEY"].join("_");
+  const names = keyEnvNames({ VULTR_API_KEY: "sekret-value", PATH: "x", [saved]: "y", openai_api_key: "z" });
+  assert.deepEqual(names, ["VULTR_API_KEY", "openai_api_key"]);
+  const note = resourceNote({ file: "r.md", fileText: "---\nname: resources\n---\n- GPU VM: gpu.ps1 up", clis: ["gcloud"], envNames: names });
+  assert.ok(note.includes("gcloud (Google Cloud)") && note.includes("VULTR_API_KEY") && note.includes("- GPU VM: gpu.ps1 up"));
+  assert.ok(!note.includes("sekret-value") && !note.includes("name: resources"));
+  assert.ok(resourceNote({ file: "r.md", fileText: "", clis: [], envNames: [] }).includes("(empty)"));
+});
+
+test("image prompts carry the style preset and map sizes to aspect ratios", () => {
+  const p = artPrompt("  robots at desks ", "isometric");
+  assert.ok(p.startsWith("robots at desks\n\n"));
+  assert.ok(p.includes(IMAGE_STYLES.isometric));
+  assert.ok(p.includes("no watermark"));
+  assert.equal(artPrompt("x").split("\n\n").length, 2);
+  assert.equal(aspectOf("1536x1024"), "3:2");
+  assert.equal(aspectOf("1024x1536"), "2:3");
+  assert.equal(aspectOf("1024x1024"), "1:1");
+});
+
+test("content briefs: formats, exact asks, looks that differ and learn, readable palettes", async () => {
+  const { FORMATS, LOOKS, contentBrief, exactAsks, pickLook, rateLook, palette, contrast } = await import("./pureFeatures.ts");
+  for (const f of Object.values(FORMATS)) assert.ok(f.w > 0 && f.h > 0 && f.structure.length > 20);
+  assert.deepEqual(exactAsks(`a manager and eight workers, caption "Shipped before lunch"`), [`the exact words "Shipped before lunch"`, "exactly eight workers"]);
+
+  // A seeded generator, so the test draws the same numbers every run.
+  let seed = 42;
+  const r = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+  const history: Awaited<ReturnType<typeof pickLook>>[] = [];
+  for (let i = 0; i < 12; i++) {
+    const look = pickLook(history, {}, r);
+    if (i) assert.notEqual(look.medium + look.composition + look.light, history[i - 1].medium + history[i - 1].composition + history[i - 1].light);
+    history.push(look);
+  }
+  assert.ok(new Set(history.map((h) => h.medium)).size >= 6);
+
+  const [liked, disliked] = LOOKS.medium;
+  let taste = {};
+  for (let i = 0; i < 10; i++) taste = rateLook(rateLook(taste, { ...history[0], medium: liked }, true), { ...history[0], medium: disliked }, false);
+  const drawn = Array.from({ length: 1000 }, () => pickLook([], taste, r).medium);
+  const count = (m: string) => drawn.filter((d) => d === m).length;
+  assert.ok(count(liked) > 200 && count(disliked) < 20, `liked ${count(liked)}, disliked ${count(disliked)}`);
+
+  const lum = (hex: string) => {
+    const [R, G, B] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+  };
+  for (const scheme of LOOKS.scheme) for (const ground of LOOKS.ground) for (let hue = 0; hue < 360; hue += 20) {
+    const p = palette(hue, scheme, ground);
+    assert.ok(contrast(lum(p.ink), lum(p.background)) >= 7, `text ${scheme} ${ground} ${hue}`);
+    for (const a of p.accents) assert.ok(contrast(lum(a), lum(p.background)) >= 3, `accent ${scheme} ${ground} ${hue}`);
+  }
+
+  const brief = contentBrief({ request: "a carousel about 3 features", format: "carousel", look: history[0], houseStyle: "", houseStylePath: "X/house-style.md" });
+  for (const part of ["1080x1350", "FACTS FIRST", "exactly 3 features", "X/house-style.md", "- Medium: "]) assert.ok(brief.includes(part), part);
+  assert.ok(!contentBrief({ request: "x", format: "diagram", look: history[0], houseStyle: "Slate and teal.", houseStylePath: "" }).includes("- Medium: "));
+});
+
+test("canvas checks flag stacked, clipped, tiny and faint text, and the kit is added once", async () => {
+  const { canvasIssues, canvasReport, withKit } = await import("./pureFeatures.ts");
+  const box = (t: string, x: number, y: number, more: object = {}) => ({ t, x, y, w: 200, h: 30, px: 18, frame: [0, 0, 1000, 800] as [number, number, number, number], inside: -1, cut: false, ...more });
+  const probe = (texts: ReturnType<typeof box>[]) => ({ w: 1000, h: 800, pages: [], texts, roles: { worker: 8 } });
+  assert.deepEqual(canvasIssues(probe([box("Title", 10, 10), box("Body", 10, 100)])), []);
+  assert.match(canvasIssues(probe([box("Title", 10, 10), box("Stacked", 20, 15)]))[0], /"Title" overlaps "Stacked"/);
+  assert.deepEqual(canvasIssues(probe([box("Parent", 10, 10), box("Child", 20, 15, { inside: 0 })])), []);
+  assert.match(canvasIssues(probe([box("Edge", 900, 10)]))[0], /outside/);
+  assert.match(canvasIssues(probe([box("Small", 10, 10, { px: 9 })]))[0], /too small/);
+  assert.match(canvasIssues(probe([box("Clip", 10, 10, { cut: true })]))[0], /cut off/);
+  assert.match(canvasIssues(probe([box("Grey", 10, 10, { fg: [170, 170, 170], bg: [255, 255, 255] })]))[0], /too faint/);
+  assert.match(canvasReport(probe([]), 1), /8 worker[\s\S]*No measured layout problems/);
+
+  const svg = withKit("svg", `<svg viewBox="0 0 10 10"><use href="#kit-robot"/></svg>`);
+  assert.ok(svg.startsWith(`<svg viewBox="0 0 10 10"><defs id="kit-defs">`) && svg.includes(`id="kit-robot"`));
+  assert.equal(withKit("svg", svg), svg);
+  assert.ok(withKit("html", `<p style="font-size:var(--kit-3)">x</p>`).includes("--kit-3:24px"));
+  assert.equal(withKit("html", "<p>plain</p>"), "<p>plain</p>");
+});
 
 test("a manager is stuck only when it repeats itself and its workers are idle", async () => {
   const { managerStuck } = await import("./pureFeatures.ts");

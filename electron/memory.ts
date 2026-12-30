@@ -5,6 +5,7 @@ import path from "node:path";
 import { app } from "electron";
 import { buildLabel } from "./buildInfo";
 import { claudeMemoryDir, memoryDirsAt, projectFolderAt } from "./memoryPath";
+import { keyEnvNames, RESOURCE_CLIS, resourceNote } from "./pure/resources";
 import { dropWorkerLine, indexTop, ruleLines, titleWords } from "./recallCore";
 
 // Claude's long-term memory: plain markdown files that outlive every chat, CLI session and app restart.
@@ -186,6 +187,28 @@ export function removeWorkerOpenWork(workspace: string, id: string) {
   if (kept.length !== items.length) saveOpenWork(workspace, kept);
 }
 
+// Which known tools are on PATH. Looked up once per app start: installs are rare and this runs on every message.
+let clisFound: string[] | undefined;
+function resourceClis() {
+  if (clisFound) return clisFound;
+  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat"] : [""];
+  clisFound = Object.keys(RESOURCE_CLIS).filter((name) => dirs.some((dir) => exts.some((ext) => existsSync(path.join(dir, name + ext)))));
+  return clisFound;
+}
+
+const RESOURCES = "resources.md";
+function resources(globalDir: string) {
+  const file = path.join(globalDir, RESOURCES);
+  let fileText = "";
+  try {
+    fileText = readFileSync(file, "utf8");
+  } catch {
+    // not written yet
+  }
+  return resourceNote({ file, fileText, clis: resourceClis(), envNames: keyEnvNames(process.env) });
+}
+
 function instructions(dirs: ReturnType<typeof memoryDirs>, workspace: string, reader: boolean) {
   const project = projectIndex(dirs.project, reader);
   let open = "";
@@ -247,6 +270,8 @@ transcripts only if recall is unavailable or comes back empty, and never ask bef
 (date, first prompt, transcript path): search it first. At the end of a chat, save any list of open work as a memory.
 
 Running build: AgenticOps Desk ${buildLabel()}. It can differ from the repo checkout you are editing.
+
+${resources(dirs.global)}
 
 ## Global memory index
 ${readIndex(dirs.global) || "(empty)"}

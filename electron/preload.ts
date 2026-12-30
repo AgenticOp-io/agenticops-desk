@@ -436,6 +436,7 @@ contextBridge.exposeInMainWorld("desk", {
     return () => ipcRenderer.removeListener("code:file", h);
   },
   canvasGet: (chatId: string) => ipcRenderer.invoke("canvas:get", chatId) as Promise<CanvasDoc | null>,
+  canvasList: (chatId: string) => ipcRenderer.invoke("canvas:list", chatId) as Promise<CanvasDoc[]>,
   canvasExport: (format: "pdf" | "png", html: string, name: string) => ipcRenderer.invoke("canvas:export", format, html, name) as Promise<boolean>,
   // A manager chat asks the window to start or message a worker chat, so it runs like any chat the user starts.
   onTeam: (cb: (kind: "start" | "send", payload: TeamOrder) => void) => {

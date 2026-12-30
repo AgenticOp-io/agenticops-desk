@@ -2,19 +2,11 @@ import { useEffect, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CanvasDoc } from "./vite-env";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { canvasShell } from "../electron/pure/canvasPage";
 
-// What the agent puts on the Canvas (the show_canvas tool) is untrusted: it is shown in a sandbox with no
-// scripts, and this policy stops it loading anything from outside, so a page can't phone home.
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:">`;
-const BASE = `<style>body{font-family:system-ui,sans-serif;line-height:1.5;margin:24px;color:#18181b;background:#fff}table{border-collapse:collapse}th,td{border:1px solid #d4d4d8;padding:4px 8px}pre{background:#f4f4f5;padding:8px;overflow:auto}svg{width:100%;height:auto}</style>`;
-// A lone SVG fills the whole window (scaled to fit), so its text is as big as the window allows.
-const SVG_FULL = `<style>body{margin:0;display:flex;flex-direction:column;height:100vh}svg{display:block;flex:1;min-height:0;width:100vw}</style>`;
-
+// The page (sandboxed, no scripts, nothing from outside) is built in electron/pure/canvasPage.ts.
 export function canvasPage(doc: CanvasDoc): string {
-  const body =
-    doc.kind === "markdown" ? renderToStaticMarkup(<ChatMarkdown text={doc.content} />) : doc.content.replace(/^\s*<!doctype[^>]*>/i, "");
-  const title = doc.title.replace(/</g, "&lt;");
-  return `<!doctype html>${CSP}<meta charset="utf-8"><title>${title}</title>${BASE}${doc.kind === "svg" ? SVG_FULL : ""}${body}`;
+  return canvasShell(doc.title, doc.kind, doc.kind === "markdown" ? renderToStaticMarkup(<ChatMarkdown text={doc.content} />) : doc.content);
 }
 
 function save(blob: Blob, name: string) {
@@ -28,19 +20,38 @@ function save(blob: Blob, name: string) {
 // The Canvas popup window (the app page opened with ?canvas=<chatId>). It shows the chat's saved document
 // and follows it when the agent shows a new one.
 export function Canvas({ chatId }: { chatId: string }) {
-  const [doc, setDoc] = useState<CanvasDoc | null>(null);
+  const [docs, setDocs] = useState<CanvasDoc[]>([]);
+  const [at, setAt] = useState(0);
   const [note, setNote] = useState("");
   useEffect(() => {
-    void window.desk.canvasGet(chatId).then(setDoc);
-    return window.desk.onCanvas(setDoc);
+    // A new canvas, or the chat's Canvas button, jumps to the newest one.
+    const load = () =>
+      void window.desk.canvasList(chatId).then((list) => {
+        setDocs(list);
+        setAt(list.length - 1);
+      });
+    load();
+    return window.desk.onCanvas(load);
   }, [chatId]);
+  const doc = docs[at] ?? null;
   const page = doc ? canvasPage(doc) : "";
   const name = (doc?.title ?? "canvas").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 80);
   const exportAs = (format: "pdf" | "png") => void window.desk.canvasExport(format, page, name).then((ok) => ok && setNote(`Saved ${format.toUpperCase()}`));
   return (
     <div className="canvas-window">
       <div className="pane-head">
-        <strong className="grow">{doc?.title ?? "Canvas"}</strong>
+        {docs.length > 1 ? (
+          <select className="grow" aria-label="Canvases in this chat" value={at} onChange={(e) => setAt(Number(e.target.value))}>
+            {docs.map((d, i) => (
+              <option key={i} value={i}>
+                {d.title}
+                {i === docs.length - 1 ? " (newest)" : ""}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <strong className="grow">{doc?.title ?? "Canvas"}</strong>
+        )}
         {note && <span className="settings-hint">{note}</span>}
         {doc && (
           <>

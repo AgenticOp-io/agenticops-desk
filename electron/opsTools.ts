@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { z } from "zod";
 import { loadAgentSdk } from "./claudeBinary";
 import { setToolServers } from "./claude";
@@ -13,12 +14,28 @@ import { teamView } from "./team";
 import { askLayout } from "./main/layout";
 import { saveLoginFromChat } from "./credentials";
 import { LAYOUT_PANELS, type LayoutRequest } from "./pure/layout";
+import { renderCanvas } from "./canvasRender";
+import { briefFor } from "./contentBrief";
+import { CONTENT_FORMATS, IMAGE_STYLES, withKit, type ImageStyle } from "./pureFeatures";
 
 // The ops desk tool, available to every chat. It runs ONE read-only git or gh status command and hands the
 // output to the local Ollama model for a short triage summary, so busywork (build status, repo state) is
 // done cheaply/locally instead of the cloud agent looping on the same queries.
 
 let started = false;
+
+// A canvas cannot load outside files, and no agent can type a megabyte of base64, so an <img src> or
+// <image href> that holds a local picture's full path is swapped for the picture itself.
+function inlineImages(content: string): string {
+  return content.replace(/(<ima?ge?\b[^>]*?\b(?:src|href)=)(["'])((?:[A-Za-z]:[\\/]|\/)[^"']+\.(png|jpe?g|webp))\2/gi, (whole, pre, q, file, ext) => {
+    try {
+      const mime = /jpe?g/i.test(ext) ? "jpeg" : ext.toLowerCase();
+      return `${pre}${q}data:image/${mime};base64,${fs.readFileSync(file).toString("base64")}${q}`;
+    } catch {
+      return whole; // a missing file shows as a broken picture, which the render check reports
+    }
+  });
+}
 
 export function initOpsTools() {
   if (started) return;
@@ -63,28 +80,55 @@ export function initOpsTools() {
     );
     const gen = tool(
       "generate_image",
-      "Create a new image from a text prompt (needs an OpenAI key in Settings). Saves a PNG and returns its file path; copy it into the project if it belongs there.",
+      "Create a real rendered image (illustration, photo, social post art, hero image) with an image model: OpenAI, Google Gemini, xAI or Cloudflare Workers AI, whichever has a key in Settings. Try this first when the user wants a picture, artwork or a post image; if no provider has a key or all fail, draw it with show_canvas instead (its CONTENT rules). For a first draft, call content_brief and build the prompt from the look it gives; for a revision after feedback, call content_brief with the feedback, reuse the previous prompt with only the requested changes, and pass the previous image as the reference. Write the prompt like an art director: the subject and what it is doing, the composition and camera angle, the setting, lighting, materials, color palette and mood, in 3 to 6 concrete sentences. Image models misspell words: say 'no text', then put the image on the Canvas (html with <img src='the file path'>; the app embeds the file) and lay exact captions and labels over it as real text. Pick a style preset, and pass a reference image path to match an existing logo or look. Returns the saved file path; show it to the user with show_canvas (html with <img src='the file path'>; the app embeds the file) and copy it into the project only if it belongs there.",
       {
         prompt: z.string().min(1).max(4000),
-        size: z.enum(["1024x1024", "1536x1024", "1024x1536"]).optional(),
+        size: z.enum(["1024x1024", "1536x1024", "1024x1536"]).optional().describe("1536x1024 for LinkedIn and banners, 1024x1536 for phone stories"),
+        style: z.enum(Object.keys(IMAGE_STYLES) as [ImageStyle, ...ImageStyle[]]).optional().describe("Art direction preset added to the prompt"),
+        reference: z.string().optional().describe("Absolute path of a .png/.jpg/.webp to match or edit (not sent to xAI)"),
       },
       async (args) => {
-        const r = await generateImage(args.prompt, args.size);
+        const r = await generateImage(args.prompt, args.size, args.style, args.reference);
         if (!r.ok) return { content: [{ type: "text", text: r.error }], isError: true };
-        return { content: [{ type: "text", text: `Image saved to ${r.path}` }] };
+        return { content: [{ type: "text", text: `Image saved to ${r.path} (made with ${r.provider})` }] };
+      },
+    );
+    const brief = tool(
+      "content_brief",
+      "Call this FIRST whenever the user asks you to make content: an image, illustration or post art, a carousel, a comic, an infographic, a one-pager, or a diagram for sharing. It returns the format's size and structure, this project's house style, a look chosen to differ from the project's recent pieces and to lean toward what the user liked, and the steps to follow (facts first, a checklist, draw, look at the render, fix). When the user reacts to a piece you made, call it again with their words in feedback, and verdict liked or disliked if they said how they felt: it returns revision rules instead of a new look. Skip it for a quick technical diagram or report inside a coding task.",
+      {
+        request: z.string().min(1).max(4000).describe("What the user asked for, in their words."),
+        format: z.enum(CONTENT_FORMATS).optional().describe("post-image (square, the default), link-image (wide banner), carousel (swipeable pages, exported as PDF), comic, infographic, one-pager or diagram."),
+        feedback: z.string().max(4000).optional().describe("The user's feedback on the piece you just made. Leave out for a new piece."),
+        verdict: z.enum(["liked", "disliked"]).optional().describe("How the user felt about the last piece, when they said so."),
+      },
+      async (args) => {
+        try {
+          return { content: [{ type: "text", text: await briefFor(cwd, args) }] };
+        } catch (e) {
+          return { content: [{ type: "text", text: `The brief could not be made: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
+        }
       },
     );
     const canvas = tool(
       "show_canvas",
-      "Show a document to the user in this chat's Canvas window: a report, network or architecture diagram, chart, table, or one-page summary. It is saved with the chat, and the user can export it as PDF, PNG, HTML, SVG or Markdown. KEEP IT SIMPLE UNLESS ASKED: only make a canvas when the user asks for one or a picture explains something better than a few lines of text would; never add one as decoration. Draw the simplest thing that answers the question: one diagram with the few boxes that matter, not an infographic, dashboard, feature cards, icons, gradients, shadows or extra sections. Go bigger or more detailed only when the user asks for it (e.g. 'infographic', 'all the features', 'detailed'). Use html for reports (a full page with inline CSS; inline SVG for diagrams and charts; scripts and outside files do not load, so embed images as data: URLs), svg for a single diagram, markdown for plain text documents. PICTURES OVER PROSE, BUT REAL TECHNICAL CONTENT: draw boxes and arrows, not paragraphs, yet every box must carry real information: the file or module name, the function, protocol, port, data file or key it uses (e.g. 'claude.ts: loadAgentSdk()', 'HTTPS, pinned cert'). A diagram with only generic labels ('Desk', 'Agent') is too vague; do not do that. DIAGRAM RULES (readability matters more than completeness): use kind svg with a viewBox (about 1200x800) and no width/height, so it scales to the window. Draw boxes and arrows, not paragraphs: a bold title line per box plus up to 4 short detail lines (file, function, protocol, data), arrow labels of 1 to 4 words, no sentences. Font size 18 or more for box titles, 14 or more for detail lines and arrow labels; never shrink text to fit, split the diagram instead. At most about 16 boxes per diagram; for more detail make a second diagram, not smaller text. Lay out left to right or top to bottom, boxes at least 160x60 with 40+ gaps, no crossing arrows where avoidable, arrowheads via a marker, white text on dark fills or dark text on light fills, a few colors with a one-line legend. Put step lists in a short numbered legend inside the SVG, not in tables. Calling it again replaces what is shown.",
+      "Show a document to the user in this chat's Canvas window: a report, network or architecture diagram, chart, table, or one-page summary. It is saved with the chat, and the user can export it as PDF, PNG, HTML, SVG or Markdown. KEEP IT SIMPLE UNLESS ASKED: only make a canvas when the user asks for one or a picture explains something better than a few lines of text would; never add one as decoration. Draw the simplest thing that answers the question: one diagram with the few boxes that matter, not an infographic, dashboard, feature cards, icons, gradients, shadows or extra sections. Go bigger or more detailed only when the user asks for it (e.g. 'infographic', 'all the features', 'detailed'). Use html for reports (a full page with inline CSS; inline SVG for diagrams and charts; scripts and outside files do not load, but an <img src> holding the full path of a .png, .jpg or .webp file on this computer is embedded for you), svg for a single diagram, markdown for plain text documents. PICTURES OVER PROSE, BUT REAL TECHNICAL CONTENT: draw boxes and arrows, not paragraphs, yet every box must carry real information: the file or module name, the function, protocol, port, data file or key it uses (e.g. 'claude.ts: loadAgentSdk()', 'HTTPS, pinned cert'). A diagram with only generic labels ('Desk', 'Agent') is too vague; do not do that. DIAGRAM RULES (readability matters more than completeness): use kind svg with a viewBox (about 1200x800) and no width/height, so it scales to the window. Draw boxes and arrows, not paragraphs: a bold title line per box plus up to 4 short detail lines (file, function, protocol, data), arrow labels of 1 to 4 words, no sentences. Font size 18 or more for box titles, 14 or more for detail lines and arrow labels; never shrink text to fit, split the diagram instead. At most about 16 boxes per diagram; for more detail make a second diagram, not smaller text. Lay out left to right or top to bottom, boxes at least 160x60 with 40+ gaps, no crossing arrows where avoidable, arrowheads via a marker, white text on dark fills or dark text on light fills, a few colors with a one-line legend. Put step lists in a short numbered legend inside the SVG, not in tables. Calling it again replaces what is shown. YOU SEE THE RESULT: for html and svg this returns a picture of the rendered canvas (one per page) and measured problems: text that overlaps, is cut off, too small or too faint, and counts by data-role. Look at it and fix what is wrong before telling the user it is done; never say you have not seen it. PAGES: in html, each <section class=\"page\" style=\"width:..px;height:..px\"> is one page of a carousel or comic; pages are checked one by one, the PDF export gives one page each (set @page size to match) and the PNG export one image each. CONTENT (an illustration, post image, carousel, comic or infographic): call content_brief first and follow it; then the diagram rules and 'keep it simple' do not apply: make it look finished, not like clip art. A clear focal point, shapes with real silhouettes rather than plain boxes and circles, deliberate negative space, one light direction, and words only where the brief or the user wants them. Draw in the medium the brief gives (risograph = flat ink layers with filter=\"url(#kit-grain)\" and slight offsets; paper cut-out = stacked shapes with filter=\"url(#kit-shadow)\"). A painted picture from generate_image goes in as <img src='its file path'> with real text laid over it.",
       {
         title: z.string().min(1).max(120),
         kind: z.enum(["html", "svg", "markdown"]),
         content: z.string().min(1).max(2_000_000),
       },
       async (args) => {
-        await showCanvas({ chatId, ...args });
-        return { content: [{ type: "text", text: `Shown in Canvas: ${args.title}` }] };
+        const doc = { chatId, ...args, content: withKit(args.kind, args.kind === "markdown" ? args.content : inlineImages(args.content)) };
+        await showCanvas(doc);
+        const shown = { type: "text" as const, text: `Shown in Canvas: ${args.title}` };
+        try {
+          const r = await renderCanvas(doc);
+          if (!r) return { content: [shown] };
+          return { content: [{ type: "text" as const, text: `${shown.text}\n${r.report}` }, ...r.images.map((b) => ({ type: "image" as const, data: b.toString("base64"), mimeType: "image/jpeg" }))] };
+        } catch (e) {
+          return { content: [{ type: "text" as const, text: `${shown.text}\nThe render could not be checked (${e instanceof Error ? e.message : String(e)}), so tell the user you have not seen it.` }] };
+        }
       },
     );
     const mem = tool(
@@ -185,8 +229,8 @@ export function initOpsTools() {
         text(await askLayout({ action: action === "show" ? "show_panel" : action === "view" ? "set_view" : action, ...rest } as LayoutRequest)),
     );
     return {
-      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, gen, canvas, mem, login, gpuRes, gpuRel, gpuStat, layoutView, layoutChat, layoutProject, layoutPanel] }) },
-      allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__generate_image", "mcp__ops__show_canvas", "mcp__ops__recall", "mcp__ops__gpu_reserve", "mcp__ops__gpu_release", "mcp__ops__gpu_status", "mcp__ops__desk_layout", "mcp__ops__desk_chat", "mcp__ops__desk_project", "mcp__ops__desk_panel"],
+      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, brief, gen, canvas, mem, login, gpuRes, gpuRel, gpuStat, layoutView, layoutChat, layoutProject, layoutPanel] }) },
+      allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__content_brief", "mcp__ops__generate_image","mcp__ops__show_canvas", "mcp__ops__recall", "mcp__ops__gpu_reserve", "mcp__ops__gpu_release", "mcp__ops__gpu_status", "mcp__ops__desk_layout", "mcp__ops__desk_chat", "mcp__ops__desk_project", "mcp__ops__desk_panel"],
     };
   });
 }

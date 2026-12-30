@@ -480,6 +480,7 @@ declare global {
       codeTake: () => Promise<string>;
       onCodeFile: (cb: (p: string) => void) => () => void;
       canvasGet: (chatId: string) => Promise<CanvasDoc | null>;
+      canvasList: (chatId: string) => Promise<CanvasDoc[]>;
       canvasExport: (format: "pdf" | "png", html: string, name: string) => Promise<boolean>;
       onTeam: (cb: (kind: "start" | "send", order: TeamOrder) => void) => () => void;
       listWatches: (chatId?: string) => Promise<WatchInfo[]>;
