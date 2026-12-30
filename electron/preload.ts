@@ -199,6 +199,8 @@ contextBridge.exposeInMainWorld("desk", {
   saveCredential: (input: { name: string; kind: string; username: string; host: string; secret: string; passphrase?: string }) =>
     ipcRenderer.invoke("creds:save", input) as Promise<{ ok: boolean; note: string }>,
   removeCredential: (name: string) => ipcRenderer.invoke("creds:remove", name) as Promise<{ ok: boolean; note: string }>,
+  listResources: () => ipcRenderer.invoke("resources:list") as Promise<{ name: string; details: string; login?: string; checked: string }[]>,
+  removeResource: (name: string) => ipcRenderer.invoke("resources:remove", name) as Promise<{ ok: boolean; note: string }>,
   privacyStatus: () => ipcRenderer.invoke("privacy:status") as Promise<PrivacyStatus>,
   pinSecret: (value: string) => ipcRenderer.invoke("privacy:pin", value) as Promise<PrivacyStatus>,
   unpinSecret: (index: number) => ipcRenderer.invoke("privacy:unpin", index) as Promise<PrivacyStatus>,

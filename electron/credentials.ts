@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import path from "node:path";
 import { app, safeStorage } from "electron";
 import { ASKPASS_JS, TELNET_JS } from "./credentialHelpers";
-import { writeJsonAtomic } from "./jsonStore";
+import { writeJsonAtomic, writeJsonAtomicSync } from "./jsonStore";
 import { pinSecret, privacyVault } from "./privacy";
 import {
   credEnvName,
@@ -12,6 +12,10 @@ import {
   credSetLine,
   PASSPHRASE_OF,
   planCredentials,
+  resourceRefusal,
+  resourcesFromText,
+  upsertResource,
+  type Resource,
   type CredKind,
   type CredMeta,
 } from "./pureFeatures";
@@ -131,6 +135,82 @@ export async function removeCredential(name: string) {
   grants.clear();
   // It stays hidden in chats unless the user removes it from Always hide too: it may already appear in one.
   return { ok: true, note: `Removed ${name}. It stays hidden if it ever appeared in a chat.` };
+}
+
+// Resources: the accounts, servers, GPUs and key locations every chat is told about. They hold no secret values (a
+// resource names a saved login instead), but they say what the user has and where, so they are encrypted like the
+// logins and kept out of the memory folders, which sync.
+const resourceFile = () => path.join(app.getPath("userData"), "resources.json");
+let resourceCache: Resource[] | null = null;
+function loadResources(): Resource[] {
+  if (resourceCache) return resourceCache;
+  resourceCache = [];
+  try {
+    if (existsSync(resourceFile()) && safeStorage.isEncryptionAvailable()) {
+      const raw = JSON.parse(readFileSync(resourceFile(), "utf8")) as { enc?: string };
+      const list = raw.enc ? JSON.parse(safeStorage.decryptString(Buffer.from(raw.enc, "base64"))) : [];
+      if (Array.isArray(list)) resourceCache = list as Resource[];
+    }
+  } catch (err) {
+    // Like the logins: a file that cannot be read is kept, so a later save does not destroy it.
+    console.error("AgenticOps Desk could not read the resource list", err);
+    copyFileSync(resourceFile(), `${resourceFile()}.unreadable-${Date.now()}`);
+  }
+  return resourceCache;
+}
+function storeResources(list: Resource[]) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows could not encrypt this, so it was not saved.");
+  writeJsonAtomicSync(resourceFile(), { enc: safeStorage.encryptString(JSON.stringify(list)).toString("base64") });
+  resourceCache = list;
+}
+const today = () => new Date().toISOString().slice(0, 10);
+
+export const listResources = () => loadResources();
+
+export function saveResource(input: { name: string; details: string; login?: string }) {
+  const r = { name: String(input.name ?? "").trim().slice(0, 80), details: String(input.details ?? "").replace(/\s+/g, " ").trim().slice(0, 1500), login: input.login?.trim() || undefined };
+  const refusal = resourceRefusal(r, load().map((c) => c.name)) || (isSavedLogin(r.details) ? "That is a saved login's value. Name the login instead." : "");
+  if (refusal) return { ok: false, note: refusal };
+  try {
+    storeResources(upsertResource(loadResources(), { ...r, checked: today() }));
+  } catch (err) {
+    return { ok: false, note: err instanceof Error ? err.message : String(err) };
+  }
+  return { ok: true, note: `Saved resource "${r.name}", encrypted on this computer. Every new chat is told about it.` };
+}
+
+export function removeResource(name: string) {
+  const list = loadResources();
+  const kept = list.filter((r) => r.name.trim().toLowerCase() !== String(name ?? "").trim().toLowerCase());
+  if (kept.length === list.length) return { ok: false, note: `There is no resource named ${name}. Names: ${list.map((r) => r.name).join(", ") || "none"}.` };
+  try {
+    storeResources(kept);
+  } catch (err) {
+    return { ok: false, note: err instanceof Error ? err.message : String(err) };
+  }
+  return { ok: true, note: `Removed resource "${name}".` };
+}
+
+// The list used to be a plain file in the global memory folder. Its lines move into the encrypted list and the file
+// is deleted, every time one turns up, so a chat that still writes the old file loses nothing. An entry already in
+// the list wins over a line of the same name. Returns true when the file is gone afterwards.
+export function importResourceFile(file: string): boolean {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return true; // nothing to import
+  }
+  try {
+    let list = loadResources();
+    for (const r of resourcesFromText(text, today())) if (!list.some((x) => x.name.toLowerCase() === r.name.toLowerCase())) list = upsertResource(list, r);
+    storeResources(list);
+    rmSync(file);
+    return true;
+  } catch (err) {
+    console.error("AgenticOps Desk could not import the plain resource list; it was left in place", err);
+    return false;
+  }
 }
 
 export function credentialNote(): string {

@@ -3,14 +3,28 @@ import path from "node:path";
 import { test } from "node:test";
 import { artPrompt, aspectOf, chatModelIds, globToRegExp, IMAGE_STYLES, isCustomProviderId, keyEnvNames, lineDiff, ownerFromRemote, PROVIDER_CATALOGS, resourceNote, streamToolIndex } from "./pureFeatures.ts";
 
-test("the resources note lists key names but never values, and drops frontmatter", () => {
+test("the resources note lists key names but never values, and drops frontmatter", async () => {
   const saved = ["DESK", "SECRET", "A_API_KEY"].join("_");
   const names = keyEnvNames({ VULTR_API_KEY: "sekret-value", PATH: "x", [saved]: "y", openai_api_key: "z" });
   assert.deepEqual(names, ["VULTR_API_KEY", "openai_api_key"]);
-  const note = resourceNote({ file: "r.md", fileText: "---\nname: resources\n---\n- GPU VM: gpu.ps1 up", clis: ["gcloud"], envNames: names });
-  assert.ok(note.includes("gcloud (Google Cloud)") && note.includes("VULTR_API_KEY") && note.includes("- GPU VM: gpu.ps1 up"));
+  const { resourcesFromText, upsertResource, resourceRefusal } = await import("./pureFeatures.ts");
+  // The old plain file: frontmatter dropped, one entry per line, a repeated name keeps the later line.
+  const old = resourcesFromText("---\nname: resources\n---\n- GPU VM: `gpu.ps1 up`, paid: ask first\n- WSL is installed here\n- GPU VM: gpu.ps1 up", "2026-01-02");
+  assert.deepEqual(old, [
+    { name: "GPU VM", details: "gpu.ps1 up", checked: "2026-01-02" },
+    { name: "WSL is installed here", details: "WSL is installed here", checked: "2026-01-02" },
+  ]);
+  const list = upsertResource(old, { name: "gpu vm", details: "deleted", login: "gpu-box", checked: "2026-01-03" });
+  assert.equal(list.length, 2);
+  const note = resourceNote({ resources: list, clis: ["gcloud"], envNames: names });
+  assert.ok(note.includes("gcloud (Google Cloud)") && note.includes("VULTR_API_KEY") && note.includes("- gpu vm: deleted Saved login: gpu-box. (noted 2026-01-03)"));
   assert.ok(!note.includes("sekret-value") && !note.includes("name: resources"));
-  assert.ok(resourceNote({ file: "r.md", fileText: "", clis: [], envNames: [] }).includes("(empty)"));
+  assert.ok(resourceNote({ resources: [], clis: [], envNames: [] }).includes("(empty)"));
+  // A hidden value or an unknown login is refused, so a secret cannot land in the list as text.
+  const hidden = ["{{SECRET", "7}}"].join("_");
+  assert.match(resourceRefusal({ name: "api", details: `key ${hidden}` }, []), /save_login/);
+  assert.match(resourceRefusal({ name: "api", details: "x", login: "nope" }, ["yes"]), /no saved login/);
+  assert.equal(resourceRefusal({ name: "api", details: "x", login: "yes" }, ["yes"]), "");
 });
 
 test("image prompts carry the style preset and map sizes to aspect ratios", () => {
@@ -1411,7 +1425,7 @@ test("chat sync never copies a secret file: no secret names in deskSync, and the
   const { readFileSync } = await import("node:fs");
   const sync = readFileSync(new URL("./deskSync.ts", import.meta.url), "utf8");
   assert.match(readFileSync(new URL("./gitLogins.ts", import.meta.url), "utf8"), /"git-logins\.json"/);
-  for (const secret of ["git-logins.json", "credentials.json", "providers.json", "privacy-vault.json"]) assert.ok(!sync.includes(secret), `${secret} appears in deskSync.ts`);
+  for (const secret of ["git-logins.json", "credentials.json", "resources.json", "providers.json", "privacy-vault.json"]) assert.ok(!sync.includes(secret), `${secret} appears in deskSync.ts`);
   const walks = [...sync.matchAll(/await mergeTrees\((.+?), path\.join\(synced/g)].map((m) => m[1].trim());
   assert.ok(walks.length > 0);
   for (const from of walks) assert.match(from, /^(path\.join\(root, "(global|orgs)"\)|memoryDirs\(project\.path\)\.project)$/, `mergeTrees copies ${from}`);

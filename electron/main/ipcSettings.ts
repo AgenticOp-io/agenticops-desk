@@ -8,7 +8,7 @@ import { liftWorkerGate, usageReport, workerGateState } from "../usageLog";
 import { recentActivity } from "../activityLog";
 import { opsTriage } from "../opsTriage";
 import { describeImage } from "../imageVision";
-import { listCredentials, removeCredential, saveCredential } from "../credentials";
+import { listCredentials, listResources, removeCredential, removeResource, saveCredential } from "../credentials";
 import { forgetPlaceholders, pinSecret, privacyStatus, setPrivacyMode, unpinSecret } from "../privacy";
 import { changedFiles, chatState, currentPlan, refreshPlanLimits } from "../claude";
 import { trainCheck, trainPreview, trainSetup, trainStart, trainState } from "../trainModel";
@@ -39,6 +39,9 @@ export function registerSettingsIpc() {
   ipcMain.handle("creds:list", () => listCredentials());
   ipcMain.handle("creds:save", (_e, input: Parameters<typeof saveCredential>[0]) => saveCredential(input));
   ipcMain.handle("creds:remove", (_e, name: string) => removeCredential(String(name ?? "")));
+  // Resources hold no secret values (they name a saved login instead), so the window may list them.
+  ipcMain.handle("resources:list", () => listResources());
+  ipcMain.handle("resources:remove", (_e, name: string) => removeResource(String(name ?? "")));
   ipcMain.handle("privacy:status", () => privacyStatus());
   ipcMain.handle("privacy:pin", (_e, value: string) => pinSecret(value));
   ipcMain.handle("privacy:unpin", (_e, index: number) => unpinSecret(Number(index)));

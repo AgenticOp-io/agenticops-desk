@@ -89,6 +89,7 @@ All under `%APPDATA%\AgenticOps Desk`, or `AGENTICOPS_DESK_DATA` when set.
 | `settings.json` | Preferences | Portable subset |
 | `memory\` | Global and organization memory | Yes |
 | `credentials.json`, `providers.json`, `privacy-vault.json` | Encrypted secrets | No |
+| `resources.json` | Encrypted list of what the user has (accounts, servers, GPUs); no secret values | No |
 | `bin\`, `run\` | Login helpers, one-time secret files | No |
 | `sync-config.json`, `desk-sync\` | Sync address and its working clone | n/a |
 | `allows.json` | Folder trust | No |

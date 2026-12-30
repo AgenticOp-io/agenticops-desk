@@ -17,9 +17,11 @@ export function SavedLogins({ privacyOn }: { privacyOn: boolean }) {
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState("");
+  const [resources, setResources] = useState<Awaited<ReturnType<typeof window.desk.listResources>>>([]);
 
   useEffect(() => {
     void window.desk.listCredentials().then(setState);
+    void window.desk.listResources().then(setResources);
   }, []);
 
   const put = (patch: Partial<typeof blank>) => setForm((cur) => ({ ...cur, ...patch }));
@@ -144,6 +146,36 @@ export function SavedLogins({ privacyOn }: { privacyOn: boolean }) {
         </button>
       </div>
       {note && <p className="settings-hint" role="status">{note}</p>}
+      <div className="settings-label">Resources</div>
+      <p className="settings-hint">
+        What every chat is told you have: accounts, cloud projects, servers, GPUs and where keys live. The agent adds an entry when you
+        tell it about one, and corrects or removes entries as things change. No password or key is stored here; an entry names the saved
+        login that holds it. Encrypted on this computer and never synced.
+      </p>
+      {resources.length === 0 && <p className="settings-hint">None yet. Tell the agent about an account or server and it is added here.</p>}
+      {resources.map((r) => (
+        <div className="plugin-row" key={r.name}>
+          <div className="grow">
+            <strong>{r.name}</strong>
+            <span className="settings-hint">
+              {" "}
+              {r.details}
+              {r.login ? ` · saved login ${r.login}` : ""} · noted {r.checked}
+            </span>
+          </div>
+          <button
+            className="btn danger"
+            onClick={() =>
+              void window.desk.removeResource(r.name).then(async (res) => {
+                setNote(res.note);
+                setResources(await window.desk.listResources());
+              })
+            }
+          >
+            Remove
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

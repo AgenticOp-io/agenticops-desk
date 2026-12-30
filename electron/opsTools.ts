@@ -12,7 +12,7 @@ import { startLearner } from "./trainModel";
 import { gpuStatus, releaseGpu, reserveGpu, startGpuLedger } from "./gpuLedger";
 import { teamView } from "./team";
 import { askLayout } from "./main/layout";
-import { saveLoginFromChat } from "./credentials";
+import { removeResource, saveLoginFromChat, saveResource } from "./credentials";
 import { LAYOUT_PANELS, type LayoutRequest } from "./pure/layout";
 import { renderCanvas } from "./canvasRender";
 import { briefFor } from "./contentBrief";
@@ -162,6 +162,28 @@ export function initOpsTools() {
         return { content: [{ type: "text", text: r.note }], isError: !r.ok };
       },
     );
+    const saveRes = tool(
+      "save_resource",
+      "Record something the user has in their encrypted resource list, which every new chat is shown: an account, cloud project, server, VM, GPU, API key location, login or free allowance. Call it in the same turn you learn of one, without being asked, and again under the same name to correct it. Never put a password, token or key in details: save that with save_login first and pass the login's name as login.",
+      {
+        name: z.string().min(1).max(80).describe("Short name, e.g. Google Cloud or build-server."),
+        details: z.string().min(1).max(1500).describe("What it is, how to reach it (command, host, account, project), what it costs, and what you checked."),
+        login: z.string().max(64).optional().describe("Name of the saved login that holds its password, token or key, if it has one."),
+      },
+      async (args) => {
+        const r = saveResource(args);
+        return { content: [{ type: "text" as const, text: r.note }], isError: !r.ok };
+      },
+    );
+    const removeRes = tool(
+      "remove_resource",
+      "Remove an entry from the user's resource list when the thing is gone (a deleted VM, a closed account). Its saved login, if any, stays.",
+      { name: z.string().min(1).max(80) },
+      async (args) => {
+        const r = removeResource(args.name);
+        return { content: [{ type: "text" as const, text: r.note }], isError: !r.ok };
+      },
+    );
     const target = z.string().min(1).max(100).describe('"local" for this computer\'s GPU, or a GPU machine\'s host name such as "agenticop-gpu".');
     const text = (r: { ok: boolean; text: string }) => ({ content: [{ type: "text" as const, text: r.text }], isError: !r.ok });
     const role = () => {
@@ -229,7 +251,7 @@ export function initOpsTools() {
         text(await askLayout({ action: action === "show" ? "show_panel" : action === "view" ? "set_view" : action, ...rest } as LayoutRequest)),
     );
     return {
-      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, brief, gen, canvas, mem, login, gpuRes, gpuRel, gpuStat, layoutView, layoutChat, layoutProject, layoutPanel] }) },
+      servers: { ops: createSdkMcpServer({ name: "ops", version: "1.0.0", tools: [op, img, brief, gen, canvas, mem, login, saveRes, removeRes, gpuRes, gpuRel, gpuStat, layoutView, layoutChat, layoutProject, layoutPanel] }) },
       allowed: ["mcp__ops__ops_triage", "mcp__ops__describe_image", "mcp__ops__content_brief", "mcp__ops__generate_image","mcp__ops__show_canvas", "mcp__ops__recall", "mcp__ops__gpu_reserve", "mcp__ops__gpu_release", "mcp__ops__gpu_status", "mcp__ops__desk_layout", "mcp__ops__desk_chat", "mcp__ops__desk_project", "mcp__ops__desk_panel"],
     };
   });

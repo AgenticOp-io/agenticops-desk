@@ -5,7 +5,8 @@ import path from "node:path";
 import { app } from "electron";
 import { buildLabel } from "./buildInfo";
 import { claudeMemoryDir, memoryDirsAt, projectFolderAt } from "./memoryPath";
-import { keyEnvNames, RESOURCE_CLIS, resourceNote } from "./pure/resources";
+import { keyEnvNames, RESOURCE_CLIS, resourceNote, resourcesFromText } from "./pure/resources";
+import { importResourceFile, listResources } from "./credentials";
 import { dropWorkerLine, indexTop, ruleLines, titleWords } from "./recallCore";
 
 // Claude's long-term memory: plain markdown files that outlive every chat, CLI session and app restart.
@@ -200,13 +201,29 @@ function resourceClis() {
 const RESOURCES = "resources.md";
 function resources(globalDir: string) {
   const file = path.join(globalDir, RESOURCES);
-  let fileText = "";
-  try {
-    fileText = readFileSync(file, "utf8");
-  } catch {
-    // not written yet
+  let list = listResources();
+  if (existsSync(file)) {
+    if (importResourceFile(file)) {
+      list = listResources();
+      // Its index line would point at a file that is gone.
+      try {
+        const index = path.join(globalDir, INDEX);
+        const lines = readFileSync(index, "utf8").split("\n");
+        const kept = lines.filter((l) => !l.includes(`(${RESOURCES})`));
+        if (kept.length !== lines.length) writeFileSync(index, kept.join("\n"));
+      } catch {
+        // no index to tidy
+      }
+    } else {
+      // Encryption is unavailable: the plain file stays and is still shown.
+      try {
+        list = [...list, ...resourcesFromText(readFileSync(file, "utf8"), "earlier")];
+      } catch {
+        // unreadable: show what the encrypted list has
+      }
+    }
   }
-  return resourceNote({ file, fileText, clis: resourceClis(), envNames: keyEnvNames(process.env) });
+  return resourceNote({ resources: list, clis: resourceClis(), envNames: keyEnvNames(process.env) });
 }
 
 function instructions(dirs: ReturnType<typeof memoryDirs>, workspace: string, reader: boolean) {

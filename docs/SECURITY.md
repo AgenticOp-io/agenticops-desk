@@ -17,6 +17,7 @@ There is no server of ours, and no telemetry in the app's own code. The Claude C
 | Secret | File in `%APPDATA%\AgenticOps Desk` | Protection | Syncs? |
 |---|---|---|---|
 | Saved logins | `credentials.json` | Encrypted with Electron `safeStorage` | No |
+| Resources (what accounts, servers and GPUs you have; no secret values, an entry names a saved login) | `resources.json` | Encrypted with `safeStorage`. The list is shown to the agent in every chat, so it also appears in chat history | No |
 | Git logins (pasted GitHub or GitLab tokens) | `git-logins.json` | Encrypted with `safeStorage`; the file also holds the project→login choices, which are not secret | No |
 | Direct provider keys | `providers.json` | Encrypted with `safeStorage` | No |
 | Placeholder values | `privacy-vault.json` | Encrypted with `safeStorage` | No |
