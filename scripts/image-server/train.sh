@@ -19,6 +19,7 @@ if ! $PY -c "import torchaudio" 2>/dev/null; then
   read -r TV CU < <($PY -c "import torch; print(torch.__version__.split('+')[0], 'cu' + (torch.version.cuda or '').replace('.', ''))")
   $PY -m pip install -q --no-deps "torchaudio==$TV" --index-url "https://download.pytorch.org/whl/$CU"
 fi
+$PY -c "import jinja2, sys; sys.exit(tuple(map(int, jinja2.__version__.split('.')[:2])) < (3, 1))" 2>/dev/null || $PY -m pip install -q "jinja2>=3.1"  # Z-Image's text encoder needs the chat template
 # Servers have no libGL, which full opencv-python needs; the headless build is the same module.
 $PY -c "import cv2" 2>/dev/null || { $PY -m pip uninstall -y -q opencv-python; $PY -m pip install -q --force-reinstall --no-deps opencv-python-headless; }
 
