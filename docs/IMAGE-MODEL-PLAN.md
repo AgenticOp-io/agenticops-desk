@@ -57,7 +57,7 @@ an AI added under Settings › Providers is used for pictures when its address i
   (the render check already verifies counts by `data-role`), and that render goes to the model as the
   structure to paint over. Counts come from our drawing, style from the model.
 Steps 2, 3, 5, 6 and 7 done 2026-12-30/31: bake-off winner **Z-Image Turbo** (results and pictures in the app data folder
-`image-bakeoff/RESULTS.md`; FLUX.1 schnell not run, its repo is gated). LoRA `agops_style` trained 500 steps on 32 of the
+`image-bakeoff/RESULTS.md`; FLUX.1 schnell not run, its repo is gated). LoRA `agops_style` trained 1,500 steps (2026-12-31; 500 on 2026-12-30) on 32 of the
 model's own pictures (`scripts/image-server/train.sh`); it visibly moves pictures to the house style. stable-diffusion.cpp ran
 Z-Image on an L4 with the app's arguments. `/v1/train` on `server.py` tested; the Settings Retrain button calls it.
 
