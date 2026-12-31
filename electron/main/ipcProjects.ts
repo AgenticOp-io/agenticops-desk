@@ -1,14 +1,15 @@
 import { app, dialog, ipcMain, shell } from "electron";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { deleteFolderRefusal, deleteWarnings } from "../pureFeatures";
+import { deleteFolderRefusal, deleteWarnings, threadSaveAllowed, threadShape } from "../pureFeatures";
+import { logCrash } from "../crashLog";
 import { addProjectProblem } from "../pure/layout";
 import { runningChats, runClaude } from "../claude";
 import { catchupBriefing, listCursorChats, readCursorChat } from "../cursor";
-import { addProject, applyProjectCleanup, chatLastUsedMap, moveChatToProject, projectCleanupPlan, listLibraryProjects, deletedChatIds, loadThread, rememberChats, rememberedChats, removeProject, saveThread, touchChat, upsertChat } from "../library";
+import { addProject, applyProjectCleanup, chatLastUsedMap, moveChatToProject, projectCleanupPlan, listLibraryProjects, deletedChatIds, loadThread, rememberChats, rememberedChats, removeProject, saveThread, threadMtime, touchChat, upsertChat } from "../library";
 import { carryProjectMemory } from "../memory";
 import { removeCursorFolders, reviewCursorRemoval } from "../cursorConvert";
-import { refreshProjectRemotes, remoteOfPath, scheduleDeskSync } from "../deskSync";
+import { CHAT_SYNC_MS, refreshProjectRemotes, remoteOfPath, scheduleDeskSync } from "../deskSync";
 import { runGit } from "../features";
 import { loadSettings } from "../settings";
 import { setWorkspace, pickFolder, locateAndCarry, keyMatch, realDir, SAFE_ID } from "./workspace";
@@ -207,9 +208,25 @@ export function registerProjectsIpc() {
   });
   ipcMain.handle("cursor:touch", (_e, chatId: string, projectPath?: string | null) => touchChat(chatId, projectPath));
   ipcMain.handle("cursor:upsert", (_e, chat: Parameters<typeof upsertChat>[0]) => upsertChat(chat));
-  ipcMain.handle("thread:save", (_e, chatId: string, messages: unknown[], _entered?: boolean) =>
-    saveThread(chatId, messages).then(() => scheduleDeskSync()),
-  );
+  // Backstop: on 2026-12-29 the window saved only the newest messages of chats it had not loaded, replacing
+  // the whole file. A rewind keeps the first message, so fewer messages under a different first one is refused.
+  // The remembered shape is only trusted while the file is as this handler left it: a sync from another device
+  // or a restore can lengthen the chat on disk, and the window's older, shorter copy must not replace that.
+  const savedShape = new Map<string, { count: number; head: string; mtime: number }>();
+  ipcMain.handle("thread:save", async (_e, chatId: string, messages: unknown[], _entered?: boolean) => {
+    if (!Array.isArray(messages)) return;
+    const shape = threadShape(messages);
+    const mtime = await threadMtime(chatId);
+    let known = savedShape.get(chatId);
+    if (!known || known.mtime !== mtime) known = { ...threadShape((await loadThread(chatId)) ?? []), mtime };
+    if (!threadSaveAllowed(known, shape)) {
+      logCrash("chat save refused", `${chatId}: ${shape.count} messages would have replaced ${known.count}`);
+      return;
+    }
+    await saveThread(chatId, messages);
+    savedShape.set(chatId, { ...shape, mtime: await threadMtime(chatId) });
+    scheduleDeskSync(CHAT_SYNC_MS);
+  });
   ipcMain.handle("thread:load", (_e, chatId: string) => loadThread(chatId));
   ipcMain.handle(
     "cursor:catchup",

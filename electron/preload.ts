@@ -166,6 +166,10 @@ contextBridge.exposeInMainWorld("desk", {
   loadProviderModels: (id: string) => ipcRenderer.invoke("providers:load", id),
   addProvider: (input: { label: string; baseUrl: string }) => ipcRenderer.invoke("providers:add", input),
   removeProvider: (id: string) => ipcRenderer.invoke("providers:remove", id),
+  imageLocalInfo: () => ipcRenderer.invoke("imageLocal:info"),
+  setImageLocal: (on: boolean) => ipcRenderer.invoke("imageLocal:set", on),
+  imageTrainInfo: () => ipcRenderer.invoke("imageTrain:info"),
+  startImageTraining: () => ipcRenderer.invoke("imageTrain:start"),
   localModelStatus: () => ipcRenderer.invoke("localModel:status"),
   setupLocalModel: () => ipcRenderer.invoke("localModel:setup"),
   onLocalModel: (cb: (s: { running: boolean; text: string; ok?: boolean }) => void) => {

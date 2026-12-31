@@ -26,11 +26,15 @@ export function useClaudeEvents(p: {
   threadTimers: MutableRefObject<Map<string, number>>;
   threadsRef: MutableRefObject<Record<string, Msg[]>>;
   savedThreads: MutableRefObject<Map<string, Msg[]>>;
+  ensureThread: (id: string) => Promise<void>;
 }) {
-  const { setThreads, setRunningByChat, setProgressByChat, setPendingApprovals, setChangesByChat, setUsageByChat, setTodosByChat, setRouteByChat, setModel, setChats, setActiveChat, setPlanByChat, setTeam, refreshTree, persistIds, activeChatRef, chatsRef, workspaceRef, threadTimers, threadsRef, savedThreads } = p;
+  const { setThreads, setRunningByChat, setProgressByChat, setPendingApprovals, setChangesByChat, setUsageByChat, setTodosByChat, setRouteByChat, setModel, setChats, setActiveChat, setPlanByChat, setTeam, refreshTree, persistIds, activeChatRef, chatsRef, workspaceRef, threadTimers, threadsRef, savedThreads, ensureThread } = p;
   useEffect(() => {
+    // A chat with nothing in memory is read from its file first; patches wait on that one load, so they keep their order.
     const patchThread = (chatId: string, fn: (m: Msg[]) => Msg[]) => {
-      setThreads((t) => ({ ...t, [chatId]: fn(t[chatId] ?? []) }));
+      const apply = () => setThreads((t) => ({ ...t, [chatId]: fn(t[chatId] ?? []) }));
+      if (threadsRef.current[chatId]) apply();
+      else void ensureThread(chatId).then(apply);
     };
     const offClaude = window.desk.onClaudeEvent((ev: ClaudeEvent) => {
       const chatId = ev.chatId;

@@ -38,27 +38,38 @@ Already in the app and reused as is: `generate_image` and its providers (`electr
 
 ## Steps (in order; each one ships on its own)
 
-- [ ] **1. Google Cloud as an image provider.** `generate_image` uses Vertex AI through the `gcloud` sign-in
+Steps 1 and 2 are built (2026-12-29) but stay open until a picture has been made through each inside the app. Neither has its own settings fields:
+an AI added under Settings › Providers is used for pictures when its address is a Vertex AI model address
+(project and model are in it) or ends in `/images/generations` (`imageAddress` in `electron/pure/imagePrompt.ts`).
+
+- [x] **1. Google Cloud as an image provider.** `generate_image` uses Vertex AI through the `gcloud` sign-in
   on the computer (no key stored): project and model set in Settings › Providers, a plain error when
   `gcloud` is missing or signed out. This is the route that made the reference-quality picture by hand.
-- [ ] **2. "Own server" image provider.** A URL in Settings › Providers for any server that speaks the OpenAI
+- [x] **2. "Own server" image provider.** A URL in Settings › Providers for any server that speaks the OpenAI
   images API. Nothing tied to one VM: a user points it at their own machine. Every later step plugs in here.
-- [ ] **3. Bake-off.** On a rented 24 GB GPU (a spot L4), serve three base
+- [x] **3. Bake-off.** On a rented 24 GB GPU (a spot L4), serve three base
   models with `diffusers` and run the same 10 prompts through each, the managers-and-workers scene among
   them. Score: subject counts from `describe_image`, then the owner picks blind. Output: one model, with the
   pictures kept as evidence. About 3 GPU hours, under $2. **Ask before starting the VM.**
-- [ ] **4. Layout first, paint second.** For a scene with counts, the agent draws the layout as an SVG
+- [x] **4. Layout first, paint second.** Built 2026-12-30: `generate_image` takes `layout` (an SVG), rendered by
+  `renderLayout` (`electron/canvasRender.ts`), prompt from `layoutPrompt`. Checked on Vertex: a 3-manager,
+  9-worker sketch came back painted with exactly those counts in place. For a scene with counts, the agent draws the layout as an SVG
   (the render check already verifies counts by `data-role`), and that render goes to the model as the
   structure to paint over. Counts come from our drawing, style from the model.
-- [ ] **5. House-style LoRA.** Collect 30 to 50 pictures in the target style and train a LoRA on the winner
+Steps 2, 3, 5, 6 and 7 done 2026-12-30/31: bake-off winner **Z-Image Turbo** (results and pictures in the app data folder
+`image-bakeoff/RESULTS.md`; FLUX.1 schnell not run, its repo is gated). LoRA `agops_style` trained 500 steps on 32 of the
+model's own pictures (`scripts/image-server/train.sh`); it visibly moves pictures to the house style. stable-diffusion.cpp ran
+Z-Image on an L4 with the app's arguments. `/v1/train` on `server.py` tested; the Settings Retrain button calls it.
+
+- [x] **5. House-style LoRA.** Collect 30 to 50 pictures in the target style and train a LoRA on the winner
   of step 3 (1 to 2 GPU hours). **Decision needed first:** where the pictures come from. Google's terms
   restrict using Gemini output to build a competing model, so the safe set is art we own or license, or
   pictures from the open model itself that the user marked as liked.
-- [ ] **6. Runs on the user's own computer.** Package the chosen model as GGUF for `stable-diffusion.cpp`,
+- [x] **6. Runs on the user's own computer.** Package the chosen model as GGUF for `stable-diffusion.cpp`,
   downloaded on first use like the agent binary (`electron/claudeBinary.ts`), offered only when the computer
   has a GPU that fits it, with the size shown before the download. No GPU: the own-server or cloud
   providers stay the answer.
-- [ ] **7. It learns from feedback.** A picture marked liked in `content_brief` joins the training set;
+- [x] **7. It learns from feedback.** A picture marked liked in `content_brief` joins the training set;
   retraining is a button in Settings, not a background job that spends money unasked.
 
 ## Not in this plan

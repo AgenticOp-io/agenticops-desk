@@ -24,7 +24,40 @@ export function artPrompt(prompt: string, style?: ImageStyle): string {
   return [prompt.trim(), style ? IMAGE_STYLES[style] : "", QUALITY].filter(Boolean).join("\n\n");
 }
 
+// Layout first, paint second: our drawing fixes where things go and how many there are; the model only paints.
+export function layoutPrompt(prompt: string, roles: Record<string, number>): string {
+  const counts = Object.entries(roles).map(([k, n]) => `exactly ${n} ${k}${n === 1 ? "" : "s"}`);
+  return [
+    "The reference picture is a flat layout sketch. Repaint it as a finished picture: keep every figure and object where the sketch puts it, at the same size and in the same arrangement, and replace the flat shapes with the painted look described below. Do not add, remove or merge figures.",
+    counts.length ? `The picture shows ${counts.join(", ")}.` : "",
+    prompt.trim(),
+  ].filter(Boolean).join("\n\n");
+}
+
+// Closed providers whose terms forbid training a model on their output; anything else is an open model.
+const CLOSED_PROVIDERS = new Set(["OpenAI", "Google Gemini", "Google Cloud", "xAI"]);
+export const trainableProvider = (label: string) => !CLOSED_PROVIDERS.has(label);
+
 export type ImageSize = "1024x1024" | "1536x1024" | "1024x1536";
+
+// An AI added in Settings paints pictures when its address is one of these. The address carries everything
+// (account, project, model), so no extra settings are needed.
+const IMAGE_ADDRESSES = {
+  cloudflare: /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/ai\b/i,
+  // Vertex AI: signed in through gcloud on this computer, no key.
+  vertex: /^https:\/\/([a-z0-9-]+-)?aiplatform\.googleapis\.com\/v1\/projects\/[a-z0-9-]+\/locations\/[a-z0-9-]+\/publishers\/google\/models\/[\w.-]+/i,
+  // Any server with the OpenAI images API, the user's own included.
+  server: /^https?:\/\/[^\s?#]+\/images\/generations$/i,
+} as const;
+export type ImageAddress = keyof typeof IMAGE_ADDRESSES;
+
+export function imageAddress(baseUrl: string): { kind: ImageAddress; url: string } | null {
+  for (const kind of Object.keys(IMAGE_ADDRESSES) as ImageAddress[]) {
+    const m = IMAGE_ADDRESSES[kind].exec(baseUrl.trim());
+    if (m) return { kind, url: m[0] };
+  }
+  return null;
+}
 
 export function aspectOf(size: ImageSize): "1:1" | "3:2" | "2:3" {
   return size === "1536x1024" ? "3:2" : size === "1024x1536" ? "2:3" : "1:1";

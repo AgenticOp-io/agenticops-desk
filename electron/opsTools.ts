@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import path from "node:path";
+import { app } from "electron";
 import { z } from "zod";
 import { loadAgentSdk } from "./claudeBinary";
 import { setToolServers } from "./claude";
@@ -14,9 +16,10 @@ import { teamView } from "./team";
 import { askLayout } from "./main/layout";
 import { removeResource, saveLoginFromChat, saveResource } from "./credentials";
 import { LAYOUT_PANELS, type LayoutRequest } from "./pure/layout";
-import { renderCanvas } from "./canvasRender";
+import { renderCanvas, renderLayout } from "./canvasRender";
 import { briefFor } from "./contentBrief";
-import { CONTENT_FORMATS, IMAGE_STYLES, withKit, type ImageStyle } from "./pureFeatures";
+import { noteMade } from "./trainingSet";
+import { CONTENT_FORMATS, IMAGE_STYLES, layoutPrompt, withKit, type ImageStyle } from "./pureFeatures";
 
 // The ops desk tool, available to every chat. It runs ONE read-only git or gh status command and hands the
 // output to the local Ollama model for a short triage summary, so busywork (build status, repo state) is
@@ -86,10 +89,25 @@ export function initOpsTools() {
         size: z.enum(["1024x1024", "1536x1024", "1024x1536"]).optional().describe("1536x1024 for LinkedIn and banners, 1024x1536 for phone stories"),
         style: z.enum(Object.keys(IMAGE_STYLES) as [ImageStyle, ...ImageStyle[]]).optional().describe("Art direction preset added to the prompt"),
         reference: z.string().optional().describe("Absolute path of a .png/.jpg/.webp to match or edit (not sent to xAI)"),
+        layout: z.string().max(2_000_000).optional().describe("For a scene with counts (people, robots, objects): an SVG layout sketch you drew with data-role on every counted thing, at the picture's aspect ratio. It is rendered, its counts go into the prompt, and the model paints over it, so positions and counts come from your drawing. Check the sketch with show_canvas first. Not with reference."),
       },
       async (args) => {
-        const r = await generateImage(args.prompt, args.size, args.style, args.reference);
+        let { prompt, reference } = args;
+        if (args.layout) {
+          if (reference) return { content: [{ type: "text", text: "Pass layout or reference, not both." }], isError: true };
+          try {
+            const l = await renderLayout(withKit("svg", args.layout));
+            reference = path.join(app.getPath("temp"), `desk-layout-${Date.now()}.png`);
+            fs.writeFileSync(reference, l.png);
+            prompt = layoutPrompt(prompt, l.roles);
+          } catch (e) {
+            return { content: [{ type: "text", text: `The layout could not be rendered: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
+          }
+        }
+        const r = await generateImage(prompt, args.size, args.style, reference);
+        if (args.layout && reference) fs.rmSync(reference, { force: true });
         if (!r.ok) return { content: [{ type: "text", text: r.error }], isError: true };
+        await noteMade(r.path, args.prompt, r.provider).catch(() => undefined);
         return { content: [{ type: "text", text: `Image saved to ${r.path} (made with ${r.provider})` }] };
       },
     );

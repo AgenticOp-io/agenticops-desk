@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readJson, writeJsonAtomic } from "./jsonStore";
 import { memoryDirs } from "./memory";
+import { addLiked } from "./trainingSet";
 import { contentBrief, pickLook, rateLook, REVISION_RULES, type ContentFormat, type Look, type Taste } from "./pureFeatures";
 
 // The content_brief tool: the format's rules, the project's house style, and a look that differs from the
@@ -41,5 +42,6 @@ export async function briefFor(cwd: string, args: BriefArgs): Promise<string> {
     text = contentBrief({ request: args.request, format: args.format ?? "post-image", look, houseStyle, houseStylePath });
   }
   await writeJsonAtomic(file, state, false);
-  return text;
+  const kept = args.verdict === "liked" ? await addLiked().catch((e) => `The liked picture could not be saved for training: ${e instanceof Error ? e.message : String(e)}`) : "";
+  return kept ? `${text}\n\n${kept}` : text;
 }

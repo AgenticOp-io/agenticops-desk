@@ -1259,16 +1259,18 @@ async function reviewRun(opts: RunOptions, session: Session, cwd: string) {
     }
     return { path: c.path, before: clean(c.before), after: clean(after) };
   });
-  send(win, { kind: "status", running: false, text: "Getting a second opinion…", chatId });
+  // The next run (a plan reminder, the user's next message) can start while the reviewer is still answering.
+  // Reporting "not running" then made the window show a working chat as stopped, with no Stop button.
+  const live = () => Boolean(session.query || session.abort);
+  if (!live()) send(win, { kind: "status", running: false, text: "Getting a second opinion…", chatId });
   try {
     // A slow or stuck reviewer model must not leave "Getting a second opinion…" up forever.
     const r = await secondOpinion({ reviewer, request: scrubOutgoing(opts.prompt).text, files, cwd, signal: AbortSignal.timeout(3 * 60_000) });
     const later = r && /^concerns:/i.test(r.text) ? "\n\nTo have the agent fix any of these, tell it in this chat." : "";
-    if (r) send(win, { kind: "note", chatId, running: false, text: `Second opinion · ${r.label}\n${r.text}${later}` });
-    send(win, { kind: "status", running: false, text: "Done.", chatId });
+    if (r) send(win, { kind: "note", chatId, running: live(), text: `Second opinion · ${r.label}\n${r.text}${later}` });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    send(win, { kind: "note", chatId, running: false, text: `Second opinion could not run: ${msg.slice(0, 300)}` });
-    send(win, { kind: "status", running: false, text: "Done.", chatId });
+    send(win, { kind: "note", chatId, running: live(), text: `Second opinion could not run: ${msg.slice(0, 300)}` });
   }
+  if (!live()) send(win, { kind: "status", running: false, text: "Done.", chatId });
 }

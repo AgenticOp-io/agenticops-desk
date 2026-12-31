@@ -254,6 +254,10 @@ declare global {
       loadProviderModels: (id: string) => Promise<ProviderStatus[]>;
       addProvider: (input: { label: string; baseUrl: string }) => Promise<ProviderStatus[]>;
       removeProvider: (id: string) => Promise<ProviderStatus[]>;
+      imageLocalInfo: () => Promise<{ supported: boolean; on: boolean; text: string }>;
+      imageTrainInfo: () => Promise<{ count: number; server: boolean; state: string; message: string }>;
+      startImageTraining: () => Promise<{ count: number; server: boolean; state: string; message: string }>;
+      setImageLocal: (on: boolean) => Promise<{ supported: boolean; on: boolean; text: string }>;
       localModelStatus: () => Promise<{ running: boolean; text: string; ok?: boolean }>;
       setupLocalModel: () => Promise<{ running: boolean; text: string; ok?: boolean }>;
       onLocalModel: (cb: (s: { running: boolean; text: string; ok?: boolean }) => void) => () => void;

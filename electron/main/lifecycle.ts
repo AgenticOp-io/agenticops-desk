@@ -237,8 +237,8 @@ export function registerLifecycle() {
     e.preventDefault();
     void Promise.allSettled([
       saveVault(),
-      Promise.race([syncNow(), new Promise((resolve) => setTimeout(resolve, 20_000))]),
-      flushRendererThreads(),
+      // Threads reach disk first, or the last messages miss this push and wait for the next start.
+      flushRendererThreads().then(() => Promise.race([syncNow(), new Promise((resolve) => setTimeout(resolve, 20_000))])),
       flushActivity(),
     ]).finally(() => app.quit());
   });

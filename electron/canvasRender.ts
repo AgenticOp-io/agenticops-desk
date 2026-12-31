@@ -64,6 +64,14 @@ export const pageRect = (r: { x: number; y: number; w: number; h: number }): Rec
 
 const MAX_SHOTS = 6;
 
+// A layout SVG as a PNG for an image model to paint over, plus its data-role counts.
+export async function renderLayout(svg: string): Promise<{ png: Buffer; roles: Record<string, number> }> {
+  return withCanvasPage(canvasShell("layout", "svg", svg), async (page) => {
+    const p = await fitCanvas(page, "svg");
+    return { png: (await page.webContents.capturePage()).toPNG(), roles: p.roles };
+  });
+}
+
 // What show_canvas hands back to the agent. Markdown is text the agent already has, so it gets no picture.
 export async function renderCanvas(doc: CanvasDoc): Promise<{ report: string; images: Buffer[] } | null> {
   if (doc.kind === "markdown") return null;

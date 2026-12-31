@@ -781,6 +781,11 @@ export function saveThread(chatId: string, messages: unknown[]) {
   return serialized(`thread:${chatId}`, () => writeJsonAtomic(threadFile(chatId), messages, false));
 }
 
+// Changes whenever anything writes the chat's file: this window, a sync from another device, a restore.
+export function threadMtime(chatId: string): Promise<number> {
+  return fs.stat(threadFile(chatId)).then((s) => s.mtimeMs, () => 0);
+}
+
 export async function loadThread(chatId: string): Promise<unknown[] | null> {
   const raw = await serialized(`thread:${chatId}`, () => readJson(threadFile(chatId)));
   return Array.isArray(raw) ? raw : null;

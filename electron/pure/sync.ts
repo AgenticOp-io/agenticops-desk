@@ -152,8 +152,10 @@ export function matchSyncedProjects(local: Array<{ id: string; remotes?: string[
 }
 
 // One chat changed on two computers. local is this computer's thread, localHidden the same with secrets hidden as the
-// repository holds it, remote the repository's copy. One side extending the other takes the extension when it is
-// newer and keeps local otherwise (a rewind here). Two sides that both added keep both, local first.
+// repository holds it, remote the repository's copy. The repository extending local is taken when it is newer. A merge
+// never removes a message this computer has: a shorter repository copy is usually just behind, and "newer" comes
+// from the chat list, not from the thread. So a rewind made on another computer does not carry over.
+// Two sides that both added keep both, local first, without the messages local already holds.
 export function mergeThreads(local: unknown[], localHidden: unknown[], remote: unknown[], remoteNewer: boolean): unknown[] {
   const key = (m: unknown) => {
     const { role, text } = (m ?? {}) as { role?: unknown; text?: unknown };
@@ -163,8 +165,33 @@ export function mergeThreads(local: unknown[], localHidden: unknown[], remote: u
   while (p < localHidden.length && p < remote.length && key(localHidden[p]) === key(remote[p])) p++;
   if (p === localHidden.length && p === remote.length) return local;
   if (p === localHidden.length) return remoteNewer ? [...local.slice(0, p), ...remote.slice(p)] : local;
-  if (p === remote.length) return remoteNewer ? local.slice(0, p) : local;
-  return [...local, ...remote.slice(p)];
+  if (p === remote.length) return local;
+  // Diverged. A repository message is new only if local lacks it and it is not an older draft of the local message
+  // in the same place (a reply saved mid-stream). Appending the rest blindly doubled chats and replayed old replies.
+  const left = new Map<string, number>();
+  for (const m of localHidden.slice(p)) left.set(key(m), (left.get(key(m)) ?? 0) + 1);
+  const draftOf = (r: unknown, l: unknown) => {
+    const a = (r ?? {}) as { role?: unknown; text?: unknown };
+    const b = (l ?? {}) as { role?: unknown; text?: unknown };
+    return a.role === b.role && typeof a.text === "string" && typeof b.text === "string" && b.text.startsWith(a.text);
+  };
+  const extra = remote.slice(p).filter((m, i) => {
+    const n = left.get(key(m)) ?? 0;
+    if (n) left.set(key(m), n - 1);
+    return !n && !draftOf(m, localHidden[p + i]);
+  });
+  return extra.length ? [...local, ...extra] : local;
+}
+
+// What a save is checked against: how many messages a chat has and how it starts.
+export function threadShape(messages: unknown[]): { count: number; head: string } {
+  return { count: messages.length, head: (JSON.stringify(messages[0] ?? null) ?? "").slice(0, 200) };
+}
+
+// A save may shorten a chat only as a rewind does: same first message, or down to nothing. Fewer messages
+// under a different first message is the tail of a chat that was never loaded, and would erase the rest.
+export function threadSaveAllowed(saved: { count: number; head: string }, next: { count: number; head: string }): boolean {
+  return next.count >= saved.count || next.count === 0 || next.head === saved.head;
 }
 
 export function slugFromResolved(resolved: string): string {

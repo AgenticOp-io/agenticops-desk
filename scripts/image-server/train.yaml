@@ -1,0 +1,57 @@
+# ostris/ai-toolkit config for a Z-Image Turbo style LoRA on one 24 GB GPU. train.sh fills in the __PLACEHOLDERS__.
+job: extension
+config:
+  name: "__NAME__"
+  process:
+    - type: "sd_trainer"
+      training_folder: "__OUT__"
+      device: cuda:0
+      trigger_word: "agops style"
+      network:
+        type: "lora"
+        linear: 16
+        linear_alpha: 16
+      save:
+        dtype: float16
+        save_every: 100  # a rerun of train.sh with the same OUT_DIR resumes from the newest save
+        max_step_saves_to_keep: 2
+      datasets:
+        - folder_path: "__DATASET__"
+          caption_ext: "txt"
+          caption_dropout_rate: 0.05
+          cache_latents_to_disk: true
+          resolution: [512, 768]
+      train:
+        batch_size: 1
+        steps: __STEPS__
+        gradient_accumulation_steps: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: "flowmatch"
+        optimizer: "adamw8bit"
+        lr: 1e-4
+        dtype: bf16
+        cache_text_embeddings: false
+      model:
+        name_or_path: "Tongyi-MAI/Z-Image-Turbo"
+        # Turbo is a distilled model: this adapter keeps the distillation from being trained away. It is only active while training.
+        assistant_lora_path: "ostris/zimage_turbo_training_adapter/zimage_turbo_training_adapter_v2.safetensors"
+        arch: "zimage"
+        quantize: true
+        quantize_te: true
+        low_vram: true
+      sample:
+        sampler: "flowmatch"
+        sample_every: 100000
+        skip_first_sample: true
+        width: 1024
+        height: 1024
+        prompts: []
+        seed: 42
+        walk_seed: true
+        guidance_scale: 1
+        sample_steps: 8
+meta:
+  name: "[name]"
+  version: "1.0"

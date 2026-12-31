@@ -38,6 +38,28 @@ test("image prompts carry the style preset and map sizes to aspect ratios", () =
   assert.equal(aspectOf("1024x1024"), "1:1");
 });
 
+test("an added AI paints pictures only at a known image address", async () => {
+  const { imageAddress } = await import("./pureFeatures.ts");
+  const vertex = "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/publishers/google/models/gemini-3-pro-image";
+  assert.deepEqual(imageAddress(`${vertex}:generateContent`), { kind: "vertex", url: vertex });
+  assert.equal(imageAddress("https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google/models/m")?.kind, "vertex");
+  assert.equal(imageAddress("http://192.168.1.5:8000/v1/images/generations")?.kind, "server");
+  assert.equal(imageAddress(`https://api.cloudflare.com/client/v4/accounts/${"a".repeat(32)}/ai/v1`)?.kind, "cloudflare");
+  assert.equal(imageAddress("https://api.groq.com/openai/v1"), null);
+  assert.equal(imageAddress("https://evil.example/aiplatform.googleapis.com/v1/projects/p/locations/l/publishers/google/models/m"), null);
+});
+
+test("a layout sketch's counts go into the paint prompt", async () => {
+  const { layoutPrompt } = await import("./pureFeatures.ts");
+  const p = layoutPrompt("Night rooftop.", { manager: 3, worker: 9, moon: 1 });
+  assert.match(p, /exactly 3 managers, exactly 9 workers, exactly 1 moon\./);
+  assert.ok(p.endsWith("Night rooftop."));
+  assert.doesNotMatch(layoutPrompt("x", {}), /exactly/);
+  const { trainableProvider } = await import("./pureFeatures.ts");
+  assert.equal(trainableProvider("Google Cloud"), false);
+  assert.equal(trainableProvider("Image server"), true);
+});
+
 test("content briefs: formats, exact asks, looks that differ and learn, readable palettes", async () => {
   const { FORMATS, LOOKS, contentBrief, exactAsks, pickLook, rateLook, palette, contrast } = await import("./pureFeatures.ts");
   for (const f of Object.values(FORMATS)) assert.ok(f.w > 0 && f.h > 0 && f.structure.length > 20);
@@ -1042,8 +1064,14 @@ test("a chat changed on two computers merges by message", async () => {
   assert.deepEqual(mergeThreads([...base, m("user", "mine")], [...hidden, m("user", "mine")], hidden, false), [...base, m("user", "mine")]);
   // Rewound here and newer here: the rewind stands.
   assert.deepEqual(mergeThreads(base.slice(0, 1), hidden.slice(0, 1), hidden, false), base.slice(0, 1));
-  // Rewound on the other computer, which is newer: follow it.
-  assert.deepEqual(mergeThreads(base, hidden, hidden.slice(0, 1), true), base.slice(0, 1));
+  // The repository copy is shorter and its chat is marked newer: nothing here is removed.
+  assert.equal(mergeThreads(base, hidden, hidden.slice(0, 1), true), base);
+  // The repository holds an older draft of a reply that kept streaming here: no stale copy is appended.
+  const grown = [...base, m("assistant", "Working on it. Done.")];
+  assert.equal(mergeThreads(grown, [...hidden, grown[2]], [...hidden, m("assistant", "Working on")], false), grown);
+  // The first message differs (hiding changed): the chat is not doubled.
+  const long = [m("user", "one"), m("assistant", "two"), m("user", "three")];
+  assert.equal(mergeThreads(long, long, [m("user", "0ne"), ...long.slice(1)], true).length, 4);
   // Both added: both kept, this computer's first.
   assert.deepEqual(mergeThreads([...base, m("user", "a")], [...hidden, m("user", "a")], [...hidden, m("user", "b")], true), [
     ...base,
@@ -1052,6 +1080,18 @@ test("a chat changed on two computers merges by message", async () => {
   ]);
   const same = [...base];
   assert.equal(mergeThreads(same, hidden, hidden, true), same);
+});
+
+test("a save cannot replace a chat with only its newest messages", async () => {
+  const { threadSaveAllowed, threadShape } = await import("./pureFeatures.ts");
+  const m = (role: string, text: string) => ({ role, text });
+  const full = [m("user", "first"), m("assistant", "one"), m("user", "second"), m("assistant", "two")];
+  const saved = threadShape(full);
+  assert.equal(threadSaveAllowed(saved, threadShape([...full, m("user", "third")])), true);
+  assert.equal(threadSaveAllowed(saved, threadShape(full.slice(0, 2))), true, "a rewind keeps the start");
+  assert.equal(threadSaveAllowed(saved, threadShape([])), true, "a rewind to the first message");
+  assert.equal(threadSaveAllowed(saved, threadShape([m("user", "Worker news"), m("assistant", "ok")])), false);
+  assert.equal(threadSaveAllowed(threadShape([]), threadShape([m("user", "new chat")])), true);
 });
 
 test("terminal Claude Code sessions and VS Code chats import as plain turns", async () => {
@@ -1648,4 +1688,12 @@ test("linkPartners links both ways, across many managers, and unlinks cleanly", 
   p = linkPartners(p, "b", "a", false);
   assert.deepEqual(p, { a: ["c"], c: ["a"] });
   assert.deepEqual(linkPartners(p, "a", "a", true), p);
+});
+
+test("sdAssets picks GPU builds only", async () => {
+  const { sdAssets } = await import("./pureFeatures.ts");
+  const names = ["sd-master-1-bin-win-cpu-x64.zip", "sd-master-1-bin-win-cuda12-x64.zip", "cudart-sd-bin-win-cu12-x64.zip", "sd-master-1-bin-win-vulkan-x64.zip"];
+  assert.deepEqual(sdAssets("win32", "x64", names), [names[1], names[2]]);
+  assert.deepEqual(sdAssets("win32", "x64", [names[0]]), []); // the CPU build is never used
+  assert.deepEqual(sdAssets("win32", "arm64", names), []);
 });

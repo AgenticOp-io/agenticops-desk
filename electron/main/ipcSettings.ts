@@ -13,6 +13,8 @@ import { forgetPlaceholders, pinSecret, privacyStatus, setPrivacyMode, unpinSecr
 import { changedFiles, chatState, currentPlan, refreshPlanLimits } from "../claude";
 import { trainCheck, trainPreview, trainSetup, trainStart, trainState } from "../trainModel";
 import { brainState, decideSuggestion, writeMemories } from "../memoryBrain";
+import { imageLocalInfo, setImageLocal } from "../imageLocal";
+import { startTraining, trainInfo } from "../trainingSet";
 import { localModelStatus, setupLocalModel } from "../localModel";
 import { scheduleDeskSync } from "../deskSync";
 import { loadSettings, patchSettings, type UiPrefs } from "../settings";
@@ -70,6 +72,10 @@ export function registerSettingsIpc() {
   });
   ipcMain.handle("providers:add", (_e, input: { label?: string; baseUrl?: string }) => addCustomProvider(input ?? {}));
   ipcMain.handle("providers:remove", (_e, id: string) => removeCustomProvider(String(id ?? "")));
+  ipcMain.handle("imageLocal:info", () => imageLocalInfo());
+  ipcMain.handle("imageLocal:set", async (_e, on: boolean) => (await setImageLocal(on === true), imageLocalInfo()));
+  ipcMain.handle("imageTrain:info", () => trainInfo());
+  ipcMain.handle("imageTrain:start", () => startTraining());
   ipcMain.handle("localModel:status", () => localModelStatus());
   ipcMain.handle("localModel:setup", () => setupLocalModel(sendLocalModel));
 

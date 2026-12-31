@@ -139,7 +139,7 @@ function AddProvider({ list, onSaved }: { list: ProviderStatus[]; onSaved: (list
         } catch (err) {
           setMsg(`${fail(err)} The AI was added and the key is saved.`);
         }
-      } else setMsg("Added. Paste a key on its row, then Test and load.");
+      } else setMsg("Added. If it needs a key, paste it on its row, then Test and load.");
       setLabel("");
       setBaseUrl("");
       setKey("");
@@ -160,6 +160,12 @@ function AddProvider({ list, onSaved }: { list: ProviderStatus[]; onSaved: (list
         Any service with an OpenAI-style address. Name it, paste the address and key, then test. The models it lists
         show up in the model menu.
       </p>
+      <p className="settings-hint">
+        For pictures, the address decides: a Google Cloud (Vertex AI) model address uses the gcloud sign-in on this
+        computer and needs no key; an address ending in <code>/images/generations</code> is your own image server.
+      </p>
+      <LocalImages />
+      <HouseStyleTraining />
       <div className="provider-line">
         <input placeholder="Name, such as Groq" value={label} onChange={(e) => setLabel(e.target.value)} />
       </div>
@@ -174,6 +180,49 @@ function AddProvider({ list, onSaved }: { list: ProviderStatus[]; onSaved: (list
       </div>
       {msg && <div className="provider-msg">{msg}</div>}
     </div>
+  );
+}
+
+// Pictures made on this computer: offered only when it has a GPU that fits; the download size shows before the first picture.
+function LocalImages() {
+  const [info, setInfo] = useState<{ supported: boolean; on: boolean; text: string } | null>(null);
+  useEffect(() => {
+    void window.desk.imageLocalInfo().then(setInfo, () => {});
+  }, []);
+  if (!info) return null;
+  return (
+    <p className="settings-hint">
+      <label>
+        <input type="checkbox" checked={info.on} disabled={!info.supported} onChange={(e) => void window.desk.setImageLocal(e.target.checked).then(setInfo)} /> Make pictures on this
+        computer
+      </label>
+      <br />
+      {info.text}
+    </p>
+  );
+}
+
+// Pictures you liked (from open models) train the house style on your own image server. Only on a click: it uses that machine's GPU.
+function HouseStyleTraining() {
+  const [info, setInfo] = useState<{ count: number; server: boolean; state: string; message: string } | null>(null);
+  useEffect(() => {
+    void window.desk.imageTrainInfo().then(setInfo, () => {});
+  }, []);
+  useEffect(() => {
+    if (info?.state !== "running") return;
+    const t = setTimeout(() => void window.desk.imageTrainInfo().then(setInfo, () => {}), 15_000);
+    return () => clearTimeout(t);
+  }, [info]);
+  if (!info) return null;
+  return (
+    <p className="settings-hint">
+      House style: {info.count} liked picture{info.count === 1 ? "" : "s"} saved for training.{" "}
+      <button className="btn" disabled={!info.server || !info.count || info.state === "running"} onClick={() => void window.desk.startImageTraining().then(setInfo)}>
+        Retrain
+      </button>
+      <br />
+      {info.message}
+    </p>
   );
 }
 

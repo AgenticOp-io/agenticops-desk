@@ -185,6 +185,25 @@ export function App() {
   threadsRef.current = threads;
   runningByChatRef.current = runningByChat;
   chatsRef.current = chats;
+  // A chat not opened since start has no messages in memory. Anything added to it (a manager's message,
+  // a background run) must start from its saved file, or the next save replaces the whole chat with the new tail.
+  const threadLoads = useRef(new Map<string, Promise<void>>());
+  const ensureThread = useCallback((id: string): Promise<void> => {
+    if (threadsRef.current[id]) return Promise.resolve();
+    let load = threadLoads.current.get(id);
+    if (!load) {
+      const slug = chatsRef.current.find((c) => c.id === id)?.slug ?? "";
+      load = window.desk.readCursorChat(slug, id).catch(() => null).then((d) => {
+        threadLoads.current.delete(id);
+        if (threadsRef.current[id]) return;
+        const saved = (d?.messages ?? []) as Msg[];
+        threadsRef.current = { ...threadsRef.current, [id]: saved };
+        setThreads((t) => (t[id] ? t : { ...t, [id]: saved }));
+      });
+      threadLoads.current.set(id, load);
+    }
+    return load;
+  }, []);
   const msgs = activeChat ? threads[activeChat.id] ?? [] : [];
   const running = Boolean(activeChat && runningByChat[activeChat.id]);
   const runProgress = activeChat ? progressByChat[activeChat.id] : undefined;
@@ -345,7 +364,7 @@ export function App() {
   }, [status]);
 
   const [team, setTeam] = useState<Team>({ managers: [], workers: {}, plans: {}, repos: {}, partners: {} });
-  useClaudeEvents({ setThreads, setRunningByChat, setProgressByChat, setPendingApprovals, setChangesByChat, setUsageByChat, setTodosByChat, setRouteByChat, setModel, setChats, setActiveChat, setPlanByChat, setTeam, refreshTree, persistIds, activeChatRef, chatsRef, workspaceRef, threadTimers, threadsRef, savedThreads });
+  useClaudeEvents({ setThreads, setRunningByChat, setProgressByChat, setPendingApprovals, setChangesByChat, setUsageByChat, setTodosByChat, setRouteByChat, setModel, setChats, setActiveChat, setPlanByChat, setTeam, refreshTree, persistIds, activeChatRef, chatsRef, workspaceRef, threadTimers, threadsRef, savedThreads, ensureThread });
 
   useEffect(() => {
     if (!chats.length || autoOpenRef.current) return;
@@ -555,6 +574,7 @@ export function App() {
     const shown = extra.images.length
       ? `${text}\n\n*${extra.images.length} image${extra.images.length === 1 ? "" : "s"} attached*`
       : text;
+    await ensureThread(chat.id);
     const nextMsgs = [
       ...(threadsRef.current[chat.id] ?? []),
       { role: "user" as const, text: shown, ...(guiding ? { steer: true } : {}) },

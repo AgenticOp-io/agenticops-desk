@@ -198,7 +198,7 @@ function resourceClis() {
   return clisFound;
 }
 
-const RESOURCES = "resources.md";
+export const RESOURCES = "resources.md";
 function resources(globalDir: string) {
   const file = path.join(globalDir, RESOURCES);
   let list = listResources();

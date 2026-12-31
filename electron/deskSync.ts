@@ -22,7 +22,7 @@ import {
   rememberProjectRemotes,
   type LibrarySlice,
 } from "./library";
-import { carryProjectMemory, memoryDirs } from "./memory";
+import { carryProjectMemory, memoryDirs, RESOURCES } from "./memory";
 import { applyCursorLink, cursorArchiveChats, writeCursorArchiveThreads } from "./cursorLink";
 import {
   allowedGitRemote,
@@ -252,9 +252,10 @@ async function listFiles(root: string): Promise<string[]> {
   return out;
 }
 
-async function mergeTrees(local: string, synced: string) {
+async function mergeTrees(local: string, synced: string, skip?: string) {
   const names = new Set<string>([...(await listFiles(local)), ...(await listFiles(synced))]);
   for (const rel of names) {
+    if (rel === skip) continue;
     const left = path.join(local, rel);
     const right = path.join(synced, rel);
     const [a, b] = await Promise.all([fs.readFile(left).catch(() => null), fs.readFile(right).catch(() => null)]);
@@ -858,7 +859,10 @@ async function mergeOneThread(local: string, remote: string, remoteNewer: boolea
 async function mergeMemory(slice: LibrarySlice) {
   const root = path.join(app.getPath("userData"), "memory");
   const synced = path.join(syncDir(), "memory");
-  await mergeTrees(path.join(root, "global"), path.join(synced, "global"));
+  // The plain resource list never syncs: it is imported into the encrypted list and deleted, and a synced
+  // copy would bring it back.
+  await fs.rm(path.join(synced, "global", RESOURCES), { force: true });
+  await mergeTrees(path.join(root, "global"), path.join(synced, "global"), RESOURCES);
   await mergeTrees(path.join(root, "orgs"), path.join(synced, "orgs"));
   for (const project of slice.projects) {
     if (!project.path || !existsSync(project.path)) continue;
@@ -896,9 +900,11 @@ async function writeSnapshot(dir: string, projects: SyncProject[], chats: SyncCh
   await writeJsonAtomic(path.join(dir, "deleted.json"), Object.fromEntries(Object.entries(deleted).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 }
 
-// Chats are not committed as each message lands. Changes share one commit, at most this often.
-// Quit, startup, and Sync now still send immediately. A commit per message stored the whole thread again.
+// Changes share one commit, at most this often. Quit, startup, and Sync now send immediately.
 export const SYNC_BATCH_MS = 3 * 60_000;
+// A saved chat is pushed this soon, so a crash or a dead disk loses seconds of it, not minutes. Not a commit per
+// message: each one stores the whole thread again, and a reply that is streaming saves every 8 seconds.
+export const CHAT_SYNC_MS = 20_000;
 export function scheduleDeskSync(wait = SYNC_BATCH_MS) {
   void config().then((url) => {
     if (!url) return;
